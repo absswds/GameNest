@@ -615,7 +615,7 @@ exports.playerView = function (state, playerIndex) {
   if (state._variants === 'cantonese') return cantonese.playerView(state, playerIndex);
 
   const hands = state.hands.map((hand, i) => {
-    if (i === playerIndex) return hand;
+    if (i === playerIndex || state.phase === 'over') return hand; // all hands shown once the round is over
     // hidden: array of placeholder tiles (count preserved)
     return hand.map(() => ({ k: undefined, n: undefined, id: undefined }));
   });
