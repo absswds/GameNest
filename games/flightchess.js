@@ -23,6 +23,7 @@ exports.createState = () => {
   return {
     currentPlayer: 0, winner: null, players, dice: 1,
     consecutiveSixes: 0, hasRolled: false, _playerCount: 4,
+    rollCount: 0, moveCount: 0, lastMove: null,
     lastMoveResult: '', // for frontend display
     palette: [0, 1, 2, 3], // slot → base-color index (cosmetic only); randomized in initGame
   };
@@ -55,6 +56,7 @@ exports.handleMove = (data, state, playerIndex) => {
     }
 
     state.dice = dice; state.hasRolled = true;
+    state.rollCount = (state.rollCount || 0) + 1;
     const name = windowNames(playerIndex, state);
     state.lastMoveResult = pick(state, `${name} 掷了 ${dice} 点`, `${name} rolled ${dice}`);
     if (pity) state.lastMoveResult += pick(state, '（🎲 保底机制触发）', ' (guaranteed 6 activated)');
@@ -93,7 +95,11 @@ exports.handleMove = (data, state, playerIndex) => {
     if (pos === -1) {
       if (dice !== 6) return 'fc_must_roll_6_to_launch';
       pData.planes[idx] = 0; // start of path
-      doLanding(state, playerIndex, idx);
+      const captured = doLanding(state, playerIndex, idx);
+      recordLastMove(state, {
+        player: playerIndex, plane: idx, from: -1, to: 0, roll: dice,
+        launch: true, path: [-1, 0], jump: null, flight: null, captured,
+      });
       const name = windowNames(playerIndex, state);
       state.lastMoveResult = pick(state, `${name} 起飞了飞机${idx+1}号`, `${name} launched plane #${idx+1}`);
       endTurn(state, playerIndex); return null;
@@ -102,12 +108,22 @@ exports.handleMove = (data, state, playerIndex) => {
     if (pos >= MAIN_PATH) {
       // Home stretch — exact count finishes; overshoot bounces back off the end,
       // so a plane is never permanently stuck waiting for the exact roll.
-      let target = pos + dice;
-      if (target > HOME) target = HOME - (target - HOME); // bounce back
+      const path = [pos];
+      let cur = pos, dir = 1;
+      for (let s = 0; s < dice; s++) {
+        if (cur === HOME) dir = -1;
+        cur += dir;
+        path.push(cur);
+      }
+      const target = cur;
       if (target === HOME) {
         pData.planes[idx] = HOME; pData.finished++;
         const name = windowNames(playerIndex, state);
         state.lastMoveResult = pick(state, `${name} 飞机${idx+1}号到家了！`, `${name}'s plane #${idx+1} reached home!`);
+        recordLastMove(state, {
+          player: playerIndex, plane: idx, from: pos, to: HOME, roll: dice,
+          launch: false, path, jump: null, flight: null, captured: [],
+        });
         if (pData.finished >= PLANES) { state.winner = playerIndex; return null; }
       } else {
         if (target < pos) {
@@ -115,24 +131,45 @@ exports.handleMove = (data, state, playerIndex) => {
           state.lastMoveResult = pick(state, `${name} 点数过头，反弹回退`, `${name} rolled too high, bouncing back`);
         }
         pData.planes[idx] = target;
+        recordLastMove(state, {
+          player: playerIndex, plane: idx, from: pos, to: target, roll: dice,
+          launch: false, path, jump: null, flight: null, captured: [],
+        });
       }
       endTurn(state, playerIndex); return null;
     }
 
     // Main path
     const newSteps = pos + dice;
+    const path = [pos];
+    for (let s = 1; s <= dice; s++) path.push(pos + s);
     if (newSteps >= MAIN_PATH) {
       pData.planes[idx] = newSteps; // enters home stretch
+      recordLastMove(state, {
+        player: playerIndex, plane: idx, from: pos, to: newSteps, roll: dice,
+        launch: false, path, jump: null, flight: null, captured: [],
+      });
       endTurn(state, playerIndex); return null;
     }
     pData.planes[idx] = newSteps;
-    doLanding(state, playerIndex, idx);
-    resolveSpecial(state, playerIndex, idx);
+    const capWalk = doLanding(state, playerIndex, idx);
+    const special = resolveSpecial(state, playerIndex, idx);
+    recordLastMove(state, {
+      player: playerIndex, plane: idx, from: pos, to: pData.planes[idx], roll: dice,
+      launch: false, path,
+      jump: special.jump, flight: special.flight,
+      captured: capWalk.concat(special.captured),
+    });
 
     endTurn(state, playerIndex); return null;
   }
   return 'g_invalid_action';
 };
+
+function recordLastMove(state, move) {
+  state.moveCount = (state.moveCount || 0) + 1;
+  state.lastMove = Object.assign({ seq: state.moveCount }, move);
+}
 
 // Resolve special cells after a normal main-path landing:
 //   - fly cell (own color): fly across the board (+FLY_ADV)
@@ -140,14 +177,17 @@ exports.handleMove = (data, state, playerIndex) => {
 function resolveSpecial(state, pi, idx) {
   const p = state.players[pi];
   const step = p.planes[idx];
-  if (step <= 0 || step >= MAIN_PATH) return;
+  const out = { jump: null, flight: null, captured: [] };
+  if (step <= 0 || step >= MAIN_PATH) return out;
 
   // Fly cell: follow the dashed line across the board, then jump +4 (rule: 虚线到同色格后再跳一格)
   if (step === FLY_STEP) {
-    flyAcross(state, pi, idx);
+    const cap = flyAcross(state, pi, idx);
+    if (p.planes[idx] !== step) out.flight = { from: step, to: p.planes[idx] };
+    out.captured = cap;
     const name = windowNames(pi, state);
     state.lastMoveResult = pick(state, `✈ ${name} 沿航线飞到对面！`, `✈ ${name} flew across the board!`);
-    return;
+    return out;
   }
   // Own-color cell ⟺ step is a multiple of 4 (each player owns every 4th cell):
   // jump +4 to the next own-color cell and STOP — do not chain into the fly shortcut,
@@ -155,11 +195,14 @@ function resolveSpecial(state, pi, idx) {
   if (step % 4 === 0) {
     const jump = step + 4;
     if (jump < MAIN_PATH) {
-      p.planes[idx] = jump; doLanding(state, pi, idx);
+      p.planes[idx] = jump;
+      out.jump = { from: step, to: jump };
+      out.captured = doLanding(state, pi, idx);
       const name = windowNames(pi, state);
       state.lastMoveResult = pick(state, `${name} 同色格跳 +4`, `${name} jumped +4 on same color`);
     }
   }
+  return out;
 }
 
 // Fly along the dashed line (+FLY_ADV) and STOP exactly at the arrow's end.
@@ -168,8 +211,9 @@ function resolveSpecial(state, pi, idx) {
 function flyAcross(state, pi, idx) {
   const p = state.players[pi];
   const dest = p.planes[idx] + FLY_ADV;
-  if (dest >= MAIN_PATH) return;
-  p.planes[idx] = dest; doLanding(state, pi, idx);
+  if (dest >= MAIN_PATH) return [];
+  p.planes[idx] = dest;
+  return doLanding(state, pi, idx);
 }
 
 function hasValidMove(state, pi) {
@@ -189,14 +233,16 @@ function absPos(pi, steps) {
 }
 
 function doLanding(state, pi, idx) {
+  const captured = [];
   const pos = state.players[pi].planes[idx];
-  if (pos < 0 || pos >= MAIN_PATH) return;
+  if (pos < 0 || pos >= MAIN_PATH) return captured;
   const landingAbs = absPos(pi, pos);
   for (let oi = 0; oi < state.players.length; oi++) {
     if (oi === pi) continue;
     for (let j = 0; j < PLANES; j++) {
       const op = state.players[oi].planes[j];
       if (op >= 0 && op < MAIN_PATH && absPos(oi, op) === landingAbs) {
+        captured.push({ player: oi, plane: j, from: op });
         state.players[oi].planes[j] = -1;
         const attacker = windowNames(pi, state);
         const target = windowNames(oi, state);
@@ -204,6 +250,7 @@ function doLanding(state, pi, idx) {
       }
     }
   }
+  return captured;
 }
 
 function endTurn(state, pi) {

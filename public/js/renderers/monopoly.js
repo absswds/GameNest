@@ -7,16 +7,55 @@
   var PLAYER_EMOJIS = ['🔴','🔵','🟢','🟡','🟣','🩵'];
   var DICE_FACES = ['⚀','⚁','⚂','⚃','⚄','⚅'];
 
-  var canvas, ctx, playerIndex, winnerIdx = null, _cont, wrapEl, sideEl;
+  var canvas, ctx, playerIndex, winnerIdx = null, _cont, wrapEl, sideEl, stageEl, cardLayerEl;
   var W, H, CS, CO;        // 画布尺寸、边格短边、角格边长
   var cells = [];          // 28 个格子的几何
   var latestState = null;  // 最新服务端 state
   var displayState = null;  // 当前展示用 state（动画期间滞后于 latest）
-  var prevSnap = null;     // {lastMove, lastCard, lastRent, dice}
+  var prevSnap = null;     // {movesSig, cardSig, rentSig, taxSig, tradeSig, dice, rollCount, owners, jail, elim}
   var eventLog = [];       // 中央事件 log（最近 3 条）
+  var idleWaiters = [];
+  var idleTimer = null;
+  var activeCardCleanup = null;
 
   // 动画状态机
-  var anim = { running: false, rafId: null, queue: [], cur: null, startTime: 0, moving: null, floats: [], dice: null };
+  var anim = { running: false, rafId: null, queue: [], cur: null, startTime: 0, moving: null, floats: [], dice: null, total: null };
+
+  function isReduced() {
+    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+  }
+  function isAnimBusy() {
+    return anim.running || !!anim.cur || anim.queue.length > 0;
+  }
+  function clearIdleTimer() {
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  }
+  function clearIdle() {
+    clearIdleTimer();
+    idleWaiters = [];
+  }
+  function flushIdleWaiters() {
+    idleTimer = null;
+    if (isAnimBusy()) return;
+    var list = idleWaiters.slice();
+    idleWaiters = [];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](); } catch (e) {}
+    }
+  }
+  function scheduleIdleFlush() {
+    clearIdleTimer();
+    if (idleWaiters.length === 0) return;
+    idleTimer = setTimeout(flushIdleWaiters, 500);
+  }
+  function clearCardOverlay() {
+    if (activeCardCleanup) {
+      var fn = activeCardCleanup;
+      activeCardCleanup = null;
+      try { fn(); } catch (e) {}
+    }
+    if (cardLayerEl) cardLayerEl.innerHTML = '';
+  }
 
   function wsSend(data) { window.makeGameMove && window.makeGameMove(data); }
   function priceTextColor(color) {
@@ -91,12 +130,39 @@
     drawFloats();
   }
 
+  function deckCenter() {
+    var w = W - 2 * CO, h = H - 2 * CO;
+    return { x: CO + w * 0.82, y: CO + h * 0.19 };
+  }
+  function logCenter() {
+    var h = H - 2 * CO;
+    return { x: W / 2, y: CO + h * 0.82 };
+  }
+
   function drawCenter(st) {
     var x = CO, y = CO, w = W - 2 * CO, h = H - 2 * CO;
     // 中央底板
     ctx.fillStyle = '#fbf7ee';
     roundRect(x + 4, y + 4, w - 8, h - 8, 10); ctx.fill();
     ctx.strokeStyle = '#d8cbb0'; ctx.lineWidth = 1; ctx.stroke();
+
+    // 中央机会卡牌堆
+    var dc = deckCenter();
+    var dw = Math.max(20, CS * 0.62), dh = dw * 1.32;
+    ctx.save();
+    for (var sIdx = 2; sIdx >= 0; sIdx--) {
+      var ox = sIdx * 2, oy = -sIdx * 2;
+      ctx.fillStyle = sIdx === 0 ? '#d2ab58' : '#e7d6b0';
+      ctx.strokeStyle = sIdx === 0 ? '#fff9eb' : '#bfa77a';
+      ctx.lineWidth = 1.5;
+      roundRect(dc.x - dw / 2 + ox, dc.y - dh / 2 + oy, dw, dh, 4);
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = '#fffdf7';
+    ctx.font = 'bold ' + Math.floor(dw * 0.52) + 'px "Nunito", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('?', dc.x, dc.y + 1);
+    ctx.restore();
 
     // 斜向标题缎带
     ctx.save();
@@ -113,7 +179,7 @@
     if (dice && (dice[0] || dice[1])) {
       var ds = CO * 0.62, gap = CO * 0.2;
       var dx = W / 2 - ds - gap / 2, dy = H / 2 - ds * 0.2;
-      var tp = anim.dice && anim.dice.p < 1 ? anim.dice.p : -1;
+      var tp = (!isReduced() && anim.dice && anim.dice.p < 1) ? anim.dice.p : -1;
       if (tp >= 0) {
         // Thrown: bigger, tumbling and bouncing, settling as p -> 1.
         var big = ds * (1.45 - 0.45 * tp);
@@ -347,8 +413,257 @@
     ctx.closePath();
   }
 
+  // ---------- 卡片 / 提示卡叠层 ----------
+  function ensureCardStyles() {
+    if (!document || !document.head || document.getElementById('monoCardStyles')) return;
+    var s = document.createElement('style');
+    s.id = 'monoCardStyles';
+    s.textContent =
+      '.mo-card-wrap{position:absolute;left:50%;top:46%;width:min(70%,240px);perspective:900px;' +
+        'transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;z-index:20;user-select:none;}' +
+      '.mo-card-flipper{position:relative;width:100%;transform-style:preserve-3d;will-change:transform;}' +
+      '.mo-card-face{backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:14px;' +
+        'border:2px solid #c8a45c;box-shadow:0 12px 28px rgba(45,33,20,.24),0 2px 6px rgba(45,33,20,.12);' +
+        'box-sizing:border-box;}' +
+      '.mo-card-back{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+        'background:linear-gradient(145deg,#dcba6a,#b48836);border-color:#fff9ea;color:#fffdf6;}' +
+      '.mo-card-back-inner{width:calc(100% - 14px);height:calc(100% - 14px);border:1.5px dashed rgba(255,250,235,.72);' +
+        'border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;}' +
+      '.mo-card-front{position:relative;transform:rotateY(180deg);padding:14px 16px 12px;text-align:center;}' +
+      '.mo-card-hdr{font-size:12px;font-weight:800;opacity:.85;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:5px;}' +
+      '.mo-card-txt{font-size:15px;font-weight:800;line-height:1.4;margin-bottom:6px;word-break:break-word;}' +
+      '.mo-card-eff{font-size:12px;font-weight:700;padding:4px 8px;border-radius:8px;background:rgba(255,255,255,.65);display:inline-block;margin-bottom:4px;}' +
+      '.mo-card-hint{font-size:10px;opacity:.62;margin-top:4px;}' +
+      '.mo-pop-card{position:absolute;left:50%;top:44%;min-width:150px;max-width:min(72%,230px);padding:12px 16px;' +
+        'border-radius:14px;border:2px solid;text-align:center;transform:translate(-50%,-50%);' +
+        'box-shadow:0 10px 26px rgba(45,33,20,.22);pointer-events:auto;cursor:pointer;z-index:20;user-select:none;}' +
+      '.mo-pop-icon{font-size:30px;line-height:1.1;margin-bottom:4px;}' +
+      '.mo-pop-title{font-size:15px;font-weight:800;line-height:1.3;}' +
+      '.mo-pop-sub{font-size:13px;font-weight:700;margin-top:3px;opacity:.88;}';
+    document.head.appendChild(s);
+  }
+
+  function startCardOverlay(ev) {
+    clearCardOverlay();
+    if (!cardLayerEl) {
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      ev.done = true;
+      return;
+    }
+    ensureCardStyles();
+    var pal = cardEffectPalette(ev.tone);
+    var wrap = document.createElement('div');
+    wrap.className = 'mo-card-wrap';
+    var flipper = document.createElement('div');
+    flipper.className = 'mo-card-flipper';
+
+    var back = document.createElement('div');
+    back.className = 'mo-card-face mo-card-back';
+    var backInner = document.createElement('div');
+    backInner.className = 'mo-card-back-inner';
+    var backMark = document.createElement('div');
+    backMark.style.cssText = 'font-size:30px;font-weight:900;line-height:1;';
+    backMark.textContent = '?';
+    var backLbl = document.createElement('div');
+    backLbl.style.cssText = 'font-size:11px;font-weight:800;letter-spacing:.08em;';
+    backLbl.textContent = _t('mp_chance');
+    backInner.appendChild(backMark);
+    backInner.appendChild(backLbl);
+    back.appendChild(backInner);
+
+    var front = document.createElement('div');
+    front.className = 'mo-card-face mo-card-front';
+    front.style.background = pal.bg;
+    front.style.borderColor = pal.border;
+    front.style.color = pal.text;
+
+    var hdr = document.createElement('div');
+    hdr.className = 'mo-card-hdr';
+    hdr.textContent = '🎴 ' + ev.who;
+    front.appendChild(hdr);
+
+    var txt = document.createElement('div');
+    txt.className = 'mo-card-txt';
+    txt.textContent = ev.cardText;
+    front.appendChild(txt);
+
+    if (ev.effBadge) {
+      var effEl = document.createElement('div');
+      effEl.className = 'mo-card-eff';
+      effEl.textContent = ev.effBadge;
+      front.appendChild(effEl);
+    }
+
+    var hint = document.createElement('div');
+    hint.className = 'mo-card-hint';
+    hint.textContent = _t('mp_tap_dismiss');
+    front.appendChild(hint);
+
+    flipper.appendChild(back);
+    flipper.appendChild(front);
+    wrap.appendChild(flipper);
+    cardLayerEl.appendChild(wrap);
+
+    var closed = false, holdTimer = null, phaseTimer = null;
+    function finish() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(holdTimer); clearTimeout(phaseTimer);
+      activeCardCleanup = null;
+      if (wrap.parentNode) wrap.remove();
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      ev.done = true;
+    }
+    activeCardCleanup = function() {
+      closed = true;
+      clearTimeout(holdTimer); clearTimeout(phaseTimer);
+      if (wrap.parentNode) wrap.remove();
+    };
+
+    var reduced = isReduced();
+    var canAnim = typeof wrap.animate === 'function' && typeof flipper.animate === 'function';
+    var shrinkStarted = false;
+
+    function shrinkOut() {
+      if (closed || shrinkStarted) return;
+      shrinkStarted = true;
+      clearTimeout(holdTimer);
+      if (!canAnim) { finish(); return; }
+      if (reduced) {
+        var fa = wrap.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
+        fa.onfinish = finish;
+        return;
+      }
+      var lc = logCenter();
+      var dx = lc.x - W * 0.5;
+      var dy = lc.y - H * 0.46;
+      var sa = wrap.animate([
+        { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },
+        { transform: 'translate(-50%,-50%) translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(0.16)', opacity: 0 }
+      ], { duration: 300, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+      sa.onfinish = finish;
+    }
+
+    wrap.addEventListener('click', shrinkOut);
+
+    if (reduced || !canAnim) {
+      flipper.style.transform = 'rotateY(180deg)';
+      if (canAnim) {
+        wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+      }
+      holdTimer = setTimeout(shrinkOut, reduced ? 1400 : 1600);
+      return;
+    }
+
+    var dc = deckCenter();
+    var fromDx = dc.x - W * 0.5;
+    var fromDy = dc.y - H * 0.46;
+    wrap.animate([
+      { transform: 'translate(-50%,-50%) translate(' + fromDx.toFixed(1) + 'px,' + fromDy.toFixed(1) + 'px) scale(0.28)', opacity: 0.9 },
+      { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }
+    ], { duration: 450, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+
+    var flipAnim = flipper.animate([
+      { transform: 'rotateY(0deg)' },
+      { transform: 'rotateY(180deg)' }
+    ], { duration: 450, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+
+    flipAnim.onfinish = function() {
+      if (closed) return;
+      holdTimer = setTimeout(shrinkOut, 1600);
+    };
+  }
+
+  function startPopCardOverlay(ev) {
+    clearCardOverlay();
+    if (ev.floatText && ev.space != null && cells[ev.space]) {
+      spawnFloat(cellCenter(ev.space), ev.floatText, ev.floatColor || '#e74c3c');
+    }
+    if (!cardLayerEl) {
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      ev.done = true;
+      return;
+    }
+    ensureCardStyles();
+    var pal = ev.tone === 'warn'
+      ? { bg: '#fff6e6', border: '#d98a1c', text: '#6b4210' }
+      : cardEffectPalette(ev.tone);
+    var box = document.createElement('div');
+    box.className = 'mo-pop-card';
+    box.style.background = pal.bg;
+    box.style.borderColor = pal.border;
+    box.style.color = pal.text;
+
+    var iconEl = document.createElement('div');
+    iconEl.className = 'mo-pop-icon';
+    iconEl.textContent = ev.icon || '🎴';
+    box.appendChild(iconEl);
+
+    var titleEl = document.createElement('div');
+    titleEl.className = 'mo-pop-title';
+    titleEl.textContent = ev.title || '';
+    box.appendChild(titleEl);
+
+    if (ev.sub) {
+      var subEl = document.createElement('div');
+      subEl.className = 'mo-pop-sub';
+      subEl.textContent = ev.sub;
+      box.appendChild(subEl);
+    }
+
+    cardLayerEl.appendChild(box);
+
+    var closed = false, holdTimer = null, outStarted = false;
+    function finish() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(holdTimer);
+      activeCardCleanup = null;
+      if (box.parentNode) box.remove();
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      ev.done = true;
+    }
+    activeCardCleanup = function() {
+      closed = true;
+      clearTimeout(holdTimer);
+      if (box.parentNode) box.remove();
+    };
+
+    var reduced = isReduced();
+    var canAnim = typeof box.animate === 'function';
+    function closeOut() {
+      if (closed || outStarted) return;
+      outStarted = true;
+      clearTimeout(holdTimer);
+      if (!canAnim) { finish(); return; }
+      if (reduced) {
+        box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' }).onfinish = finish;
+        return;
+      }
+      var lc = logCenter();
+      var dx = lc.x - W * 0.5;
+      var dy = lc.y - H * 0.44;
+      box.animate([
+        { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },
+        { transform: 'translate(-50%,-50%) translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(0.2)', opacity: 0 }
+      ], { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' }).onfinish = finish;
+    }
+
+    box.addEventListener('click', closeOut);
+
+    if (canAnim) {
+      box.animate(reduced ? [{ opacity: 0 }, { opacity: 1 }] : [
+        { transform: 'translate(-50%,-50%) scale(0.84)', opacity: 0 },
+        { transform: 'translate(-50%,-50%) scale(1.05)', opacity: 1, offset: 0.68 },
+        { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }
+      ], { duration: reduced ? 160 : 250, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    }
+    holdTimer = setTimeout(closeOut, reduced ? 850 : 950);
+  }
+
   // ---------- 动画运行 ----------
   function startAnim() {
+    clearIdleTimer();
     if (anim.running) return;
     anim.running = true;
     tick();
@@ -357,7 +672,8 @@
     anim.running = false;
     if (anim.rafId) cancelAnimationFrame(anim.rafId);
     anim.rafId = null;
-    anim.cur = null; anim.moving = null; anim.dice = null;
+    anim.cur = null; anim.moving = null; anim.dice = null; anim.total = null;
+    clearCardOverlay();
   }
 
   function tick() {
@@ -371,9 +687,11 @@
         if (anim.total && now - anim.total.start >= anim.total.dur) anim.total = null;
         if (anim.floats.length === 0 && !anim.total) {
           anim.running = false;
-          displayState = latestState;
+          anim.rafId = null;
+          displayState = cloneForDisplay(latestState);
           drawFrame(displayState);
           buildPanel(displayState);
+          scheduleIdleFlush();
           return;
         }
         drawFrame(displayState);
@@ -387,16 +705,25 @@
 
     var ev = anim.cur;
     var elapsed = now - ev.startTime;
-    var p = Math.min(elapsed / ev.dur, 1);
+    var p;
+    if (ev.manualDone) {
+      p = (ev.done || (ev.maxDur && elapsed >= ev.maxDur)) ? 1 : 0;
+    } else {
+      p = ev.dur > 0 ? Math.min(elapsed / ev.dur, 1) : 1;
+    }
 
     if (ev.type === 'dice') {
-      // Faces change on a slowing schedule (quick at first, then settling) instead of every frame.
-      var step = Math.floor((1 - Math.pow(1 - p, 2)) * 11);
-      if (step !== ev.step) {
-        ev.step = step;
-        ev.faces = [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+      if (isReduced()) {
+        anim.dice = { faces: ev.final, p: 1 };
+      } else {
+        // Faces change on a slowing schedule (quick at first, then settling) instead of every frame.
+        var step = Math.floor((1 - Math.pow(1 - p, 2)) * 11);
+        if (step !== ev.step) {
+          ev.step = step;
+          ev.faces = [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+        }
+        anim.dice = { faces: p < 1 ? ev.faces : ev.final, p: p };
       }
-      anim.dice = { faces: p < 1 ? ev.faces : ev.final, p: p };
     } else if (ev.type === 'move') {
       updateMove(ev, p);
     }
@@ -412,26 +739,40 @@
 
   function beginEvent(ev) {
     if (ev.type === 'announce' && window.Motion && Motion.announce) Motion.announce(ev.title, ev.opts);
+    if (ev.type === 'card') { startCardOverlay(ev); return; }
+    if (ev.type === 'popcard') { startPopCardOverlay(ev); return; }
+    if (ev.type === 'rent') {
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      var c = cellCenter(ev.space);
+      spawnFloat(c, '-' + ev.amount, '#e74c3c');
+      return;
+    }
     if (ev.type === 'move' && ev.kind !== 'teleport') {
       // 构造路径
       var path = [ev.from];
-      var hops = ev.steps >= 0 ? ev.steps : ev.steps; // steps 已带符号
       var dir = ev.steps >= 0 ? 1 : -1;
       var n = Math.abs(ev.steps);
       var cur = ev.from;
       for (var k = 0; k < n; k++) { cur = (cur + dir + 28) % 28; path.push(cur); }
       ev.path = path;
-      ev.dur = Math.max(500, n * 240); // one hop at a time, slow enough to count along
+      ev.dur = isReduced() ? 120 : Math.max(500, n * 240); // one hop at a time, slow enough to count along
+    } else if (ev.type === 'move' && ev.kind === 'teleport' && isReduced()) {
+      ev.dur = 120;
     }
   }
 
   function updateMove(ev, p) {
-    if (ev.kind === 'teleport') {
+    if (ev.kind === 'teleport' || isReduced()) {
       var ctr = cellCenter(p < 0.5 ? ev.from : ev.to);
       anim.moving = { player: ev.player, x: ctr.x + tokenOffX(ev.player), y: ctr.y + tokenOffY(ev.player), alpha: Math.abs(p - 0.5) * 2 };
       return;
     }
     var hops = ev.path.length - 1;
+    if (hops <= 0) {
+      var stay = cellCenter(ev.to);
+      anim.moving = { player: ev.player, x: stay.x + tokenOffX(ev.player), y: stay.y + tokenOffY(ev.player) };
+      return;
+    }
     var fp = p * hops;
     var seg = Math.min(Math.floor(fp), hops - 1);
     var lt = fp - seg;
@@ -454,9 +795,9 @@
       anim.dice = { faces: ev.final, p: 1 };
       var sum = ev.final[0] + ev.final[1], dbl = ev.final[0] === ev.final[1];
       anim.total = { text: _tf(dbl ? 'mp_doubles_float' : 'mp_total_float', sum), doubles: dbl, start: Date.now(), dur: 2600 };
-    } else if (ev.type === 'rent') {
-      var c = cellCenter(ev.space);
-      spawnFloat(c, '-' + ev.amount, '#e74c3c');
+    } else if (ev.type === 'card' || ev.type === 'popcard') {
+      if (ev.logLine && !ev._logged) { ev._logged = true; pushLog(ev.logLine); }
+      clearCardOverlay();
     }
   }
 
@@ -464,42 +805,170 @@
     anim.floats.push({ x: ctr.x, y: ctr.y, text: text, color: color, start: Date.now(), dur: 1400 });
   }
 
+  function cardTextOf(card) {
+    if (!card) return '';
+    return (window.__ACTIVE_LANG === 'en' && card.textEn) ? card.textEn : (card.text || '');
+  }
+  function cardSignature(st) {
+    if (!st.lastCard) return '';
+    var eff = st.lastCardEffect;
+    return [st.rollCount || 0, st.lastCard.text || '', eff ? (eff.player + '|' + (eff.delta || 0) + '|' + (eff.summary || '')) : ''].join('#');
+  }
+  function rentSignature(r) {
+    return r ? [r.payer, r.owner, r.amount, r.space].join('|') : '';
+  }
+  function taxSignature(t) {
+    return t ? [t.player, t.space, t.amount].join('|') : '';
+  }
+  function tradeSignature(tr) {
+    return tr ? [tr.from, tr.to, tr.accepted ? 1 : 0, tr.offerCash || 0, tr.requestCash || 0].join('|') : '';
+  }
+  function movesListOf(st) {
+    if (st.lastMoves && st.lastMoves.length) return st.lastMoves;
+    return st.lastMove ? [st.lastMove] : [];
+  }
+  function movesSignature(st) {
+    var list = movesListOf(st);
+    return list.map(moveSignature).join(';');
+  }
+
   // ---------- diff → 事件 ----------
   function buildEvents(st) {
     var evs = [];
+    var moves = movesListOf(st);
+    var curMovesSig = movesSignature(st);
     var rolled = prevSnap && st.rollCount != null ? st.rollCount !== prevSnap.rollCount
-      : st.lastMove && moveSignature(st.lastMove) !== (prevSnap && prevSnap.lastMove) && st.lastMove.kind === 'walk' && st.lastMove.steps === (st.dice[0] + st.dice[1]);
+      : moves.length > 0 && curMovesSig !== (prevSnap && prevSnap.movesSig) && moves[0].kind === 'walk' && moves[0].steps === (st.dice[0] + st.dice[1]);
     if (rolled && st.dice && st.dice[0]) {
-      evs.push({ type: 'dice', dur: 1100, final: [st.dice[0], st.dice[1]] });
+      evs.push({ type: 'dice', dur: isReduced() ? 150 : 1100, final: [st.dice[0], st.dice[1]] });
       // Hold on the result so the total can be read before the token starts walking.
-      evs.push({ type: 'wait', dur: 650 });
+      evs.push({ type: 'wait', dur: isReduced() ? 120 : 650 });
     }
-    if (st.lastMove && moveSignature(st.lastMove) !== (prevSnap && prevSnap.lastMove)) {
-      evs.push({ type: 'move', player: st.lastMove.player, from: st.lastMove.from, to: st.lastMove.to, steps: st.lastMove.steps, kind: st.lastMove.kind, passedGo: st.lastMove.passedGo, dur: 600 });
+
+    var movesChanged = moves.length > 0 && curMovesSig !== (prevSnap && prevSnap.movesSig);
+    var cardChanged = !!(st.lastCard && cardSignature(st) !== (prevSnap && prevSnap.cardSig));
+    var taxChanged = !!(st.lastTax && taxSignature(st) !== (prevSnap && prevSnap.taxSig));
+    var newlyJailed = [];
+    if (prevSnap) {
+      (st.inJail || []).forEach(function (j, i) {
+        if (j && !prevSnap.jail[i]) newlyJailed.push(i);
+      });
     }
-    if (st.lastRent && st.lastRent !== (prevSnap && prevSnap.lastRent) && st.lastRent.amount > 0) {
-      evs.push({ type: 'rent', space: st.lastRent.space, amount: st.lastRent.amount, owner: st.lastRent.owner, dur: 300 });
-      pushLog(_tf('mp_pay_rent', nameOf(st.lastRent.payer), st.lastRent.amount, nameOf(st.lastRent.owner)));
+
+    function pushMoveEv(mv) {
+      evs.push({ type: 'move', player: mv.player, from: mv.from, to: mv.to, steps: mv.steps, kind: mv.kind, passedGo: mv.passedGo, dur: 600 });
     }
-    if (st.lastCard && st.lastCard !== (prevSnap && prevSnap.lastCard)) {
-      pushLog('🎴 ' + st.lastCard.text);
+    function pushCardEv() {
+      var cText = cardTextOf(st.lastCard);
       var eff = st.lastCardEffect;
-      var who = eff && eff.player === playerIndex ? _t('mp_you_drew_card') : _tf('mp_drew_card', nameOf(eff ? eff.player : st.currentPlayer));
-      announceEv(evs, who, { icon: '🎴', sub: (eff && eff.summary) || st.lastCard.text, tone: eff && eff.tone === 'gain' ? 'gain' : eff && eff.tone === 'loss' ? 'loss' : 'info', ms: 2200 });
+      var actor = eff ? eff.player : st.currentPlayer;
+      var who = actor === playerIndex ? _t('mp_you_drew_card') : _tf('mp_drew_card', nameOf(actor));
+      var tone = eff && eff.tone === 'gain' ? 'gain' : eff && eff.tone === 'loss' ? 'loss' : (!eff ? 'gain' : 'info');
+      var effBadge = '';
+      if (eff && eff.delta) effBadge = (eff.delta > 0 ? '+$' + eff.delta : '-$' + Math.abs(eff.delta));
+      else if (eff && eff.summary && eff.summary !== cText) effBadge = eff.summary;
+      evs.push({
+        type: 'card',
+        manualDone: true,
+        maxDur: 2800,
+        dur: 2350,
+        who: who,
+        cardText: cText,
+        effBadge: effBadge,
+        tone: tone,
+        logLine: '🎴 ' + cText
+      });
     }
+    function pushJailPopEv(pi) {
+      var whoName = pi === playerIndex ? _t('mp_you') : nameOf(pi);
+      var txt = _tf('mp_ann_jail', whoName);
+      evs.push({
+        type: 'popcard',
+        manualDone: true,
+        maxDur: 1800,
+        dur: 1400,
+        icon: '🚔',
+        title: txt,
+        tone: 'warn',
+        logLine: '🚔 ' + txt
+      });
+    }
+
+    var jailShown = false;
+    if (movesChanged) {
+      var m0 = moves[0];
+      if (m0.cause === 'jail' && newlyJailed.indexOf(m0.player) >= 0) {
+        // 3rd double straight to jail: pop jail card then teleport
+        pushJailPopEv(m0.player);
+        jailShown = true;
+      }
+      pushMoveEv(m0);
+
+      // Between primary walk and any follow-up move: show Chance card OR Go-to-Jail pop
+      if (cardChanged) {
+        pushCardEv();
+        if (st.lastCard && st.lastCard.type === 'jail') jailShown = true;
+      } else if (moves.length > 1 && moves[1].cause === 'jail' && newlyJailed.indexOf(moves[1].player) >= 0) {
+        pushJailPopEv(moves[1].player);
+        jailShown = true;
+      }
+
+      for (var mi = 1; mi < moves.length; mi++) {
+        if (mi > 1 && moves[mi].cause === 'jail' && newlyJailed.indexOf(moves[mi].player) >= 0 && !jailShown) {
+          pushJailPopEv(moves[mi].player);
+          jailShown = true;
+        }
+        pushMoveEv(moves[mi]);
+      }
+    } else if (cardChanged) {
+      pushCardEv();
+      if (st.lastCard && st.lastCard.type === 'jail') jailShown = true;
+    }
+
+    if (taxChanged) {
+      var tx = st.lastTax;
+      var spLabel = (window.__ACTIVE_LANG === 'en' && tx.nameEn) ? tx.nameEn : (tx.name || '');
+      var actorLabel = tx.player === playerIndex ? _t('mp_you') : nameOf(tx.player);
+      evs.push({
+        type: 'popcard',
+        manualDone: true,
+        maxDur: 1800,
+        dur: 1400,
+        icon: '💰',
+        title: spLabel,
+        sub: '-$' + tx.amount,
+        tone: 'loss',
+        space: tx.space,
+        floatText: '-$' + tx.amount,
+        floatColor: '#e74c3c',
+        logLine: '💰 ' + _tf('mp_paid_tax', actorLabel, spLabel, tx.amount)
+      });
+    }
+
+    if (st.lastRent && rentSignature(st.lastRent) !== (prevSnap && prevSnap.rentSig) && st.lastRent.amount > 0) {
+      evs.push({
+        type: 'rent',
+        space: st.lastRent.space,
+        amount: st.lastRent.amount,
+        owner: st.lastRent.owner,
+        logLine: _tf('mp_pay_rent', nameOf(st.lastRent.payer), st.lastRent.amount, nameOf(st.lastRent.owner)),
+        dur: 300
+      });
+    }
+
     if (prevSnap) {
       var board = st.board || [];
       var owners = ownersOf(st);
       Object.keys(owners).forEach(function (i) {
         var prop = { owner: owners[i] }, before = prevSnap.owners[i];
-        if (prop.owner != null && before == null && !(st.lastTrade && st.lastTrade !== prevSnap.lastTrade)) {
+        if (prop.owner != null && before == null && !(st.lastTrade && tradeSignature(st.lastTrade) !== prevSnap.tradeSig)) {
           announceEv(evs, _tf('mp_ann_bought', prop.owner === playerIndex ? _t('mp_you') : nameOf(prop.owner), spName(board[i])), { icon: '🏠', tone: 'gain', ms: 1300 });
         }
       });
-      (st.inJail || []).forEach(function (j, i) {
-        if (j && !prevSnap.jail[i]) announceEv(evs, _tf('mp_ann_jail', i === playerIndex ? _t('mp_you') : nameOf(i)), { icon: '🚔', tone: 'warn', ms: 1800 });
-      });
-      if (st.lastTrade && st.lastTrade.accepted && st.lastTrade !== prevSnap.lastTrade) {
+      if (!jailShown) {
+        newlyJailed.forEach(function (i) { pushJailPopEv(i); });
+      }
+      if (st.lastTrade && st.lastTrade.accepted && tradeSignature(st.lastTrade) !== prevSnap.tradeSig) {
         announceEv(evs, _t('mp_ann_trade_done'), { icon: '🤝', sub: nameOf(st.lastTrade.from) + ' ⇄ ' + nameOf(st.lastTrade.to), tone: 'info', ms: 1600 });
       }
       (st.eliminated || []).forEach(function (e, i) {
@@ -562,10 +1031,17 @@
 
   function snapOf(st) {
     return {
-      lastMove: moveSignature(st.lastMove), lastCard: st.lastCard, lastRent: st.lastRent, dice: st.dice ? [st.dice[0], st.dice[1]] : [0, 0], rollCount: st.rollCount,
-      lastTrade: st.lastTrade,
+      lastMove: moveSignature(st.lastMove),
+      movesSig: movesSignature(st),
+      cardSig: cardSignature(st),
+      rentSig: rentSignature(st.lastRent),
+      taxSig: taxSignature(st.lastTax),
+      tradeSig: tradeSignature(st.lastTrade),
+      dice: st.dice ? [st.dice[0], st.dice[1]] : [0, 0],
+      rollCount: st.rollCount,
       owners: ownersOf(st),
-      jail: (st.inJail || []).slice(), elim: (st.eliminated || []).slice()
+      jail: (st.inJail || []).slice(),
+      elim: (st.eliminated || []).slice()
     };
   }
 
@@ -947,15 +1423,22 @@
       container.innerHTML = '';
       latestState = displayState = prevSnap = null; eventLog = [];
       stopAnim(); anim.queue = []; anim.floats = [];
+      clearIdle();
       _cont = container;
       var wrap = document.createElement('div');
       wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;padding:6px;';
       container.appendChild(wrap);
       wrapEl = wrap;
+      stageEl = document.createElement('div');
+      stageEl.style.cssText = 'position:relative;display:inline-block;line-height:0;flex-shrink:0;';
+      wrap.appendChild(stageEl);
       sideEl = document.createElement('div');
       canvas = document.createElement('canvas');
-      canvas.style.cssText = 'border-radius:10px;box-shadow:0 4px 20px rgba(90,74,50,.18);';
-      wrap.appendChild(canvas);
+      canvas.style.cssText = 'border-radius:10px;box-shadow:0 4px 20px rgba(90,74,50,.18);display:block;';
+      stageEl.appendChild(canvas);
+      cardLayerEl = document.createElement('div');
+      cardLayerEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:10px;';
+      stageEl.appendChild(cardLayerEl);
       wrap.appendChild(sideEl);
       ctx = canvas.getContext('2d');
       computeSize();
@@ -1000,12 +1483,19 @@
           anim.queue = []; stopAnim();
           displayState = cloneForDisplay(st);
           drawFrame(displayState); buildPanel(displayState);
+          scheduleIdleFlush();
         } else {
           // 把当前 displayState 作为动画起点（其 positions 仍是动画前的旧值）
+          clearIdleTimer();
           for (var i = 0; i < evs.length; i++) anim.queue.push(evs[i]);
           startAnim();
           buildPanel(displayState); // 动画中禁用按钮（startAnim 之后 anim.running 才为真）
         }
+      } else if (isAnimBusy()) {
+        // An animation is still running and this broadcast brought no new events (e.g. timer or
+        // other non-animated update): keep latestState, never overwrite displayState or the token
+        // jumps to its destination while queued dice/walk animations play again.
+        buildPanel(displayState);
       } else {
         displayState = cloneForDisplay(st);
         drawFrame(displayState);
@@ -1014,6 +1504,15 @@
       buildLegend(st);
       updateStatus(st, winner);
     },
+
+    whenIdle: function (cb) {
+      if (typeof cb !== 'function') return;
+      if (!isAnimBusy() && !idleTimer) {
+        cb();
+        return;
+      }
+      idleWaiters.push(cb);
+    }
   });
 
   function updateStatus(st, winner) {

@@ -79,7 +79,7 @@ exports.createState = () => ({
   jailTurns: [], eliminated: [], currentPlayer: 0, dice: [0, 0],
   lastCard: null, winner: null, _playerCount: 0, pendingAction: null,
   freeRentCards: [], lastCardEffect: null, doublesCount: 0, rollAgain: false, rollCount: 0, round: 1, roundLimit: DEFAULT_ROUND_LIMIT, assets: [], endReason: null,
-  board: BOARD, lastMove: null, lastRent: null, tradeOffer: null, lastTrade: null,
+  board: BOARD, lastMove: null, lastMoves: [], lastRent: null, lastTax: null, tradeOffer: null, lastTrade: null,
 });
 
 exports.initGame = (state, playerCount) => {
@@ -106,7 +106,9 @@ exports.initGame = (state, playerCount) => {
   state.endReason = null;
   state.board = BOARD;
   state.lastMove = null;
+  state.lastMoves = [];
   state.lastRent = null;
+  state.lastTax = null;
   state.tradeOffer = null;
   state.lastTrade = null;
 };
@@ -194,7 +196,7 @@ function startTurnOf(state, prev, next) {
   state.assets = computeAssets(state);
   state.currentPlayer = next; state.phase = 'waiting'; state.pendingAction = null;
   state.doublesCount = 0; state.rollAgain = false;
-  state.lastCard = null; state.lastCardEffect = null; state.lastMove = null; state.lastRent = null;
+  state.lastCard = null; state.lastCardEffect = null; state.lastMove = null; state.lastMoves = []; state.lastRent = null; state.lastTax = null;
 }
 
 
@@ -221,6 +223,12 @@ function canBuildOnSpace(state, playerIndex, pos) {
   const prop = state.properties[pos];
   if (!prop || prop.owner !== playerIndex || prop.houses >= 5) return false;
   return getGroupSpaces(space.group).every(x => state.properties[x.i] && state.properties[x.i].owner === playerIndex);
+}
+
+function recordMove(state, move) {
+  state.lastMove = move;
+  if (!Array.isArray(state.lastMoves)) state.lastMoves = [];
+  state.lastMoves.push(move);
 }
 
 function setLastCardEffect(state, playerIndex, extra) {
@@ -253,7 +261,7 @@ function applyLanding(state, playerIndex) {
   if (!space) { state.phase = 'end_turn'; return; }
 
   if (space.type === 'go_to_jail') {
-    state.lastMove = { player: playerIndex, from: pos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport' };
+    recordMove(state, { player: playerIndex, from: pos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport', cause: 'jail' });
     state.positions[playerIndex] = JAIL_INDEX;
     state.inJail[playerIndex] = true; state.jailTurns[playerIndex] = 0;
     state.phase = 'end_turn'; return;
@@ -317,18 +325,18 @@ function applyLanding(state, playerIndex) {
       const passed = state.positions[playerIndex] > card.target;
       if (passed) state.cash[playerIndex] += 200;
       const fwd = ((card.target - pos) + BOARD_SIZE) % BOARD_SIZE;
-      state.lastMove = { player: playerIndex, from: pos, to: card.target, steps: fwd, passedGo: passed, kind: 'walk' };
+      recordMove(state, { player: playerIndex, from: pos, to: card.target, steps: fwd, passedGo: passed, kind: 'walk', cause: 'card' });
       state.positions[playerIndex] = card.target;
       setLastCardEffect(state, playerIndex, { tone: passed ? 'gain' : 'neutral', delta: passed ? 200 : 0, summary: (passed ? '+200 · ' : '') + _t(state, card.text, card.textEn) });
     } else if (card.type === 'jail') {
-      state.lastMove = { player: playerIndex, from: pos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport' };
+      recordMove(state, { player: playerIndex, from: pos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport', cause: 'card' });
       state.positions[playerIndex] = JAIL_INDEX; state.inJail[playerIndex] = true; state.jailTurns[playerIndex] = 0;
       setLastCardEffect(state, playerIndex, { tone: 'loss', summary: _t(state, '入狱 · ', 'Go to Jail · ') + _t(state, card.text, card.textEn) });
     } else if (card.type === 'advance') {
       const np = ((state.positions[playerIndex] + card.steps) + BOARD_SIZE) % BOARD_SIZE;
       const passedGo = card.steps > 0 && np < pos;
       if (passedGo) state.cash[playerIndex] += 200;
-      state.lastMove = { player: playerIndex, from: pos, to: np, steps: card.steps, passedGo: passedGo, kind: 'walk' };
+      recordMove(state, { player: playerIndex, from: pos, to: np, steps: card.steps, passedGo: passedGo, kind: 'walk', cause: 'card' });
       state.positions[playerIndex] = np;
       setLastCardEffect(state, playerIndex, { tone: passedGo ? 'gain' : 'neutral', delta: passedGo ? 200 : 0, summary: (passedGo ? '+200 · ' : '') + _t(state, card.text, card.textEn) });
     } else if (card.type === 'free_rent') {
@@ -350,6 +358,7 @@ function applyLanding(state, playerIndex) {
 
   if (space.type === 'tax') {
     state.cash[playerIndex] -= space.amount;
+    state.lastTax = { player: playerIndex, space: pos, amount: space.amount, name: space.name, nameEn: space.nameEn };
     checkBankruptcy(state);
     if (state.phase !== 'gameover') state.phase = 'end_turn';
     return;
@@ -469,6 +478,10 @@ exports.handleMove = (data, state, playerIndex) => {
     const isDouble = dice[0] === dice[1];
     const jailedAtRollStart = !!state.inJail[playerIndex];
     state.lastCard = null;
+    state.lastMoves = [];
+    state.lastTax = null;
+    state.lastRent = null;
+    state.lastCardEffect = null;
     state.rollAgain = false;
 
     if (state.inJail[playerIndex]) {
@@ -495,7 +508,7 @@ exports.handleMove = (data, state, playerIndex) => {
         // Third double in a row: straight to jail without moving.
         state.doublesCount = 0;
         state.lastRent = null; state.lastCardEffect = null;
-        state.lastMove = { player: playerIndex, from: oldPos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport' };
+        recordMove(state, { player: playerIndex, from: oldPos, to: JAIL_INDEX, steps: 0, passedGo: false, kind: 'teleport', cause: 'jail' });
         state.positions[playerIndex] = JAIL_INDEX;
         state.inJail[playerIndex] = true; state.jailTurns[playerIndex] = 0;
         state.phase = 'end_turn';
@@ -509,7 +522,7 @@ exports.handleMove = (data, state, playerIndex) => {
     const passedGo = newPos < oldPos || newPos === 0;
     if (passedGo) state.cash[playerIndex] += 200;
     state.lastRent = null; state.lastCardEffect = null;
-    state.lastMove = { player: playerIndex, from: oldPos, to: newPos, steps: steps, passedGo: passedGo, kind: 'walk' };
+    recordMove(state, { player: playerIndex, from: oldPos, to: newPos, steps: steps, passedGo: passedGo, kind: 'walk', cause: 'roll' });
     state.positions[playerIndex] = newPos;
     applyLanding(state, playerIndex);
     settleRollAgain(state, playerIndex);
