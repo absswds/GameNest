@@ -79,6 +79,7 @@ const CONFIG = {
   flightchess: { sizes: [4, 2] },
   go9: { sizes: [2] },
   gomoku: { sizes: [2] },
+  guandan: { sizes: [4], options: [{ gdLength: 4 }, { gdLength: 8 }] },
   hearts: { sizes: [4] },
   liarsbar: { sizes: [4, 3] },
   liarsdice: { sizes: [4, 2] },

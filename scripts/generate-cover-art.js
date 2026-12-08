@@ -52,6 +52,7 @@ const covers = [
   { id: 'liarsdice', palette: ['#f6eee6', '#e2c0a4', '#b5452f', '#22130e'], motif: 'liarsdice' },
   { id: 'pool', palette: ['#edf1ec', '#bcd3c2', '#2f6b4a', '#13201a'], motif: 'pool' },
   { id: 'mahjong-sichuan', palette: ['#f4efe7', '#c7d0c6', '#2f7a55', '#14231a'], motif: 'mahjong' },
+  { id: 'guandan', palette: ['#f6efe8', '#e4c3ad', '#c0392b', '#23140f'], motif: 'guandan' },
 ];
 
 function ensureDir(dirPath) {
@@ -206,6 +207,22 @@ function motifSvg(cover) {
         ${circle(1270, 740, 80, dark)}
         <circle cx="1270" cy="740" r="58" stroke="#fff8ef" stroke-width="14" fill="none" stroke-dasharray="22 16"/>
       `;
+    case 'guandan': {
+      // A four-of-a-kind bomb fanned out (two decks, so the same suit repeats) and a level ribbon
+      const gdCard = (x, y, color) =>
+        `<rect x="${x + 6}" y="${y + 10}" width="180" height="260" rx="24" fill="${dark}" opacity="0.18"/>` +
+        `<rect x="${x}" y="${y}" width="180" height="260" rx="24" fill="#fff8ef" stroke="${dark}" stroke-opacity="0.35" stroke-width="4"/>` +
+        `<text x="${x + 28}" y="${y + 92}" font-size="88" font-weight="700" fill="${color}">2</text>` +
+        `<text x="${x + 152}" y="${y + 230}" font-size="88" font-weight="700" fill="${color}" text-anchor="end" opacity="0.9">${color === accent ? '♥' : '♠'}</text>`;
+      return `
+        <g transform="rotate(-18 1180 760)">${gdCard(1000, 330, accent)}</g>
+        <g transform="rotate(-6 1180 760)">${gdCard(1060, 310, dark)}</g>
+        <g transform="rotate(6 1180 760)">${gdCard(1120, 310, accent)}</g>
+        <g transform="rotate(18 1180 760)">${gdCard(1180, 330, dark)}</g>
+        ${block(1000, 700, 360, 110, 55, accent)}
+        <text x="1180" y="778" font-size="64" font-weight="700" fill="#fff8ef" text-anchor="middle">A</text>
+      `;
+    }
     case 'liarsdice':
       return `
         ${block(1000, 300, 170, 170, 32, '#fff8ef')}

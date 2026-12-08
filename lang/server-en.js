@@ -422,4 +422,15 @@ module.exports = {
   'pool_place_d': 'Cue ball must be placed inside the D semicircle',
   'pool_nominate_required': 'Please nominate a colour ball first',
   'pool_invalid_nominate': 'Invalid or unavailable nominated colour ball',
+
+  // Guandan (gd_)
+  'gd_click_next_round': 'Click Next Round to continue',
+  'gd_invalid_format': 'Invalid move format',
+  'gd_must_lead': 'You must lead this trick',
+  'gd_card_not_in_hand': 'Card not in hand',
+  'gd_invalid_play': 'Invalid card combination',
+  'gd_doesnt_beat': 'Does not beat the table play',
+  'gd_invalid_return': 'Please choose a card to return',
+  'gd_return_too_high': 'Returned card must be rank 10 or lower',
+  'gd_already_returned': 'You have already returned a tribute card',
 };

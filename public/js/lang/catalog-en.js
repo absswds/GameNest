@@ -363,4 +363,13 @@
     category: 'Sports',
     tags: ['Billiards', 'Physics', '2-Player'],
   };
+  window.__LANG.en.catalog.guandan = {
+    name: 'Guandan',
+    subtitle: 'Two-deck team climbing with wild level hearts',
+    description: 'Four-player 2v2 partnership card game with two decks (108 cards), wild heart level cards, tribute exchanges, and climbing levels from 2 past A.',
+    players: '4 players',
+    duration: '~20 min',
+    category: 'Cards & Tiles',
+    tags: ['Team', 'Climbing', 'Cards'],
+  };
 })();

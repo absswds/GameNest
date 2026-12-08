@@ -33,7 +33,7 @@
     'reversi', 'gomoku', 'chess', 'connect4', 'checkers', 'chinesechess', 'go9', 'hearts', 'battleship',
     'tictactoe', 'numberbomb', 'twentyfour', 'uno', 'doudizhu', 'bigtwo', 'texas', 'liarsbar',
     'exploding-kittens', 'flightchess', 'mahjong-sichuan', 'mahjong-cantonese',
-    'monopoly', 'werewolf', 'sanguo', 'rummikub', 'davinci', '2048', 'snakebattle', 'sudoku', 'sheeptile', 'undercover', 'quizrace', 'paodekuai', 'blackjack', 'liarsdice', 'pool'
+    'monopoly', 'werewolf', 'sanguo', 'rummikub', 'davinci', '2048', 'snakebattle', 'sudoku', 'sheeptile', 'undercover', 'quizrace', 'paodekuai', 'blackjack', 'liarsdice', 'pool', 'guandan'
   ];
 
   // ---- Game name lookup ----
@@ -45,7 +45,7 @@
   // Games that can be started and played solo (defined in game-catalog.js).
   const SOLO_GAMES = window.SOLO_GAMES || [];
   // Games that need more than 2 players to start (mirrors the server-side minPlayers)
-  const MIN_PLAYERS = { bigtwo: 3 };
+  const MIN_PLAYERS = { bigtwo: 3, guandan: 4 };
 
   let roomOptions = {};
   let match = null; // best-of-N score for board games, from the server
@@ -1240,6 +1240,28 @@
         ], pdkTurnTime));
         target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), pdkDiff));
       });
+    } else if (game === 'guandan') {
+      var gdLenRaw = roomOptions.gdLength;
+      var gdLength = (Number(gdLenRaw) === 4 || Number(gdLenRaw) === 8) ? Number(gdLenRaw) : 'A';
+      var gdTimeRaw = roomOptions.gdTurnTime;
+      var gdTurnTime = (gdTimeRaw !== undefined && gdTimeRaw !== null && gdTimeRaw !== '' && [0, 20, 30].indexOf(Number(gdTimeRaw)) >= 0) ? Number(gdTimeRaw) : 30;
+      var gdDiff = roomOptions.difficulty || 'normal';
+      var gdLenLabel = gdLength === 'A' ? _t('gd_length_a') : tf('gd_length_n', gdLength);
+      var gdTimeLabel = gdTurnTime === 0 ? _t('gd_turn_time_off') : tf('gd_turn_time_n', gdTurnTime);
+      parts.push(gdLenLabel, gdTimeLabel, diffLabelText(gdDiff));
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('gd_length_opt'), 'gdLength', [
+          { value: 'A', label: _t('gd_length_a') },
+          { value: 4, label: tf('gd_length_n', 4) },
+          { value: 8, label: tf('gd_length_n', 8) }
+        ], gdLength));
+        target.appendChild(optSegRow(_t('gd_turn_time_opt'), 'gdTurnTime', [
+          { value: 0, label: _t('gd_turn_time_off') },
+          { value: 20, label: tf('gd_turn_time_n', 20) },
+          { value: 30, label: tf('gd_turn_time_n', 30) }
+        ], gdTurnTime));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), gdDiff));
+      });
     } else if (game === 'liarsdice') {
       var ldStartDice = [3, 4, 5].indexOf(Number(roomOptions.startDice)) >= 0 ? Number(roomOptions.startDice) : 5;
       var ldOnesWild = roomOptions.onesWild !== false && roomOptions.onesWild !== 'false';
@@ -1865,7 +1887,7 @@
       else if (state && state.currentPlayer >= 0) st.textContent = _t('opponent_turn');
       else if (state) st.textContent = _t('realtime_race');
       // These renderers draw their own whose-turn header; the generic line would be wrong for them.
-      if (game === 'sanguo' || game === 'werewolf' || game === 'undercover' || game === 'quizrace' || game === 'blackjack' || game === 'liarsdice') st.style.display = 'none';
+      if (game === 'sanguo' || game === 'werewolf' || game === 'undercover' || game === 'quizrace' || game === 'blackjack' || game === 'liarsdice' || game === 'guandan') st.style.display = 'none';
     }
   }
 
@@ -2093,6 +2115,29 @@
     return h + '</tbody></table></div>';
   }
 
+  function gdResultTable(winner) {
+    var winTeam = winner === -2 ? 0 : 1;
+    var myTeam = playerIndex % 2;
+    var ranks = state.teamLevelRanks || ['2', '2'];
+    var rr = state.roundResult || {};
+    var order = Array.isArray(rr.finishOrder) ? rr.finishOrder : [];
+    var finishKeys = ['gd_rank_1', 'gd_rank_2', 'gd_rank_3', 'gd_rank_4'];
+    var h = '<div class="res-camp">' + esc(_t(winTeam === myTeam ? 'gd_win_our_team' : 'gd_win_opp_team')) + '</div>';
+    h += '<div style="font-size:13px;margin:6px 0 8px;">' +
+      esc(_t('gd_our_team')) + ': <b>' + esc(ranks[myTeam]) + '</b> · ' +
+      esc(_t('gd_opp_team')) + ': <b>' + esc(ranks[1 - myTeam]) + '</b></div>';
+    if (order.length === 4) {
+      h += '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + esc(_t('gd_tbl_finish')) + '</th><th class="pdk-name">' + esc(_t('gd_tbl_player')) + '</th><th>' + esc(_t('gd_tbl_team')) + '</th></tr></thead><tbody>';
+      order.forEach(function(seat, pos) {
+        var nm = seat === playerIndex ? _t('you') : window.getPlayerName(seat);
+        var teamLbl = (seat % 2 === myTeam) ? _t('gd_our_team') : _t('gd_opp_team');
+        h += '<tr' + (seat === playerIndex ? ' class="me"' : '') + '><td>' + esc(_t(finishKeys[pos])) + '</td><td class="pdk-name">' + esc(nm) + '</td><td>' + esc(teamLbl) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    return h;
+  }
+
   function showResult(winner) {
     if (game === 'mahjong-sichuan' || game === 'mahjong-cantonese') return;
     exitFullscreen();
@@ -2158,6 +2203,10 @@
       isWin = (winner === playerIndex);
       txt = isWin ? _t('you_win') : _t('you_lose');
       subHtml = pdkScoreTable();
+    } else if (game === 'guandan' && state) {
+      isWin = Array.isArray(state.winners) ? state.winners.indexOf(playerIndex) >= 0 : (winner === -2 ? playerIndex % 2 === 0 : playerIndex % 2 === 1);
+      txt = isWin ? _t('you_win') : _t('you_lose');
+      subHtml = gdResultTable(winner);
     } else if (game === 'quizrace' && state && Array.isArray(state.ranking)) {
       isWin = (winner === playerIndex);
       txt = isWin ? _t('you_win') : _t('you_lose');
