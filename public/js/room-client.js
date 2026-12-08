@@ -25,6 +25,13 @@
   let leavingOnPurpose = false; // the app itself is navigating away: no beforeunload prompt
   let seatSwapFromIndex = null;
   let resultHapticPlayed = false;
+  let resultEpoch = 0;
+  let resultHandledForGameEnd = false;
+
+  function resetResultWaitState() {
+    resultEpoch += 1;
+    resultHandledForGameEnd = false;
+  }
 
   el.roomBadge.textContent = roomId;
 
@@ -257,6 +264,7 @@
         var wasRestart = false;
         if (msg.state && (msg.state.winner === null || msg.state.winner === undefined)) {
           resultHapticPlayed = false;
+          resetResultWaitState();
         }
         if (state && state.winner != null && msg.state &&
             (msg.state.winner === null || msg.state.winner === undefined)) {
@@ -289,6 +297,7 @@
       },
       game_started(msg) {
         resultHapticPlayed = false;
+        resetResultWaitState();
         state = msg.state;
         if (msg.match !== undefined) match = msg.match;
         players = msg.players;
@@ -307,6 +316,7 @@
       // Host started a new game: non-hosts should drop their result overlay
       // and see "continue" instead of "play again".
       game_restart(msg) {
+        resetResultWaitState();
         if (!isHost) {
           if (typeof window._updateOverlayForNewGame === 'function') {
             window._updateOverlayForNewGame();
@@ -331,6 +341,7 @@
       },
       // Host removed this player from the room: clear local state and go back to lobby.
       kicked(msg) {
+        resetResultWaitState();
         exitFullscreen();
         setImmersiveLandscape(false);
         terminalRoomError = true;
@@ -448,6 +459,7 @@
         updateWaitingRoom();
       }
       if (type === 'player_left') {
+        resetResultWaitState();
         el.status.textContent = _t('opponent_left');
         el.overlay.style.display = 'none';
       }
@@ -836,6 +848,7 @@
 
   function showLobby() {
     resultHapticPlayed = false;
+    resetResultWaitState();
     exitFullscreen();
     setImmersiveLandscape(false);
     if (el.fsEnterBtn) el.fsEnterBtn.style.display = 'none';
@@ -2065,6 +2078,7 @@
     if (!state) return;
     var key = rendererKeyFor(game);
     if (!currentRenderer || currentRendererKey !== key) {
+      resetResultWaitState();
       if (typeof unregisterAllActions === 'function') unregisterAllActions();
       currentRenderer = window.gameRenderers.get(key);
       currentRendererKey = key;
@@ -2074,7 +2088,23 @@
     window.gamePlayers = players;
     if (currentRenderer) currentRenderer.render(state, el.boardArea, playerIndex, state.winner);
     updateStageInfo();
-    if (state.winner !== null && state.winner !== undefined) showResult(state.winner);
+    if (state.winner !== null && state.winner !== undefined) {
+      if (currentRenderer && typeof currentRenderer.whenIdle === 'function') {
+        if (!resultHandledForGameEnd) {
+          resultHandledForGameEnd = true;
+          var w = state.winner;
+          var epoch = resultEpoch;
+          currentRenderer.whenIdle(function() {
+            if (epoch !== resultEpoch) return;
+            if (roomPhase !== 'playing' || leavingOnPurpose) return;
+            if (!state || state.winner === null || state.winner === undefined) return;
+            showResult(w);
+          });
+        }
+      } else {
+        showResult(state.winner);
+      }
+    }
   }
 
   // 卧底结算：胜负阵营 + 词卡 + 玩家 | 身份 | 结果（表格样式沿用跑得快的 pdk-score）
@@ -2339,6 +2369,7 @@
       var finished = el.overlay.style.display === 'flex' || (state && state.winner !== null && state.winner !== undefined);
       if (!finished && !confirm(_t('restart_confirm'))) return;
       el.overlay.style.display = 'none';
+      resetResultWaitState();
       if (typeof window._beforeGameRestart === 'function') window._beforeGameRestart();
       send('game_restart');
     } else {
@@ -2356,6 +2387,7 @@
   window.doNextRound = function() {
     if (isHost) {
       el.overlay.style.display = 'none';
+      resetResultWaitState();
       if (typeof window._beforeGameRestart === 'function') window._beforeGameRestart();
       send('game_restart');
     } else {
@@ -2372,12 +2404,14 @@
   };
 
   window.doReturnToRoom = function() {
+    resetResultWaitState();
     exitFullscreen();
     el.overlay.style.display = 'none';
     send('return_to_room');
   };
 
   window.doLeaveRoom = function() {
+    resetResultWaitState();
     if (typeof window._beforeLeaveRoom === 'function') window._beforeLeaveRoom();
     // 页面马上要 location.replace 跳走，showLobby() 不会执行，必须在这里主动解锁横屏
     exitFullscreen();
