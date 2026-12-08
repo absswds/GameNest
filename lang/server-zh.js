@@ -221,6 +221,7 @@ module.exports = {
   'gk_invalid_position': '无效位置',
   'gk_out_of_bounds': '超出棋盘范围',
   'gk_position_occupied': '该位置已被占用',
+  'gk_forbidden': '黑棋禁手（三三、四四或长连）不能下这里',
 
   // Go 9x9 (go_)
   'go_out_of_bounds': '超出棋盘',
@@ -288,6 +289,7 @@ module.exports = {
   'uno_must_draw_or_play': '必须先摸牌或出+2/+4叠加',
   'uno_cannot_play_card': '不能出这张牌',
   'uno_invalid_color': '颜色无效',
+  'uno_need_swap_target': '出7换牌需要指定另一位玩家',
 
   // Tic Tac Toe (ttt_)
   'ttt_invalid_cell': '无效的落子位置',

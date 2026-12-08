@@ -3,6 +3,16 @@
 
 const COLORS = ['red', 'blue', 'green', 'yellow'];
 
+function isStackOn(state) {
+  const v = state && state._options && state._options.unoStack;
+  return v !== false && v !== 'false';
+}
+
+function isSevenZeroOn(state) {
+  const v = state && state._options && state._options.unoSevenZero;
+  return v === true || v === 'true';
+}
+
 exports.name = 'uno';
 exports.maxPlayers = 6;
 
@@ -46,6 +56,7 @@ exports.createState = () => ({
   drawStack: 0,
   unoCalled: [],     // per-player: has called UNO when at 1 card
   pendingChallenge: null,  // { by, target, handSnapshot, priorColor, chosenColor } | null
+  lastSwap: null,
 });
 
 function initGame(state, playerCount) {
@@ -68,6 +79,7 @@ function initGame(state, playerCount) {
   state.unoCalled = Array(playerCount).fill(true); // start true (no need at game start)
   state.pendingChallenge = null;
   state.lastChallenge = null;
+  state.lastSwap = null;
 }
 exports.initGame = initGame;
 
@@ -107,7 +119,7 @@ exports.handleMove = (data, state, playerIndex) => {
   if (state.winner !== null) return 'g_game_over';
 
   const hand = state.hands[playerIndex];
-  const { cardId, chosenColor, uno, challengeResponse } = data || {};
+  const { cardId, chosenColor, uno, challengeResponse, swapWith } = data || {};
 
   // ---- +4 Challenge response (must resolve before any other move) ----
   // When a +4 is pending, the turn belongs to the challenge target — not the
@@ -135,6 +147,7 @@ exports.handleMove = (data, state, playerIndex) => {
     // Draw a card
     if (state.drawStack > 0) {
       // Must draw accumulated penalty
+      state.lastSwap = null;
       const count = state.drawStack;
       state.drawStack = 0;
       drawCards(hand, count, state);
@@ -144,6 +157,7 @@ exports.handleMove = (data, state, playerIndex) => {
     // Official rule: may only draw when holding no playable card.
     const hasPlayable = hand.some(c => canPlay(c, state));
     if (hasPlayable) return 'uno_have_playable_card';
+    state.lastSwap = null;
     drawCards(hand, 1, state);
     state.currentPlayer = nextPlayer(state);
     return null;
@@ -153,9 +167,21 @@ exports.handleMove = (data, state, playerIndex) => {
   if (cardIdx === -1) return 'uno_card_not_in_hand';
   const card = hand[cardIdx];
 
-  if (state.drawStack > 0 && card.value !== '+2' && card.value !== '+4') return 'uno_must_draw_or_play';
+  if (state.drawStack > 0) {
+    if (!isStackOn(state)) return 'uno_must_draw_or_play';
+    if (card.value !== '+2' && card.value !== '+4') return 'uno_must_draw_or_play';
+  }
   if (!canPlay(card, state) && state.drawStack === 0) return 'uno_cannot_play_card';
   if (card.color === 'wild' && chosenColor !== undefined && !COLORS.includes(chosenColor)) return 'uno_invalid_color';
+
+  const sevenZero = isSevenZeroOn(state);
+  if (sevenZero && card.value === '7' && hand.length > 1) {
+    if (!Number.isInteger(swapWith) || swapWith < 0 || swapWith >= state.hands.length || swapWith === playerIndex) {
+      return 'uno_need_swap_target';
+    }
+  }
+
+  state.lastSwap = null;
 
   // UNO penalty: playing last card without calling UNO → instant loss
   if (hand.length === 1 && !state.unoCalled[playerIndex]) {
@@ -217,6 +243,26 @@ exports.handleMove = (data, state, playerIndex) => {
     return null;
   }
 
+  if (sevenZero && card.value === '7') {
+    const tmp = state.hands[playerIndex];
+    state.hands[playerIndex] = state.hands[swapWith];
+    state.hands[swapWith] = tmp;
+    state.unoCalled[playerIndex] = true;
+    state.unoCalled[swapWith] = true;
+    state.lastSwap = { type: 'seven', by: playerIndex, with: swapWith };
+  } else if (sevenZero && card.value === '0') {
+    const n = state.hands.length;
+    const rotated = new Array(n);
+    for (let i = 0; i < n; i++) {
+      rotated[nextPlayerFrom(state, i)] = state.hands[i];
+    }
+    state.hands = rotated;
+    for (let i = 0; i < n; i++) {
+      state.unoCalled[i] = true;
+    }
+    state.lastSwap = { type: 'zero', by: playerIndex };
+  }
+
   if (card.value === '+4') {
     // Hold the turn: the next player must accept the draw or challenge.
     state.pendingChallenge = {
@@ -262,6 +308,7 @@ function resolveChallenge(state, challenged) {
   state.lastChallenge = { by: ch.by, challenged: challenged, hadMatch: hadMatch };
   state.pendingChallenge = null;
   state.drawStack = 0;
+  state.lastSwap = null;
 }
 
 // While a +4 is pending, the challenge target is the one who must act.

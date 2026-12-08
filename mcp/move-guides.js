@@ -3,7 +3,7 @@
 // Every move is sent as `data` of a game_move message. Seats are 0-based.
 module.exports = {
   tictactoe: 'Move {cell} cell 0-8 (row-major). Ex: {"cell":4}. state.board[9] holds seat index or null.',
-  gomoku: 'Move {row,col} 0-14. Ex: {"row":7,"col":7}.',
+  gomoku: 'Move {row,col} 0-14. Ex: {"row":7,"col":7}. If room option renju is on, Black forbidden points (double three, double four, overline; listed in state.forbidden) are refused with gk_forbidden (exact five still wins).',
   connect4: 'Move {col} column 0-6. Ex: {"col":3}.',
   reversi: 'Move {row,col}, or {pass:true} when no legal move. Ex: {"row":2,"col":3}.',
   go9: 'Move {row,col} 0-8, or {pass:true}. Ex: {"row":4,"col":4}. After two passes the game enters a scoring phase (state.phase="scoring"): either seat sends {type:"mark",row,col} to toggle a whole group dead/alive (clears both accepts), {type:"accept"} to confirm (both accepted = score), or {type:"resume"} to go back to play.',
@@ -22,7 +22,7 @@ module.exports = {
   flightchess: 'Move {action:"roll"} to roll the dice, then {action:"move",planeIndex:0-3} to move a plane (see state.diceValue / movable planes).',
   monopoly: 'Move {type:"roll"} | {type:"buy"} | {type:"skip_buy"} | {type:"build",spaceIndex?} | {type:"end_turn"}. Trading: {type:"trade_offer",to,offerCash?,offerProps?:[ids],requestCash?,requestProps?:[ids]} | {type:"trade_accept"} | {type:"trade_decline"} | {type:"trade_cancel"} (properties in a group with houses cannot be traded). Follow state phase. Rolling doubles gives another roll after the landing is settled (phase returns to waiting); a third double in a row sends you to jail. Room option roundLimit (30/50/80, 0 = unlimited, default 50): when the limit is reached the richest player (cash + property prices + house costs) wins; state.round / state.roundLimit show progress.',
 
-  uno: 'Play {cardId,chosenColor?} (chosenColor for wild: "red"|"yellow"|"green"|"blue"). Draw: {} with no cardId (see state). Call uno: {uno:true} with the play. Answer a +4 aimed at you (state.pendingChallenge.target): {challengeResponse:"accept"|"challenge"}.',
+  uno: 'Play {cardId,chosenColor?,swapWith?} (chosenColor for wild: "red"|"yellow"|"green"|"blue"; swapWith is target seat index when playing a 7 with room option unoSevenZero on, unless it is your last card). Draw: {} with no cardId (when unoStack is off you cannot stack on drawStack > 0 and must draw {}). Call uno: {uno:true} with the play. Answer a +4 aimed at you (state.pendingChallenge.target): {challengeResponse:"accept"|"challenge"}.',
   oldmaid: 'Move {cardIndex} index of the card to draw from the previous player\'s hand.',
   bigtwo: 'Move {cards:[cardId,...]} to play (1, 2, 3 or 5 cards); {cards:[]} or {pass:true} to pass. Five-card hands rank straight < flush < full house < four+one < straight flush. Card ids from your hand in state.',
   doudizhu: 'Bid: {call:true} / {pass:true}; rob: {rob:true} / {passRob:true}; play: {cards:[ids]} ; pass: {pass:true}; end: {action:"continue_vote",vote:"yes"|"no"} or {action:"next_round"}. Follow state.phase.',

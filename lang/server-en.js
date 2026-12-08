@@ -221,6 +221,7 @@ module.exports = {
   'gk_invalid_position': 'Invalid position',
   'gk_out_of_bounds': 'Out of board range',
   'gk_position_occupied': 'Position occupied',
+  'gk_forbidden': 'Forbidden move for Black (double three, double four or overline)',
 
   // Go 9x9 (go_)
   'go_out_of_bounds': 'Out of bounds',
@@ -288,6 +289,7 @@ module.exports = {
   'uno_must_draw_or_play': 'Must draw or play +2/+4 stack',
   'uno_cannot_play_card': 'Cannot play this card',
   'uno_invalid_color': 'Invalid color',
+  'uno_need_swap_target': 'Choose another player to swap hands with',
 
   // Tic Tac Toe (ttt_)
   'ttt_invalid_cell': 'Invalid cell position',

@@ -225,6 +225,28 @@
       stone(padding + _hover.col * cellSize, padding + _hover.row * cellSize, baseR, _myColor === 0, 0.35);
     }
 
+    if (_myTurn && _myColor === 0 && Array.isArray(state.forbidden) && state.forbidden.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(214, 48, 49, 0.58)';
+      ctx.lineWidth = Math.max(1.5, cellSize * 0.08);
+      ctx.lineCap = 'round';
+      var half = cellSize * 0.2;
+      for (var fi = 0; fi < state.forbidden.length; fi++) {
+        var fp = state.forbidden[fi];
+        var fr = fp[0], fc = fp[1];
+        if (!state.board[fr] || state.board[fr][fc] !== null) continue;
+        var fx = padding + fc * cellSize;
+        var fy = padding + fr * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(fx - half, fy - half);
+        ctx.lineTo(fx + half, fy + half);
+        ctx.moveTo(fx + half, fy - half);
+        ctx.lineTo(fx - half, fy + half);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     var line = state.winner !== null && state.winner !== undefined && state.winner >= 0 ? findWinLine(state.board, state.winner) : null;
     if (line) {
       ctx.strokeStyle = '#c0392b';

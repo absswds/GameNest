@@ -1,6 +1,11 @@
 // bots/gomoku.js — Gomoku AI with pattern scoring and VCF threat search
 const { botName } = require('./lib/bot-name');
 const { getDepth, pickFor } = require('./lib/difficulty');
+const { forbiddenReason } = require('../games/gomoku');
+
+function isRenjuBlack(state, player) {
+  return player === 0 && !!(state && state._options && (state._options.renju === true || state._options.renju === 'true'));
+}
 
 exports.name = 'gomoku';
 
@@ -45,6 +50,7 @@ exports.createBot = (playerIndex) => ({
     const board = state.board.map((row) => row.slice());
     const me = playerIndex;
     const opp = 1 - me;
+    const renjuBlack = isRenjuBlack(state, me);
 
     const cands = [];
 
@@ -53,6 +59,7 @@ exports.createBot = (playerIndex) => ({
         if (board[r][c] !== null) continue;
         // Only consider positions near existing stones
         if (!hasNeighbor(board, r, c)) continue;
+        if (renjuBlack && forbiddenReason(board, r, c) !== null) continue;
 
         const atk = evaluate(board, r, c, me);
         const def = evaluate(board, r, c, opp);
@@ -79,7 +86,7 @@ exports.createBot = (playerIndex) => ({
       const depth = getDepth(state, DEPTHS);
       if (depth >= 3) {
         // 1. VCF search for itself before anything else
-        const vcfMove = findVCF(board, me);
+        const vcfMove = findVCF(board, me, MAX_VCF_DEPTH, MAX_VCF_NODES, renjuBlack);
         if (vcfMove) return vcfMove;
 
         // 2. Depth-2 refine + check whether opponent has a VCF after the chosen move
@@ -93,10 +100,10 @@ exports.createBot = (playerIndex) => ({
 
         if (oppVcfAfter) {
           const oppVcfNow = findVCFInternal(board, opp, MAX_VCF_DEPTH, MAX_VCF_NODES);
-          const defMove = pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter);
+          const defMove = pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter, renjuBlack);
           if (defMove) return defMove;
         } else {
-          enhanceHardCandidates(board, scored, me, opp);
+          enhanceHardCandidates(board, scored, me, opp, renjuBlack);
         }
         return pickFor(state, scored, PICK);
       }
@@ -111,10 +118,14 @@ exports.createBot = (playerIndex) => ({
     // take the center if free, otherwise the first empty cell anywhere on the board.
     {
       const mid = (SIZE - 1) / 2 | 0;
-      if (board[mid][mid] === null) return { row: mid, col: mid };
+      if (board[mid][mid] === null && !(renjuBlack && forbiddenReason(board, mid, mid) !== null)) {
+        return { row: mid, col: mid };
+      }
       for (let r = 0; r < SIZE; r++) {
         for (let c = 0; c < SIZE; c++) {
-          if (board[r][c] === null) return { row: r, col: c };
+          if (board[r][c] === null && !(renjuBlack && forbiddenReason(board, r, c) !== null)) {
+            return { row: r, col: c };
+          }
         }
       }
       return { pass: true }; // board full — game should already be a draw
@@ -157,7 +168,7 @@ function refine(board, cands, me, opp) {
 }
 
 // When the opponent has a VCF after our top refined move, prefer a move that breaks the VCF.
-function pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter) {
+function pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter, renjuBlack) {
   const seen = new Uint8Array(225);
   const pool = [];
 
@@ -172,6 +183,7 @@ function pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter) {
 
   const addCell = (r, c, bonus) => {
     if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || board[r][c] !== null) return;
+    if (renjuBlack && forbiddenReason(board, r, c) !== null) return;
     const idx = r * SIZE + c;
     if (seen[idx]) return;
     seen[idx] = 1;
@@ -210,17 +222,19 @@ function pickVCFDefense(board, cands, scored, me, opp, oppVcfNow, oppVcfAfter) {
   }
 
   // Fallback if opponent has multiple independent VCFs: play on the opponent's first VCF cell
-  if (oppVcfNow && oppVcfNow.move && board[oppVcfNow.move.row][oppVcfNow.move.col] === null) {
+  if (oppVcfNow && oppVcfNow.move && board[oppVcfNow.move.row][oppVcfNow.move.col] === null
+    && !(renjuBlack && forbiddenReason(board, oppVcfNow.move.row, oppVcfNow.move.col) !== null)) {
     return oppVcfNow.move;
   }
-  if (oppVcfAfter && oppVcfAfter.move && board[oppVcfAfter.move.row][oppVcfAfter.move.col] === null) {
+  if (oppVcfAfter && oppVcfAfter.move && board[oppVcfAfter.move.row][oppVcfAfter.move.col] === null
+    && !(renjuBlack && forbiddenReason(board, oppVcfAfter.move.row, oppVcfAfter.move.col) !== null)) {
     return oppVcfAfter.move;
   }
   return pool.length > 0 ? { row: pool[0].row, col: pool[0].col } : null;
 }
 
 // Enhance top candidate moves for hard tier using VCF threat lookahead and 3-in-5 window counts.
-function enhanceHardCandidates(board, scored, me, opp) {
+function enhanceHardCandidates(board, scored, me, opp, renjuBlack) {
   const limit = Math.min(scored.length, 6);
   for (let i = 0; i < limit; i++) {
     const item = scored[i];
@@ -237,10 +251,10 @@ function enhanceHardCandidates(board, scored, me, opp) {
     }
 
     if (item.reply < 35000) {
-      const myNextVcf = findVCFInternal(board, me, 8, 2500);
+      const myNextVcf = findVCFInternal(board, me, 8, 2500, renjuBlack);
       if (myNextVcf) {
         board[myNextVcf.move.row][myNextVcf.move.col] = opp;
-        const unstoppable = findVCFInternal(board, me, 6, 1500);
+        const unstoppable = findVCFInternal(board, me, 6, 1500, renjuBlack);
         board[myNextVcf.move.row][myNextVcf.move.col] = null;
         item.score += unstoppable ? 50000 : 12000;
       }
@@ -359,7 +373,7 @@ function classifyAttackMove(board, r, c, player) {
 }
 
 // Depth-limited VCF (Victory by Continuous Fours) search.
-function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes = MAX_VCF_NODES) {
+function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes = MAX_VCF_NODES, renjuBlack = false) {
   const board = srcBoard.map((row) => row.slice());
   const defender = 1 - attacker;
   const rootCands = [];
@@ -368,6 +382,7 @@ function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes 
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
       if (board[r][c] !== null) continue;
+      if (renjuBlack && attacker === 0 && forbiddenReason(board, r, c) !== null) continue;
       const res = classifyAttackMove(board, r, c, attacker);
       if (!res) continue;
       if (res.five) {
@@ -411,6 +426,7 @@ function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes 
     if (forcedIdx !== -1) {
       const r = (forcedIdx / SIZE) | 0, c = forcedIdx % SIZE;
       if (board[r][c] !== null) return null;
+      if (renjuBlack && attacker === 0 && forbiddenReason(board, r, c) !== null) return null;
       const res = classifyAttackMove(board, r, c, attacker);
       if (!res) return null;
       if (res.win) {
@@ -426,6 +442,7 @@ function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes 
         const idx = candIdxs[i];
         const r = (idx / SIZE) | 0, c = idx % SIZE;
         if (board[r][c] !== null) continue;
+        if (renjuBlack && attacker === 0 && forbiddenReason(board, r, c) !== null) continue;
         const res = classifyAttackMove(board, r, c, attacker);
         if (!res) continue;
         if (res.win) {
@@ -533,14 +550,15 @@ function findVCFInternal(srcBoard, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes 
   return dfs(0, rootCands, -1, 0, 0);
 }
 
-function findVCF(boardOrState, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes = MAX_VCF_NODES) {
+function findVCF(boardOrState, attacker, maxDepth = MAX_VCF_DEPTH, maxNodes = MAX_VCF_NODES, renjuBlack) {
   const srcBoard = Array.isArray(boardOrState) ? boardOrState : (boardOrState && boardOrState.board);
   if (!srcBoard) return null;
   if (attacker === undefined || attacker === null) {
     attacker = (!Array.isArray(boardOrState) && boardOrState && Number.isInteger(boardOrState.currentPlayer))
       ? boardOrState.currentPlayer : 0;
   }
-  const res = findVCFInternal(srcBoard, attacker, maxDepth, maxNodes);
+  const useRenju = renjuBlack !== undefined ? renjuBlack : (!Array.isArray(boardOrState) && isRenjuBlack(boardOrState, attacker));
+  const res = findVCFInternal(srcBoard, attacker, maxDepth, maxNodes, useRenju);
   return res ? res.move : null;
 }
 

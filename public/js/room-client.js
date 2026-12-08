@@ -1341,6 +1341,38 @@
         ], poolVariant));
         target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), poolDiff));
       });
+    } else if (game === 'gomoku') {
+      var gkRenju = roomOptions.renju === true || roomOptions.renju === 'true';
+      var gkDiff = roomOptions.difficulty || 'normal';
+      if (gkRenju) parts.push(_t('gk_renju_label'));
+      parts.push(diffLabelText(gkDiff));
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('gk_renju_label'), 'renju', [
+          { value: false, label: _t('gk_renju_off') },
+          { value: true, label: _t('gk_renju_on') }
+        ], gkRenju));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), gkDiff));
+      });
+    } else if (game === 'uno') {
+      var unoStack = roomOptions.unoStack !== false && roomOptions.unoStack !== 'false';
+      var unoSevenZero = roomOptions.unoSevenZero === true || roomOptions.unoSevenZero === 'true';
+      var unoDiff = roomOptions.difficulty || 'normal';
+      parts.push(
+        _t('uno_opt_stack') + ': ' + _t(unoStack ? 'uno_opt_on' : 'uno_opt_off'),
+        unoSevenZero ? _t('uno_opt_seven_zero') : '',
+        diffLabelText(unoDiff)
+      );
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('uno_opt_stack'), 'unoStack', [
+          { value: true, label: _t('uno_opt_on') },
+          { value: false, label: _t('uno_opt_off') }
+        ], unoStack));
+        target.appendChild(optSegRow(_t('uno_opt_seven_zero'), 'unoSevenZero', [
+          { value: false, label: _t('uno_opt_off') },
+          { value: true, label: _t('uno_opt_on') }
+        ], unoSevenZero));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), unoDiff));
+      });
     } else if (gameInfo.supportsAI && window._gamesWithDifficulty.indexOf(game) >= 0) {
       var curDiff = roomOptions.difficulty || 'normal';
       parts.push(diffLabelText(curDiff));

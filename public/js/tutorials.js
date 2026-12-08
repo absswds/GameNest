@@ -15,7 +15,7 @@
       sections: [
         { h: '游戏目标', p: '在 15×15 的棋盘上，先让自己的棋子在横、竖、斜任一方向连成五颗或更多即获胜。' },
         { h: '回合流程', p: '黑棋（座位 1）先手，双方轮流在空交叉点落子。落子后不能移动或悔棋，没有吃子。' },
-        { h: '胜负判定', p: '本游戏无禁手：长连（六子及以上）、双三、双四、四三都不受限制，只要落子后某一方向连续至少 5 子就立刻获胜。棋盘 225 格全部下满仍无五连则为平局。' },
+        { h: '胜负判定', p: '默认无禁手：长连（六子及以上）、双三、双四、四三都不受限制，只要落子后某一方向连续至少 5 子就立刻获胜。若房主开启「禁手」选项，黑棋不能下三三、四四或长连（恰好五连仍直接获胜），白棋不受限制。棋盘 225 格全部下满仍无五连则为平局。' },
         { h: '连珠术语', p: '活三：再走一步可成活四的三子。活四：两端都空，对方无法同时堵住，必胜。冲四：只剩一端可成五，对方必须马上堵。' },
         { h: '比赛设置', p: '房间可设置 1/3/5 局制。多局时每局结束后双方交换座位，所以先后手交替；全局以胜局数决定。' },
         { h: '操作与提示', p: '点击棋盘交叉点落子。由于无禁手，先手优势较大，后手要优先堵对方的活三和冲四；先手可尝试制造「四三」或「双活三」让对手顾此失彼。' },
@@ -61,6 +61,7 @@
         { h: '+4 与质疑', p: '打出 +4 后，目标玩家要选择：接受（抽 4 张并被跳过）或质疑。质疑时看出牌者打出 +4 之前，手里是否还有与当时颜色相同的牌。有，质疑成功，出牌者抽 4 张，质疑者接着出牌；没有，质疑失败，质疑者抽 6 张并被跳过。' },
         { h: '喊 UNO', p: '你在手牌剩两张、准备打出倒数第二张后只剩一张时，必须在自己的回合里点击「UNO」。如果最后一张牌打出时尚未喊 UNO，立即判负，下一位玩家获胜。' },
         { h: '牌堆耗尽', p: '抽牌堆用完时，弃牌堆（保留最上面的一张）会重新洗牌作为抽牌堆。' },
+        { h: '房间规则选项', p: '房主可调整两项房规：「叠加 +2/+4」默认开启，关闭后遇到罚抽时只能摸牌不能叠加；「7 换牌 · 0 传牌」默认关闭，开启后打出 7（非最后一张）需选一名对手交换手牌，打出 0（非最后一张）则所有人按当前出牌方向把手牌传给下一位。' },
         { h: '提示', p: '尽量留着万能牌用于收尾。观察对手的颜色偏好，换到对方缺少的颜色。手牌只剩 2 张时别忘了提前喊 UNO。' },
       ]
     },
@@ -484,7 +485,7 @@
       sections: [
         { h: 'Objective', p: 'On a 15x15 board, be first to line up five or more of your stones horizontally, vertically or diagonally.' },
         { h: 'Turns', p: 'Black (seat 1) moves first and players alternate placing a stone on an empty intersection. Stones never move and there are no captures or undo.' },
-        { h: 'Winning', p: 'There are no forbidden moves: overlines (six or more), double threes and double fours are all allowed. As soon as a move creates at least 5 in a row in any direction, that player wins. If all 225 points are filled with no five, the game is a draw.' },
+        { h: 'Winning', p: 'By default there are no forbidden moves: overlines (six or more), double threes and double fours are all allowed, and any line of 5 or more wins. If the host enables the Renju option, Black cannot play double three, double four or overlines (an exact five still wins), while White has no restrictions. If all 225 points are filled with no five, the game is a draw.' },
         { h: 'Terms', p: 'Open three: three stones that become an open four with one more move. Open four: both ends empty, the opponent cannot block both, so it wins. Four: only one end open, the opponent must block at once.' },
         { h: 'Match Settings', p: 'The room can use a best-of 1, 3 or 5 match. Between games the two seats swap, so who moves first alternates; the match is decided by games won.' },
         { h: 'Controls and Tips', p: 'Click an intersection to place a stone. Since there are no restrictions, going first is a strong advantage: as White, block open threes and fours first. As Black, build a four-three or double open three to overload the defense.' },
@@ -530,6 +531,7 @@
         { h: 'Wild draw four and challenges', p: 'After a wild draw four, the target chooses to accept (draw 4 and miss a turn) or challenge. A challenge checks whether the player held a card of the previous colour before playing it. If yes, the challenge succeeds: the player draws 4 and the challenger plays next. If not, the challenge fails: the challenger draws 6 and misses a turn.' },
         { h: 'Calling UNO', p: 'When you are about to play your second to last card and have one left, you must press UNO during your own turn. If you play your last card without having called UNO, you lose at once and the next player wins.' },
         { h: 'Running out of cards', p: 'When the draw pile runs out, the discard pile (keeping the top card) is reshuffled into a new draw pile.' },
+        { h: 'House Rules', p: 'The host can toggle two options: Stack +2/+4 (on by default; when off, a pending draw penalty cannot be stacked and must be drawn) and 7 Swap / 0 Pass (off by default; when on, playing a 7 with cards left swaps hands with a chosen opponent, and playing a 0 passes every hand one seat in the current direction).' },
         { h: 'Tips', p: 'Save wild cards for the finish. Watch which colours opponents lack and switch to those. Do not forget to call UNO before playing down to your last card.' },
       ]
     },
