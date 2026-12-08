@@ -575,6 +575,17 @@
           btn.textContent = muted ? _t('ui_sound_off') : _t('ui_sound_on');
         });
 
+        var canHaptic = (typeof navigator !== 'undefined' && !!navigator.vibrate) || !!(window.GameNestNative && window.GameNestNative.haptic);
+        if (canHaptic) {
+          var hapticsOn = true;
+          try { hapticsOn = localStorage.getItem('gn_haptics') !== '0'; } catch (e) {}
+          addItem(hapticsOn ? _t('ui_haptics_on') : _t('ui_haptics_off'), function(btn) {
+            hapticsOn = !hapticsOn;
+            try { localStorage.setItem('gn_haptics', hapticsOn ? '1' : '0'); } catch (e) {}
+            btn.textContent = hapticsOn ? _t('ui_haptics_on') : _t('ui_haptics_off');
+          });
+        }
+
         if (roomPhase === 'playing') {
           addItem(_t('restart'), function() {
             sheet.close();
@@ -613,21 +624,22 @@
   }, { passive: true });
 
   function playTurnCue() {
-    if (muted) return;
-    try {
-      if (audioCtx && audioCtx.state === 'running') {
-        var osc = audioCtx.createOscillator();
-        var gain = audioCtx.createGain();
-        var t = audioCtx.currentTime;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, t);
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
-        osc.connect(gain); gain.connect(audioCtx.destination);
-        osc.start(t); osc.stop(t + 0.2);
-      }
-    } catch (e) {}
+    if (!muted) {
+      try {
+        if (audioCtx && audioCtx.state === 'running') {
+          var osc = audioCtx.createOscillator();
+          var gain = audioCtx.createGain();
+          var t = audioCtx.currentTime;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(880, t);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+          osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.start(t); osc.stop(t + 0.2);
+        }
+      } catch (e) {}
+    }
     if (window.GNHaptics) GNHaptics.play('turn');
   }
 
