@@ -424,4 +424,15 @@ module.exports = {
   'pool_place_d': '斯诺克母球只能摆放在D形区（开球半圆）内',
   'pool_nominate_required': '请先指定要击打的彩球',
   'pool_invalid_nominate': '指定的彩球无效或已不在台面上',
+
+  // 掼蛋 (gd_)
+  'gd_click_next_round': '请点击「下一局」继续',
+  'gd_invalid_format': '出牌格式无效',
+  'gd_must_lead': '本轮由你领出，不能过牌',
+  'gd_card_not_in_hand': '手牌中没有这张牌',
+  'gd_invalid_play': '牌型不合法',
+  'gd_doesnt_beat': '管不上台面上的牌',
+  'gd_invalid_return': '请选择要还贡的牌',
+  'gd_return_too_high': '还贡牌的点数不能大于 10',
+  'gd_already_returned': '你已经完成还贡',
 };

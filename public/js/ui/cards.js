@@ -8,8 +8,16 @@
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   }
 
+  function isSmallJoker(card) {
+    return card && (card.id === 'SJ' || card.rank === 'SJ');
+  }
+
+  function isBigJoker(card) {
+    return card && (card.id === 'BJ' || card.rank === 'BJ');
+  }
+
   function isRed(card) {
-    return card.suit === 'h' || card.suit === 'd' || card.id === 'BJ';
+    return card.suit === 'h' || card.suit === 'd' || isBigJoker(card);
   }
 
   function render(card, opts) {
@@ -27,9 +35,10 @@
 
     var dataId = card.id != null ? ' data-id="' + esc(card.id) + '"' : '';
 
-    if (card.id === 'SJ' || card.id === 'BJ') {
-      var jokerLabel = opts.jokerLabel || (card.id === 'BJ' ? 'JOKER' : 'joker');
-      return '<div class="' + cls + ' pc-joker' + (card.id === 'BJ' ? ' pc-red' : '') + '"' + dataId + style + ' ' + attrs + '>' +
+    if (isSmallJoker(card) || isBigJoker(card)) {
+      var bj = isBigJoker(card);
+      var jokerLabel = opts.jokerLabel || (bj ? 'JOKER' : 'joker');
+      return '<div class="' + cls + ' pc-joker' + (bj ? ' pc-red' : '') + '"' + dataId + style + ' ' + attrs + '>' +
         '<span class="pc-joker-text">' + esc(jokerLabel) + '</span><span class="pc-pip">★</span></div>';
     }
     if (card.suit === 'wild') {

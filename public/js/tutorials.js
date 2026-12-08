@@ -470,6 +470,17 @@
       { h: '房间设置', p: '房主可以设置初始骰子数（3/4/5 颗）、是否开启 1 点万能、每手限时（不限时/15/20/30 秒）以及电脑难度。开骰结果会展示 5 秒，点击「继续」可立即开始下一轮。' },
     ]
   };
+  TUTORIALS_ZH.guandan = {
+    sections: [
+      { h: '游戏目标与组队', p: '掼蛋是四人两对两的跑牌升级游戏（对家为队友）。使用两副牌加四张王共 108 张牌，每人 27 张。最先出完牌的玩家为「头游」，只要有一方两名队员都出完牌，本局立即结束。' },
+      { h: '级牌与逢人配', p: '双方从打 2 开始，每局由获胜方当前级牌决定本局「级牌」（首局打 2）。单张、对子、三张、三带二和炸弹中，级牌大于 A、小于小王；顺子/连对/钢板中级牌按自然点数排位。两张红桃级牌为「逢人配」（百搭牌），可替代除大小王以外的任意牌。' },
+      { h: '牌型与炸弹大小', p: '普通牌型：单张、对子、三张、三带二（5 张，按三张比大小）、顺子（5 张连续，A2345 最小，10JQKA 最大）、三连对（如 334455，含 AA2233 和 QQKKAA）、钢板（两组连续三张，如 333444，含 AAA222 和 KKKAAA）。炸弹顺序从小到大：4 张炸 < 5 张炸 < 同花顺（5 张同花色顺子） < 6 张炸 < 7 张炸 < 8 张炸 < 9 张炸 < 10 张炸 < 天王炸（四张王）。' },
+      { h: '出牌与接风', p: '首局由座位 1 先出。跟牌必须同牌型同张数且更大，或用炸弹压制。某位玩家出完手牌后，若场上其余未出完的玩家全部不要，则由他的对家获得领出权（接风）。' },
+      { h: '升级与过 A', p: '头游所在队伍赢得本局：搭档二游升 3 级，搭档三游升 2 级，搭档末游升 1 级（级数顺序 2～10、J、Q、K、A）。标准模式打到 A 时，若在 A 级再赢一局且搭档不是末游（+2 或 +3）即过 A 夺冠；若仅 +1 则继续打 A。' },
+      { h: '进贡、还贡与抗贡', p: '从第 2 局起：单下（仅末游属于输方）时，末游自动将自己最大的非逢人配牌进贡给头游；双下（输方包揽三游和末游）时，两人都进贡，较大的牌给头游（同大则三游给头游），较小的给二游。若进贡方合计持有两张大王，则抗贡成功免进贡，由头游先出。收到贡牌的玩家需还贡一张自然点数 10 及以下的牌，之后由给头游进贡的玩家领出。' },
+      { h: '房间设置', p: '房主可选择赛制（标准过 A、4 局或 8 局按结束时级数高低分胜负）、每手限时（不限时/20/30 秒）和电脑难度。' },
+    ]
+  };
 
   var TUTORIALS_EN = {
     tictactoe: {
@@ -938,6 +949,17 @@
       { h: 'Ones Wild Rule', p: 'When Ones Wild is enabled, 1s count as any bid face during a challenge. However, if any player bids face 1 during a round, 1s stop being wild for the rest of that round.' },
       { h: 'Challenging and Reveal', p: 'If you doubt the current bid, press Challenge to reveal every die on the table. If the matching count meets or exceeds the bid quantity, the challenger loses one die; otherwise the bidder loses one die. The loser starts the next round, or the next clockwise active player if eliminated.' },
       { h: 'Room Settings', p: 'The host can configure starting dice (3, 4 or 5), Ones Wild on or off, turn timer (no limit, 15, 20 or 30 seconds) and bot difficulty. After a challenge, the reveal screen lasts 5 seconds or until any player taps Continue.' },
+    ]
+  };
+  TUTORIALS_EN.guandan = {
+    sections: [
+      { h: 'Teams and Goal', p: 'Guandan is a 4-player 2v2 partnership climbing game where opposite seats are teammates. Two decks plus four jokers (108 cards total) are dealt evenly (27 each). A round ends as soon as both players of one team finish their hands.' },
+      { h: 'Level Cards and Wild Hearts', p: 'Both teams start at level 2, and each round uses the previous round winners level. In singles, pairs, triples, full houses and bombs, level cards rank above A and below Small Joker; in sequences they sit at their natural rank. The two heart cards of the current level rank are wild and can represent any card except a joker.' },
+      { h: 'Patterns and Bombs', p: 'Non-bombs: single, pair, triple, full house (triple + pair, ranked by triple), straight (5 consecutive, A2345 lowest to 10JQKA highest), 3 consecutive pairs (including AA2233 and QQKKAA), and 2 consecutive triples (including AAA222 and KKKAAA). Bomb order: 4-of-a-kind < 5-of-a-kind < straight flush (5 suited in sequence) < 6 < 7 < 8 < 9 < 10 < joker bomb (all 4 jokers).' },
+      { h: 'Playing and Partner Inherit', p: 'Follow with the same pattern, same card count and higher rank, or beat any non-bomb with a bomb. If a player plays their last cards and every remaining active player passes, their partner inherits the lead.' },
+      { h: 'Leveling Up and Winning', p: 'The team with the 1st finisher wins the round and advances: +3 levels if partner is 2nd, +2 if 3rd, +1 if 4th (2 through 10, J, Q, K, A). In Pass A mode, winning a round at level A with partner 2nd or 3rd (+2 or +3) wins the match; +1 stays at A. In 4-round or 8-round mode, the higher level at the end wins.' },
+      { h: 'Tribute and Resist', p: 'From round 2: on single down (4th alone on losing team), 4th gives their highest non-wild card to 1st; on double down (losing team took 3rd and 4th), both pay and the higher card goes to 1st (ties: 3rd pays 1st). If the paying side holds both big jokers between them, tribute is resisted and 1st leads. Each receiver returns one card of rank 10 or lower, and the payer to 1st leads.' },
+      { h: 'Room Settings', p: 'The host can choose match length (Pass A, 4 rounds, or 8 rounds), turn timer (unlimited, 20 or 30 seconds), and bot difficulty.' },
     ]
   };
 
