@@ -782,6 +782,13 @@
     });
   }
 
+  // Android back (public/js/back-preview.js): leave fullscreen first, before leaving the room.
+  window.__gnExitFullscreen = function() {
+    if (!isFullscreen) return false;
+    exitFullscreen();
+    return true;
+  };
+
   function onFullscreenChange() {
     if (isFullscreen && !getFullscreenElement()) {
       exitFullscreen();
