@@ -275,7 +275,7 @@ exports.handleMove = (data, state, playerIndex) => {
     return null;
   }
 
-  if (card.value !== 'skip' && card.value !== 'reverse') {
+  if (card.value !== 'skip' && !(card.value === 'reverse' && state.hands.length === 2)) {
     state.currentPlayer = nextPlayer(state);
   }
 
