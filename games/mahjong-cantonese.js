@@ -526,9 +526,9 @@ exports.playerView = function (state, playerIndex) {
     _gangShangHua: state._gangShangHua === true,
     // 刚摸的牌进的是暗手，只能让摸牌者本人看见，否则对手能逐回合还原他的手牌
     drawn: state.currentPlayer === playerIndex ? (state.drawn || null) : null,
-    // own hand: full tiles; others: count only
+    // own hand: full tiles; others: count only (all hands are shown once the round is over)
     hands: state.hands.map((h, i) => {
-      if (i === playerIndex) return h.map(t => ({ k: t.k, n: t.n, id: t.id }));
+      if (i === playerIndex || state.phase === 'over') return h.map(t => ({ k: t.k, n: t.n, id: t.id }));
       return h.length;
     }),
     melds: state.melds.map(m => m.map(md => ({

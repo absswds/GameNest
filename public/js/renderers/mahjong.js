@@ -61,6 +61,163 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   var _drawSlide = null;        // { tileId, start, duration }
   var _lastHandTileRects = {};  // tileId -> { x, y, w, h }
 
+  // ---- 3D 桌面渲染器（Three.js 懒加载，不可用时回退 2D）----
+  var _mj3d = null;
+  var _mj3dFailed = false;
+  var _mj3dPendingSkipAnim = true;
+  var _mj3dBoardObserver = null;
+  var _mj3dPrevLeaveHook = null;
+  var _mj3dPageHideBound = false;
+  var _last3dCountdownSec = null;
+  // Round end: hands are knocked down face up, the settlement panel waits this long
+  var SETTLE_DELAY_MS = 1800;
+  var _settleAt = 0;
+
+  function is3DActive() {
+    return !!(isFs() && !_mj3dFailed && _mj3d && typeof _mj3d.isReady === 'function' && _mj3d.isReady());
+  }
+
+  function destroy3D() {
+    if (_mj3dBoardObserver) {
+      try { _mj3dBoardObserver.disconnect(); } catch (e) {}
+      _mj3dBoardObserver = null;
+    }
+    if (_mj3d) {
+      try { _mj3d.destroy(); } catch (e) {}
+      _mj3d = null;
+    }
+    if (window._beforeLeaveRoom === mj3dLeaveHook) {
+      window._beforeLeaveRoom = _mj3dPrevLeaveHook || null;
+      _mj3dPrevLeaveHook = null;
+    }
+  }
+
+  // One fixed function, so re-creating the 3D table (every new round) never
+  // wraps the hook around itself: that recursed forever and "返回大厅" only
+  // blacked out the board without leaving.
+  function mj3dLeaveHook() {
+    var prev = _mj3dPrevLeaveHook;
+    destroy3D();
+    if (typeof prev === 'function' && prev !== mj3dLeaveHook) prev();
+  }
+
+  function init3D(boardEl) {
+    destroy3D();
+    _mj3dFailed = false;
+    _mj3dPendingSkipAnim = true;
+    _last3dCountdownSec = null;
+    if (!boardEl || !window.Mahjong3D || typeof window.Mahjong3D.create !== 'function') {
+      _mj3dFailed = true;
+      return;
+    }
+    try {
+      _mj3d = window.Mahjong3D.create(boardEl, {
+        onReady: function() {
+          if (!canvas || !canvas.isConnected) {
+            destroy3D();
+            return;
+          }
+          if (_state && isFs()) {
+            _mj3dPendingSkipAnim = true;
+            draw();
+          }
+        },
+        onError: function(err) {
+          console.warn('[mahjong] 3D fallback to 2D:', err);
+          _mj3dFailed = true;
+          destroy3D();
+          if (canvas && canvas.isConnected && _state) draw();
+        }
+      });
+      if (!_mj3dPageHideBound) {
+        window.addEventListener('pagehide', destroy3D);
+        _mj3dPageHideBound = true;
+      }
+      if (window._beforeLeaveRoom !== mj3dLeaveHook) {
+        _mj3dPrevLeaveHook = window._beforeLeaveRoom || null;
+      }
+      window._beforeLeaveRoom = mj3dLeaveHook;
+      var host = boardEl.parentElement && boardEl.parentElement.parentElement;
+      if (host && typeof MutationObserver === 'function') {
+        _mj3dBoardObserver = new MutationObserver(function() {
+          if (!boardEl.isConnected) destroy3D();
+        });
+        _mj3dBoardObserver.observe(host, { childList: true, subtree: true });
+      }
+    } catch (err) {
+      console.warn('[mahjong] 3D create failed, fallback to 2D:', err);
+      _mj3dFailed = true;
+      destroy3D();
+    }
+  }
+
+  function sortTilesForReveal(tiles) {
+    return tiles.slice().sort(function(a, b) {
+      return (TENPAI_SUIT_ORDER[a.k] - TENPAI_SUIT_ORDER[b.k]) || (a.n - b.n);
+    });
+  }
+
+  function build3DViewModel() {
+    var n = _state && _state.hands ? _state.hands.length : 0;
+    var seats = [];
+    for (var s = 0; s < n; s++) {
+      var rawMelds = (_state.melds && _state.melds[s]) || [];
+      var melds = [];
+      for (var g = 0; g < rawMelds.length; g++) {
+        var md = rawMelds[g];
+        var gt = meldGroupTiles(md);
+        var cKong = isConcealedKong(md, s);
+        var claimIdx = cKong ? -1 : claimedTileIndex(gt.length, s, md.from);
+        melds.push({
+          type: md.type,
+          tiles: gt,
+          concealedKong: cKong,
+          concealed: !!md.concealed,
+          claimIdx: claimIdx,
+          fromPos: (typeof md.from === 'number' && md.from >= 0) ? seatPos(md.from) : null
+        });
+      }
+      var rawHand = _state.hands[s];
+      var revealed = _state.phase === 'over' && s !== _playerIndex && Array.isArray(rawHand) &&
+        rawHand.length > 0 && rawHand[0] && rawHand[0].k !== undefined;
+      seats.push({
+        index: s,
+        pos: seatPos(s),
+        hand: (s === _playerIndex && Array.isArray(rawHand)) ? rawHand : null,
+        // round over: the server shows every hand, the 3D table lays them down face up
+        revealedHand: revealed ? sortTilesForReveal(rawHand) : null,
+        handCount: handCount(s),
+        discards: (_state.discards && _state.discards[s]) || [],
+        melds: melds
+      });
+    }
+    var drawnId = (_state && _state.currentPlayer === _playerIndex && _state.phase === 'play') ? (_state.drawn || null) : null;
+    return {
+      seatCount: n,
+      playerIndex: _playerIndex,
+      dealerIndex: getDealerIndex(),
+      activeActor: getActiveActor(),
+      phase: _state ? _state.phase : null,
+      roundNumber: _state ? (_state.roundNumber || 1) : 1,
+      wallCount: getWallCount(),
+      turnSecondsLeft: getTurnSecondsLeft(),
+      wildcard: getWildcardTile(_state),
+      lastDiscardId: (_state && _state.lastDiscard && _state.lastDiscard.id) || null,
+      drawnId: drawnId,
+      hoverIdx: _hoverIdx,
+      swapSelectedIds: (_state && _state.phase === 'swap' && _swapSelected) ? _swapSelected.slice() : [],
+      skipAnim: !!_mj3dPendingSkipAnim,
+      seats: seats
+    };
+  }
+
+  function sync3DScene() {
+    if (!is3DActive() || !_state || !_state.hands) return;
+    _last3dCountdownSec = getTurnSecondsLeft();
+    _mj3d.update(build3DViewModel());
+    _mj3dPendingSkipAnim = false;
+  }
+
   function tileCacheKey(tile) {
     if (!tile || tile.k === undefined || tile.n === undefined) return '';
     return tile.k + ':' + tile.n;
@@ -356,6 +513,14 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     'body.gn-fs .mj-tool-btn{position:relative;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.22);background:rgba(10,22,16,.58);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.35);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);-webkit-tap-highlight-color:transparent;transition:transform .12s,border-color .15s,background .15s;}' +
     'body.gn-fs .mj-tool-btn:active{transform:scale(.93);}' +
     'body.gn-fs .mj-tool-btn.active{border-color:#c8a45c;background:rgba(48,38,14,.84);color:#ffe49c;}' +
+    'body.gn-fs .mj-tenpai-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--mj-status-bottom,86px) + 34px);z-index:13;display:flex;align-items:center;gap:6px;padding:5px 12px 5px 10px;border-radius:999px;background:rgba(10,24,17,.88);border:1px solid rgba(81,207,102,.55);color:#e9fbe9;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.32);max-width:calc(100% - 140px);overflow:hidden;}' +
+    'body.gn-fs .mj-tenpai-hint .mj-mini-tile{width:20px;height:27px;}' +
+    'body.gn-fs .mj-tenpai-hint .mj-mini-tile b{font-size:11px;}' +
+    'body.gn-fs .mj-tenpai-hint .mj-mini-tile.honour b{font-size:12px;}' +
+    'body.gn-fs .mj-tenpai-hint .mj-mini-tile small{font-size:8px;}' +
+    'body.gn-fs .mj-tenpai-hint .sep{opacity:.6;}' +
+    'body.gn-fs .mj-tenpai-hint .tot{color:#ffe49c;}' +
+    'body.gn-fs .mj-tenpai-rec{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;background:#2f9e44;color:#fff;font-size:10px;font-weight:800;}' +
     'body.gn-fs .mj-tool-btn.has-ready::after{content:"";position:absolute;top:3px;right:4px;width:8px;height:8px;border-radius:50%;background:#51cf66;border:1.5px solid #14281d;}' +
     'body.gn-fs .mj-tool-btn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}' +
     'body.gn-fs .mj-tool-label{font-size:11px;font-weight:700;color:rgba(255,255,255,.92);text-shadow:0 1px 3px rgba(0,0,0,.8);line-height:1.1;pointer-events:none;}' +
@@ -413,7 +578,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           '<div class="mj-wrap">' +
             '<div class="mj-status" id="mjStatus"></div>' +
             '<div class="mj-board" id="mjBoard" style="position:relative;flex:1;min-height:0;width:100%;">' +
-              '<canvas id="mjCanvas"></canvas>' +
+              '<canvas id="mjCanvas" style="position:relative;z-index:1;"></canvas>' +
             '</div>' +
             '<div class="mj-bar" id="mjActions"></div>' +
             '<div class="mj-fs-only mj-fs-win-panel" id="mjWinPanel" style="display:none"></div>' +
@@ -439,17 +604,20 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
                 '<span class="mj-tool-label">' + escapeHtml(t('mj_btn_auto_discard', '摸打')) + '</span>' +
               '</div>' +
             '</div>' +
+            '<div class="mj-fs-only mj-tenpai-hint" id="mjTenpaiHint" style="display:none"></div>' +
             '<div class="mj-fs-only mj-panel-backdrop" id="mjPanelBackdrop" style="display:none"></div>' +
             '<div class="mj-fs-only mj-fs-panel" id="mjFsPanel" style="display:none"></div>' +
           '</div>';
         canvas = document.getElementById('mjCanvas');
         ctx = canvas.getContext('2d');
+        init3D(document.getElementById('mjBoard'));
         // 强制拉取牌面字体（canvas 不触发懒加载），字体就绪后重绘一帧，
         // 避免开牌瞬间字牌/万条用回退字体渲染
         if (document.fonts && document.fonts.load) {
           try {
             document.fonts.load('700 32px "LXGW WenKai"', TILE_FONT_SAMPLE).then(function() {
               clearTileCache();
+              if (_mj3d && typeof _mj3d.refreshFaceAtlas === 'function') _mj3d.refreshFaceAtlas();
               if (canvas && canvas.isConnected && _state) draw();
             }).catch(function() {});
           } catch (e) {}
@@ -462,6 +630,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
             if (!canvas || !canvas.isConnected) return;
             if (!isFs()) _activePanel = null;
             sizeCanvas();
+            if (_mj3d && typeof _mj3d.resize === 'function') _mj3d.resize();
             draw();
             drawControls();
             syncFsOverlays();
@@ -501,7 +670,12 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         });
         canvas.addEventListener('click', onClick);
         canvas.addEventListener('mousemove', onMouseMove);
-        canvas.addEventListener('mouseleave', function() { _hoverIdx = -1; draw(); });
+        canvas.addEventListener('mouseleave', function() {
+          _hoverIdx = -1;
+          canvas.style.cursor = '';
+          if (is3DActive()) _mj3d.setHover(-1);
+          else draw();
+        });
         // 重置闭包状态：init 在跨局重启时会再次调用，必须清掉上一局残留
         if (_animTimer) { cancelAnimationFrame(_animTimer); _animTimer = null; }
         _prevPhase = null;
@@ -578,6 +752,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           if (_autoDiscardTimer) { clearTimeout(_autoDiscardTimer); _autoDiscardTimer = null; }
         }
         var skipAnim = isFirstRender || isNewRound;
+        if (skipAnim) _mj3dPendingSkipAnim = true;
 
         if (skipAnim) {
           // init 后首帧（含加入/重连）或跨局首帧只记录现状，不播飞牌/摸牌/碰杠胡动画
@@ -687,6 +862,13 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
 
         if (!skipAnim && state && state.phase === 'over' && _prevSnapshot && _prevSnapshot.phase !== 'over') {
           triggerEndOfRoundScoreFloats(state, _prevSnapshot);
+          // Let everyone see the hands knocked down first, then show the settlement panel
+          _settleAt = nowMs() + SETTLE_DELAY_MS;
+          setTimeout(function() {
+            if (canvas && canvas.isConnected && _state && _state.phase === 'over') draw();
+          }, SETTLE_DELAY_MS + 30);
+        } else if (!state || state.phase !== 'over' || skipAnim) {
+          _settleAt = 0;
         }
         // 局末结算界面显示后清理进行中的飞行/脉冲动画，避免后台持续重绘
         if (state && state.phase === 'over') {
@@ -697,7 +879,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         }
 
         _prevSnapshot = curSnap;
-        if (_discardFly || _drawSlide || _lastDiscardPulse > 0.01 || _drawPulse > 0.01 || _claimEffects.length > 0 || _scoreFloats.length > 0) {
+        if (is3DActive()) {
+          if (_claimEffects.length > 0 || _scoreFloats.length > 0) startAnimLoop();
+        } else if (_discardFly || _drawSlide || _lastDiscardPulse > 0.01 || _drawPulse > 0.01 || _claimEffects.length > 0 || _scoreFloats.length > 0) {
           startAnimLoop();
         }
         updateDiscardHistory();
@@ -718,6 +902,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         console.error('[mahjong] render error:', e);
       }
     },
+    destroy: destroy3D
   };
 
   // 四川/广东共用同一渲染器：通过 isCantonese()（state.cfg === undefined）区分
@@ -929,19 +1114,29 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
   }
 
-  // ---- 牌面绘制（Canvas 经典中文牌面 + 2.5D 立体厚度 + 离屏缓存）----
+  // ---- 牌面绘制（Canvas 经典中文牌面 + 浮雕高光 + 离屏缓存）----
 
-  var TILE_NAVY = '#1f3a68';
-  var TILE_RED = '#c0392b';
-  var TILE_GREEN = '#1e8449';
-  var TILE_DARK_GREEN = '#11532d';
-  var TILE_DARK_RED = '#841e14';
-  var TILE_IVORY = '#fdfaf0';
+  var TILE_BLACK = '#1b1b1b';
+  var TILE_NAVY = '#1b1b1b';
+  var TILE_DARK_NAVY = '#0b0b0b';
+  var TILE_RED = '#c0181f';
+  var TILE_GREEN = '#1d6b3a';
+  var TILE_DARK_GREEN = '#0f4222';
+  var TILE_DARK_RED = '#7a0d12';
+  var TILE_IVORY = '#f5f4ee';
   var TILE_FONT = '"LXGW WenKai", "KaiTi", "STKaiti", "Noto Serif SC", serif';
-  var TILE_FONT_SAMPLE = '一二三四五六七八九萬東南西北中發';
-  var TILE_WAN_NUM = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  var TILE_FONT_SAMPLE = '一二三四伍六七八九萬東南西北中發';
+  var TILE_WAN_NUM = ['', '一', '二', '三', '四', '伍', '六', '七', '八', '九'];
   var TILE_WIND_GLYPH = ['', '東', '南', '西', '北'];
   var TILE_DRAGON_GLYPH = ['', '中', '發', ''];
+
+  var _embossCanvas = null;
+  function getEmbossScratch(pw, ph) {
+    if (!_embossCanvas) _embossCanvas = document.createElement('canvas');
+    if (_embossCanvas.width < pw) _embossCanvas.width = pw;
+    if (_embossCanvas.height < ph) _embossCanvas.height = ph;
+    return _embossCanvas;
+  }
 
   function roundRectCtx(c, x, y, w, h, r) {
     var rr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -963,11 +1158,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   }
 
   function applyTileSymbolShadow(c, ah, simplified) {
-    if (simplified) return;
-    c.shadowColor = 'rgba(30,22,10,0.14)';
-    c.shadowOffsetX = 0;
-    c.shadowOffsetY = Math.max(0.4, ah * 0.008);
-    c.shadowBlur = 0;
+    var d = Math.max(0.55, ah * (simplified ? 0.010 : 0.014));
+    c.shadowColor = simplified ? 'rgba(12,12,10,0.30)' : 'rgba(12,12,10,0.34)';
+    c.shadowOffsetX = d;
+    c.shadowOffsetY = d;
+    c.shadowBlur = simplified ? 0 : Math.max(0.4, ah * 0.008);
   }
 
   function clearTileShadow(c) {
@@ -977,125 +1172,240 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     c.shadowBlur = 0;
   }
 
+  function darkShadeFor(color) {
+    if (color === TILE_RED) return TILE_DARK_RED;
+    if (color === TILE_GREEN) return TILE_DARK_GREEN;
+    return TILE_DARK_NAVY;
+  }
+
+  // Unified 3-pass raised-emboss renderer (light from top-left):
+  // 1) crisp down-right shadow, 2) main colour fill, 3) thin top-left clipped specular highlight.
+  // In simplified mode, skips pass 3 so small river/mobile tiles remain razor sharp.
+  function embossed(c, bounds, ah, simplified, drawFn, hlOpts) {
+    c.save();
+    applyTileSymbolShadow(c, ah, simplified);
+    drawFn(c, 'shadow');
+    clearTileShadow(c);
+    c.restore();
+
+    c.save();
+    drawFn(c, 'main');
+    c.restore();
+
+    if (simplified || !bounds || bounds.w < 2 || bounds.h < 2) return;
+
+    var pad = Math.max(3, ah * 0.045);
+    var bx = bounds.x - pad;
+    var by = bounds.y - pad;
+    var bw = bounds.w + pad * 2;
+    var bh = bounds.h + pad * 2;
+    var m = (typeof c.getTransform === 'function') ? c.getTransform() : null;
+    var scale = m ? Math.hypot(m.a, m.b) : 1;
+    if (!scale || !isFinite(scale)) scale = 1;
+    scale = clamp(scale, 1, 3);
+
+    var pw = clamp(Math.ceil(bw * scale), 2, 512);
+    var ph = clamp(Math.ceil(bh * scale), 2, 512);
+    var scCanvas = getEmbossScratch(pw, ph);
+    var sc = scCanvas.getContext('2d');
+    if (!sc) return;
+
+    var sx = pw / bw;
+    var sy = ph / bh;
+    sc.setTransform(1, 0, 0, 1, 0, 0);
+    sc.clearRect(0, 0, pw, ph);
+
+    sc.save();
+    sc.setTransform(sx, 0, 0, sy, -bx * sx, -by * sy);
+    sc.globalCompositeOperation = 'source-over';
+    drawFn(sc, 'mask');
+
+    var hlRatio = (hlOpts && hlOpts.offsetRatio) ? hlOpts.offsetRatio : 0.009;
+    var hlMax = (hlOpts && hlOpts.maxOffset) ? hlOpts.maxOffset : 1.4;
+    var hlOff = clamp(ah * hlRatio, 0.45, hlMax);
+    sc.globalCompositeOperation = 'destination-out';
+    sc.translate(hlOff, hlOff);
+    drawFn(sc, 'mask');
+    sc.restore();
+
+    c.save();
+    c.globalAlpha = (hlOpts && hlOpts.alpha !== undefined) ? hlOpts.alpha : 0.56;
+    c.drawImage(scCanvas, 0, 0, pw, ph, bx, by, bw, bh);
+    c.restore();
+  }
+
+  function drawBrushGlyph(c, glyph, x, y, fontSize, color, ah, simplified) {
+    var box = { x: x - fontSize * 0.65, y: y - fontSize * 0.65, w: fontSize * 1.3, h: fontSize * 1.3 };
+    embossed(c, box, ah, simplified, function(tc, mode) {
+      tc.textAlign = 'center';
+      tc.textBaseline = 'middle';
+      tc.font = '700 ' + fontSize + 'px ' + TILE_FONT;
+      tc.fillStyle = (mode === 'mask') ? '#ffffff' : color;
+      tc.fillText(glyph, x, y);
+    }, { offsetRatio: 0.0045, maxOffset: 0.85, alpha: 0.42 });
+  }
+
   function drawWanFace(c, ix, iy, iw, ih, ah, n, simplified) {
     var numGlyph = TILE_WAN_NUM[n];
     if (!numGlyph) return;
-    c.save();
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    applyTileSymbolShadow(c, ah, simplified);
+    var numSize = Math.max(6, Math.round(Math.min(ah * 0.34, iw * 0.78)));
+    drawBrushGlyph(c, numGlyph, ix + iw * 0.5, iy + ih * 0.22, numSize, TILE_BLACK, ah, simplified);
 
-    var numSize = Math.max(6, Math.round(Math.min(ah * 0.37, iw * 0.92)));
-    c.font = '700 ' + numSize + 'px ' + TILE_FONT;
-    c.fillStyle = TILE_NAVY;
-    c.fillText(numGlyph, ix + iw * 0.5, iy + ih * 0.24);
+    var wanSize = Math.max(7, Math.round(Math.min(ah * 0.42, iw * 0.72)));
+    drawBrushGlyph(c, '萬', ix + iw * 0.5, iy + ih * 0.66, wanSize, TILE_RED, ah, simplified);
 
-    var wanSize = Math.max(7, Math.round(Math.min(ah * 0.45, iw * 0.94)));
-    c.font = '700 ' + wanSize + 'px ' + TILE_FONT;
-    c.fillStyle = TILE_RED;
-    c.fillText('萬', ix + iw * 0.5, iy + ih * 0.73);
-
-    clearTileShadow(c);
-    c.restore();
+    // Thin green underline-like flourish at the bottom of 萬
+    var fx0 = ix + iw * 0.22;
+    var fx1 = ix + iw * 0.78;
+    var fy = iy + ih * 0.91;
+    var fThick = Math.max(0.9, ah * 0.018);
+    embossed(c, { x: fx0, y: fy - fThick * 2, w: fx1 - fx0, h: fThick * 4 }, ah, simplified, function(tc, mode) {
+      var col = (mode === 'mask') ? '#ffffff' : TILE_GREEN;
+      tc.strokeStyle = col;
+      tc.lineCap = 'round';
+      tc.lineWidth = fThick;
+      tc.beginPath();
+      tc.moveTo(fx0, fy);
+      tc.quadraticCurveTo((fx0 + fx1) * 0.5, fy + fThick * 0.6, fx1, fy - fThick * 0.35);
+      tc.stroke();
+    }, { offsetRatio: 0.0045, maxOffset: 0.85, alpha: 0.42 });
   }
 
   function drawTileDot(c, cx, cy, r, color, ah, simplified) {
     if (r < 0.8) return;
-    c.save();
-    applyTileSymbolShadow(c, ah, simplified);
-    c.fillStyle = color;
-    c.beginPath();
-    c.arc(cx, cy, r, 0, Math.PI * 2);
-    c.fill();
-    clearTileShadow(c);
+    var dark = darkShadeFor(color);
+    var box = { x: cx - r, y: cy - r, w: r * 2, h: r * 2 };
 
-    if (simplified) {
-      c.fillStyle = TILE_IVORY;
-      c.beginPath();
-      c.arc(cx, cy, r * 0.54, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = color;
-      c.beginPath();
-      c.arc(cx, cy, r * 0.32, 0, Math.PI * 2);
-      c.fill();
-    } else {
-      c.fillStyle = TILE_IVORY;
-      c.beginPath();
-      c.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = color;
-      c.beginPath();
-      c.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = TILE_IVORY;
-      c.beginPath();
-      c.arc(cx, cy, Math.max(0.8, r * 0.19), 0, Math.PI * 2);
-      c.fill();
-    }
-    c.restore();
+    embossed(c, box, ah, simplified, function(tc, mode) {
+      if (mode === 'shadow') {
+        tc.fillStyle = dark;
+        tc.beginPath();
+        tc.arc(cx, cy, r, 0, Math.PI * 2);
+        tc.fill();
+        return;
+      }
+      if (mode === 'mask') {
+        tc.fillStyle = '#ffffff';
+        tc.beginPath();
+        tc.arc(cx, cy, r * 0.96, 0, Math.PI * 2, false);
+        tc.arc(cx, cy, r * 0.56, 0, Math.PI * 2, true);
+        tc.fill('evenodd');
+        tc.beginPath();
+        tc.arc(cx, cy, r * 0.41, 0, Math.PI * 2, false);
+        tc.arc(cx, cy, Math.max(0.5, r * 0.14), 0, Math.PI * 2, true);
+        tc.fill('evenodd');
+        return;
+      }
+
+      // Outer dark rim + crisp coloured band
+      tc.fillStyle = dark;
+      tc.beginPath();
+      tc.arc(cx, cy, r, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = color;
+      tc.beginPath();
+      tc.arc(cx, cy, r * 0.91, 0, Math.PI * 2, false);
+      tc.arc(cx, cy, r * 0.56, 0, Math.PI * 2, true);
+      tc.fill('evenodd');
+
+      // Thin ivory gap + inner coloured ring + small ivory centre
+      tc.fillStyle = TILE_IVORY;
+      tc.beginPath();
+      tc.arc(cx, cy, r * 0.56, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = color;
+      tc.beginPath();
+      tc.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = TILE_IVORY;
+      tc.beginPath();
+      tc.arc(cx, cy, Math.max(0.7, r * 0.16), 0, Math.PI * 2);
+      tc.fill();
+    });
   }
 
   function drawOneTong(c, ix, iy, iw, ih, ah, simplified) {
     var cx = ix + iw * 0.5;
     var cy = iy + ih * 0.5;
-    var R = Math.min(iw, ih) * 0.44;
+    var R = Math.min(iw, ih) * 0.46;
     if (R < 2) return;
-    c.save();
-    applyTileSymbolShadow(c, ah, simplified);
-    c.fillStyle = TILE_NAVY;
-    c.beginPath();
-    c.arc(cx, cy, R, 0, Math.PI * 2);
-    c.fill();
-    clearTileShadow(c);
+    var box = { x: cx - R, y: cy - R, w: R * 2, h: R * 2 };
 
-    c.fillStyle = TILE_IVORY;
-    c.beginPath();
-    c.arc(cx, cy, R * 0.86, 0, Math.PI * 2);
-    c.fill();
-
-    c.fillStyle = TILE_GREEN;
-    c.beginPath();
-    c.arc(cx, cy, R * 0.78, 0, Math.PI * 2);
-    c.fill();
-
-    c.fillStyle = TILE_IVORY;
-    c.beginPath();
-    c.arc(cx, cy, R * 0.62, 0, Math.PI * 2);
-    c.fill();
-
-    if (!simplified) {
-      var pearlR = Math.max(0.8, R * 0.055);
-      for (var p = 0; p < 8; p++) {
-        var pa = (p * Math.PI) / 4;
-        c.beginPath();
-        c.arc(cx + Math.cos(pa) * R * 0.70, cy + Math.sin(pa) * R * 0.70, pearlR, 0, Math.PI * 2);
-        c.fill();
+    embossed(c, box, ah, simplified, function(tc, mode) {
+      if (mode === 'shadow') {
+        tc.fillStyle = TILE_DARK_GREEN;
+        tc.beginPath();
+        tc.arc(cx, cy, R, 0, Math.PI * 2);
+        tc.fill();
+        return;
       }
-    }
-
-    c.fillStyle = TILE_RED;
-    c.beginPath();
-    c.arc(cx, cy, R * 0.52, 0, Math.PI * 2);
-    c.fill();
-
-    if (!simplified) {
-      var petalR = Math.max(0.9, R * 0.085);
-      c.fillStyle = TILE_IVORY;
-      for (var q = 0; q < 6; q++) {
-        var qa = (q * Math.PI) / 3 - Math.PI / 2;
-        c.beginPath();
-        c.arc(cx + Math.cos(qa) * R * 0.32, cy + Math.sin(qa) * R * 0.32, petalR, 0, Math.PI * 2);
-        c.fill();
+      if (mode === 'mask') {
+        tc.fillStyle = '#ffffff';
+        tc.beginPath();
+        tc.arc(cx, cy, R * 0.96, 0, Math.PI * 2, false);
+        tc.arc(cx, cy, R * 0.65, 0, Math.PI * 2, true);
+        tc.fill('evenodd');
+        tc.beginPath();
+        tc.arc(cx, cy, R * 0.44, 0, Math.PI * 2, false);
+        tc.arc(cx, cy, Math.max(0.8, R * 0.12), 0, Math.PI * 2, true);
+        tc.fill('evenodd');
+        return;
       }
-      c.beginPath();
-      c.arc(cx, cy, R * 0.14, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = TILE_RED;
-      c.beginPath();
-      c.arc(cx, cy, R * 0.06, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.restore();
+
+      // Outer dark green rim + rich green medallion ring
+      tc.fillStyle = TILE_DARK_GREEN;
+      tc.beginPath();
+      tc.arc(cx, cy, R, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = TILE_GREEN;
+      tc.beginPath();
+      tc.arc(cx, cy, R * 0.92, 0, Math.PI * 2);
+      tc.fill();
+
+      // Ivory recess
+      tc.fillStyle = TILE_IVORY;
+      tc.beginPath();
+      tc.arc(cx, cy, R * 0.68, 0, Math.PI * 2);
+      tc.fill();
+
+      if (!simplified) {
+        // Notched inner flower petals around the green outer ring
+        var petals = 12;
+        tc.fillStyle = TILE_GREEN;
+        for (var pi = 0; pi < petals; pi++) {
+          var pa = (pi * Math.PI * 2) / petals;
+          tc.beginPath();
+          tc.arc(cx + Math.cos(pa) * R * 0.67, cy + Math.sin(pa) * R * 0.67, Math.max(0.8, R * 0.075), 0, Math.PI * 2);
+          tc.fill();
+        }
+        // Dark thin framing ring around red centre
+        tc.strokeStyle = TILE_BLACK;
+        tc.lineWidth = Math.max(0.7, R * 0.032);
+        tc.beginPath();
+        tc.arc(cx, cy, R * 0.50, 0, Math.PI * 2);
+        tc.stroke();
+      }
+
+      // Red centre medallion + small ivory centre
+      tc.fillStyle = TILE_DARK_RED;
+      tc.beginPath();
+      tc.arc(cx, cy, R * 0.44, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = TILE_RED;
+      tc.beginPath();
+      tc.arc(cx, cy, R * 0.39, 0, Math.PI * 2);
+      tc.fill();
+
+      tc.fillStyle = TILE_IVORY;
+      tc.beginPath();
+      tc.arc(cx, cy, Math.max(1.0, R * 0.13), 0, Math.PI * 2);
+      tc.fill();
+    });
   }
 
   function drawTongFace(c, ix, iy, iw, ih, ah, n, simplified) {
@@ -1113,23 +1423,23 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     } else if (n === 3) {
       dist = Math.hypot(0.26 * iw, 0.30 * ih);
       r = Math.min(iw * 0.22, ih * 0.165, dist * 0.44);
-      drawTileDot(c, ix + iw * 0.24, iy + ih * 0.20, r, TILE_NAVY, ah, simplified);
+      drawTileDot(c, ix + iw * 0.24, iy + ih * 0.20, r, TILE_GREEN, ah, simplified);
       drawTileDot(c, cx, cy, r, TILE_RED, ah, simplified);
-      drawTileDot(c, ix + iw * 0.76, iy + ih * 0.80, r, TILE_GREEN, ah, simplified);
+      drawTileDot(c, ix + iw * 0.76, iy + ih * 0.80, r, TILE_BLACK, ah, simplified);
     } else if (n === 4) {
       r = Math.min(iw * 0.21, ih * 0.19);
-      drawTileDot(c, ix + iw * 0.27, iy + ih * 0.25, r, TILE_NAVY, ah, simplified);
+      drawTileDot(c, ix + iw * 0.27, iy + ih * 0.25, r, TILE_BLACK, ah, simplified);
       drawTileDot(c, ix + iw * 0.73, iy + ih * 0.25, r, TILE_GREEN, ah, simplified);
       drawTileDot(c, ix + iw * 0.27, iy + ih * 0.75, r, TILE_GREEN, ah, simplified);
-      drawTileDot(c, ix + iw * 0.73, iy + ih * 0.75, r, TILE_NAVY, ah, simplified);
+      drawTileDot(c, ix + iw * 0.73, iy + ih * 0.75, r, TILE_BLACK, ah, simplified);
     } else if (n === 5) {
       dist = Math.hypot(0.26 * iw, 0.29 * ih);
       r = Math.min(iw * 0.20, ih * 0.165, dist * 0.44);
-      drawTileDot(c, ix + iw * 0.24, iy + ih * 0.21, r, TILE_NAVY, ah, simplified);
+      drawTileDot(c, ix + iw * 0.24, iy + ih * 0.21, r, TILE_BLACK, ah, simplified);
       drawTileDot(c, ix + iw * 0.76, iy + ih * 0.21, r, TILE_GREEN, ah, simplified);
       drawTileDot(c, cx, cy, r, TILE_RED, ah, simplified);
       drawTileDot(c, ix + iw * 0.24, iy + ih * 0.79, r, TILE_GREEN, ah, simplified);
-      drawTileDot(c, ix + iw * 0.76, iy + ih * 0.79, r, TILE_NAVY, ah, simplified);
+      drawTileDot(c, ix + iw * 0.76, iy + ih * 0.79, r, TILE_BLACK, ah, simplified);
     } else if (n === 6) {
       r = Math.min(iw * 0.20, ih * 0.128);
       drawTileDot(c, ix + iw * 0.27, iy + ih * 0.18, r, TILE_GREEN, ah, simplified);
@@ -1152,14 +1462,14 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       r = Math.min(iw * 0.19, ih * 0.108);
       var rows8 = [0.14, 0.38, 0.62, 0.86];
       for (var r8 = 0; r8 < rows8.length; r8++) {
-        drawTileDot(c, ix + iw * 0.28, iy + ih * rows8[r8], r, TILE_NAVY, ah, simplified);
-        drawTileDot(c, ix + iw * 0.72, iy + ih * rows8[r8], r, TILE_NAVY, ah, simplified);
+        drawTileDot(c, ix + iw * 0.28, iy + ih * rows8[r8], r, TILE_BLACK, ah, simplified);
+        drawTileDot(c, ix + iw * 0.72, iy + ih * rows8[r8], r, TILE_BLACK, ah, simplified);
       }
     } else if (n === 9) {
       r = Math.min(iw * 0.145, ih * 0.145);
       var cols9 = [0.18, 0.50, 0.82];
       var rows9 = [0.18, 0.50, 0.82];
-      var rowCols9 = [TILE_NAVY, TILE_RED, TILE_GREEN];
+      var rowCols9 = [TILE_BLACK, TILE_RED, TILE_GREEN];
       for (var r9 = 0; r9 < 3; r9++) {
         for (var c9 = 0; c9 < 3; c9++) {
           drawTileDot(c, ix + iw * cols9[c9], iy + ih * rows9[r9], r, rowCols9[r9], ah, simplified);
@@ -1168,159 +1478,222 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
   }
 
+  function traceBambooCapsules(c, w, h) {
+    // Stack of 3 plump rounded capsules forming bulging bamboo nodes
+    var capW = w * 1.06;
+    var capH = h * 0.39;
+    var capR = capW * 0.48;
+    // Single combined outer path for smooth outline
+    var top = -h * 0.5;
+    var bot = h * 0.5;
+    var hw = capW * 0.5;
+    var nw = capW * 0.31;
+    var j1 = -h * 0.155;
+    var j2 = h * 0.155;
+    c.beginPath();
+    c.moveTo(-nw, top);
+    c.arcTo(hw, top, hw, top + capR, capR);
+    c.quadraticCurveTo(hw, j1 - h * 0.02, nw, j1);
+    c.quadraticCurveTo(hw, j1 + h * 0.02, hw, 0);
+    c.quadraticCurveTo(hw, j2 - h * 0.02, nw, j2);
+    c.quadraticCurveTo(hw, j2 + h * 0.02, hw, bot - capR);
+    c.arcTo(hw, bot, -hw, bot, capR);
+    c.arcTo(-hw, bot, -hw, bot - capR, capR);
+    c.quadraticCurveTo(-hw, j2 + h * 0.02, -nw, j2);
+    c.quadraticCurveTo(-hw, j2 - h * 0.02, -hw, 0);
+    c.quadraticCurveTo(-hw, j1 + h * 0.02, -nw, j1);
+    c.quadraticCurveTo(-hw, j1 - h * 0.02, -hw, top + capR);
+    c.arcTo(-hw, top, nw, top, capR);
+    c.closePath();
+  }
+
   function drawBambooStick(c, cx, cy, w, h, color, ah, simplified, angle) {
     c.save();
     c.translate(cx, cy);
     if (angle) c.rotate(angle);
-    // "Bulging node" bamboo: the stalk swells outward at both ends and at two joints (h/6 above and
-    // below the centre), outlined in the dark shade, with a light centre line.
-    var dark = (color === TILE_RED) ? TILE_DARK_RED : TILE_DARK_GREEN;
-    var body = w * 0.52;              // half width of the stalk
-    var bulge = w * 0.68;             // half width at a node
-    var d = Math.max(1, h * 0.06);    // half height of a node swell
-    var top = -h / 2, bot = h / 2;
-    var nodes = [-h / 6, h / 6];
-    c.beginPath();
-    c.moveTo(-body, top);
-    c.lineTo(body, top);
-    c.lineTo(bulge, top + d);
-    c.lineTo(body, top + 2 * d);
-    for (var ni = 0; ni < nodes.length; ni++) {
-      c.lineTo(body, nodes[ni] - d);
-      c.lineTo(bulge, nodes[ni]);
-      c.lineTo(body, nodes[ni] + d);
-    }
-    c.lineTo(body, bot - 2 * d);
-    c.lineTo(bulge, bot - d);
-    c.lineTo(body, bot);
-    c.lineTo(-body, bot);
-    c.lineTo(-bulge, bot - d);
-    c.lineTo(-body, bot - 2 * d);
-    for (var nj = nodes.length - 1; nj >= 0; nj--) {
-      c.lineTo(-body, nodes[nj] + d);
-      c.lineTo(-bulge, nodes[nj]);
-      c.lineTo(-body, nodes[nj] - d);
-    }
-    c.lineTo(-body, top + 2 * d);
-    c.lineTo(-bulge, top + d);
-    c.closePath();
-    applyTileSymbolShadow(c, ah, simplified);
-    c.fillStyle = color;
-    c.fill();
-    clearTileShadow(c);
-    c.lineJoin = 'round';
-    c.lineWidth = Math.max(0.8, w * 0.14);
-    c.strokeStyle = dark;
-    c.stroke();
+    var dark = darkShadeFor(color);
+    var pad = w * 0.8;
+    var box = { x: -pad, y: -h * 0.54, w: pad * 2, h: h * 1.08 };
 
-    if (!simplified && w >= 4.2) {
-      c.strokeStyle = (color === TILE_RED) ? 'rgba(255,214,208,0.85)' : 'rgba(190,236,206,0.85)';
-      c.lineWidth = Math.max(0.6, w * 0.12);
-      c.beginPath();
-      c.moveTo(0, top + 3 * d);
-      c.lineTo(0, bot - 3 * d);
-      c.stroke();
-    }
-    c.restore();
-  }
+    embossed(c, box, ah, simplified, function(tc, mode) {
+      traceBambooCapsules(tc, w, h);
+      if (mode === 'shadow') {
+        tc.fillStyle = dark;
+        tc.fill();
+        return;
+      }
+      if (mode === 'mask') {
+        tc.fillStyle = '#ffffff';
+        tc.fill();
+        return;
+      }
 
-  function drawBambooLeaf(c, ox, oy, len, wid, angle, color) {
-    c.save();
-    c.translate(ox, oy);
-    c.rotate(angle);
-    c.fillStyle = color;
-    c.beginPath();
-    c.moveTo(0, 0);
-    c.quadraticCurveTo(len * 0.45, -wid, len, 0);
-    c.quadraticCurveTo(len * 0.45, wid, 0, 0);
-    c.closePath();
-    c.fill();
+      tc.fillStyle = color;
+      tc.fill();
+      tc.lineJoin = 'round';
+      tc.lineWidth = Math.max(0.85, w * 0.14);
+      tc.strokeStyle = dark;
+      tc.stroke();
+
+      // Subtle ivory spine + node creases
+      if (w >= 3.2) {
+        tc.strokeStyle = (color === TILE_RED) ? 'rgba(255,230,228,0.80)' : 'rgba(225,248,232,0.82)';
+        tc.lineCap = 'round';
+        tc.lineWidth = Math.max(0.6, w * 0.11);
+        var segs = [[-h * 0.37, -h * 0.22], [-h * 0.08, h * 0.08], [h * 0.22, h * 0.37]];
+        for (var si = 0; si < segs.length; si++) {
+          tc.beginPath();
+          tc.moveTo(0, segs[si][0]);
+          tc.lineTo(0, segs[si][1]);
+          tc.stroke();
+        }
+      }
+      if (!simplified) {
+        tc.strokeStyle = dark;
+        tc.lineWidth = Math.max(0.6, h * 0.025);
+        var joints = [-h * 0.155, h * 0.155];
+        for (var ji = 0; ji < joints.length; ji++) {
+          tc.beginPath();
+          tc.moveTo(-w * 0.31, joints[ji]);
+          tc.lineTo(w * 0.31, joints[ji]);
+          tc.stroke();
+        }
+      }
+    });
+
     c.restore();
   }
 
   function drawOneTiao(c, ix, iy, iw, ih, ah, simplified) {
-    var cx = ix + iw * 0.5;
-    var topY = iy + ih * 0.08;
-    var botY = iy + ih * 0.92;
-    var sw = Math.min(iw * 0.22, ih * 0.145);
-    var y1 = iy + ih * 0.36;
-    var y2 = iy + ih * 0.64;
-    var leafLen = Math.min(iw * 0.36, ih * 0.25);
-    var leafWid = leafLen * 0.25;
+    // Elegant stylised bird standing in profile (fills ~75% of face height):
+    // slim green body with darker outline, long tail of 4 bamboo-leaf feathers sweeping down-left,
+    // small head facing right with short beak, one red eye/crest dot, and two thin legs.
+    var cx = ix + iw * 0.52;
+    var cy = iy + ih * 0.50;
+    var birdH = ah * 0.75;
+    var u = birdH * 0.5;
+    if (u < 3) return;
 
     c.save();
-    if (simplified) {
-      drawBambooLeaf(c, cx - sw * 0.35, y1, leafLen, leafWid, -2.45, TILE_GREEN);
-      drawBambooLeaf(c, cx + sw * 0.35, y1, leafLen, leafWid, -0.69, TILE_GREEN);
-      drawBambooLeaf(c, cx - sw * 0.35, y2, leafLen * 0.9, leafWid * 0.9, -2.55, TILE_GREEN);
-      drawBambooLeaf(c, cx + sw * 0.35, y2, leafLen * 0.9, leafWid * 0.9, -0.59, TILE_GREEN);
-    } else {
-      drawBambooLeaf(c, cx - sw * 0.35, y1, leafLen, leafWid, -2.55, TILE_GREEN);
-      drawBambooLeaf(c, cx - sw * 0.35, y1, leafLen * 0.78, leafWid * 0.85, -2.10, TILE_DARK_GREEN);
-      drawBambooLeaf(c, cx + sw * 0.35, y1, leafLen, leafWid, -0.59, TILE_GREEN);
-      drawBambooLeaf(c, cx + sw * 0.35, y1, leafLen * 0.78, leafWid * 0.85, -1.04, TILE_DARK_GREEN);
-      drawBambooLeaf(c, cx - sw * 0.35, y2, leafLen * 0.92, leafWid * 0.9, -2.65, TILE_GREEN);
-      drawBambooLeaf(c, cx + sw * 0.35, y2, leafLen * 0.92, leafWid * 0.9, -0.49, TILE_GREEN);
-    }
+    c.translate(cx, cy);
+    var box = { x: -u * 0.78, y: -u * 1.02, w: u * 1.48, h: u * 2.04 };
 
-    applyTileSymbolShadow(c, ah, simplified);
-    c.fillStyle = TILE_GREEN;
-    var segs = [
-      { y: topY, h: y1 - topY, w: sw * 0.92 },
-      { y: y1, h: y2 - y1, w: sw },
-      { y: y2, h: botY - y2, w: sw * 1.06 }
-    ];
-    for (var si = 0; si < segs.length; si++) {
-      var sg = segs[si];
-      roundRectCtx(c, cx - sg.w / 2, sg.y, sg.w, sg.h, sg.w * 0.35);
-      c.fill();
-    }
-    clearTileShadow(c);
+    embossed(c, box, ah, simplified, function(tc, mode) {
+      var isShadow = mode === 'shadow';
+      var isMask = mode === 'mask';
+      var colGreen = isMask ? '#ffffff' : (isShadow ? TILE_DARK_GREEN : TILE_GREEN);
+      var colDark = isMask ? '#ffffff' : (isShadow ? TILE_DARK_GREEN : TILE_DARK_GREEN);
+      var colRed = isMask ? '#ffffff' : (isShadow ? TILE_DARK_GREEN : TILE_RED);
+      var colBlack = isMask ? '#ffffff' : (isShadow ? TILE_DARK_GREEN : TILE_BLACK);
 
-    if (!simplified) {
-      var hiW = Math.max(0.8, sw * 0.15);
-      c.fillStyle = TILE_IVORY;
-      c.fillRect(cx - sw * 0.22, topY + ih * 0.04, hiW, (botY - topY) - ih * 0.08);
-    }
-
-    var jointW = sw * 1.45;
-    var jointH = Math.max(2, ih * 0.045);
-    var joints = [y1, y2];
-    for (var ji = 0; ji < joints.length; ji++) {
-      var jy = joints[ji];
-      c.fillStyle = TILE_DARK_GREEN;
-      roundRectCtx(c, cx - jointW / 2, jy - jointH / 2, jointW, jointH, jointH * 0.45);
-      c.fill();
-      if (!simplified) {
-        c.fillStyle = TILE_IVORY;
-        c.fillRect(cx - jointW * 0.34, jy - Math.max(0.4, jointH * 0.12), jointW * 0.68, Math.max(0.7, jointH * 0.24));
+      // 1. Long tail of 4 slender bamboo-leaf feathers sweeping down-left
+      var tailFeathers = [
+        { ax: -0.06, ay: 0.14, cx1: -0.44, cy1: 0.36, bx: -0.64, by: 0.72, w: 0.085, col: colGreen },
+        { ax: -0.02, ay: 0.18, cx1: -0.34, cy1: 0.50, bx: -0.48, by: 0.92, w: 0.095, col: colBlack },
+        { ax: 0.04, ay: 0.20, cx1: -0.20, cy1: 0.56, bx: -0.28, by: 0.98, w: 0.095, col: colGreen },
+        { ax: 0.10, ay: 0.18, cx1: -0.04, cy1: 0.54, bx: -0.08, by: 0.90, w: 0.080, col: colGreen }
+      ];
+      for (var fi = 0; fi < tailFeathers.length; fi++) {
+        var tf = tailFeathers[fi];
+        tc.beginPath();
+        tc.moveTo(tf.ax * u, tf.ay * u);
+        tc.quadraticCurveTo(tf.cx1 * u - tf.w * u, tf.cy1 * u, tf.bx * u, tf.by * u);
+        tc.quadraticCurveTo(tf.cx1 * u + tf.w * u, tf.cy1 * u + 0.05 * u, tf.ax * u, tf.ay * u);
+        tc.closePath();
+        tc.fillStyle = tf.col;
+        tc.fill();
+        if (!isMask && !isShadow) {
+          tc.lineWidth = Math.max(0.65, u * 0.04);
+          tc.strokeStyle = colDark;
+          tc.stroke();
+        }
       }
-    }
 
-    // 中腰朱红束环与菱形饰纹
-    var midY = iy + ih * 0.50;
-    var collarW = sw * 1.28;
-    var collarH = Math.max(2.2, ih * 0.055);
-    c.fillStyle = TILE_RED;
-    roundRectCtx(c, cx - collarW / 2, midY - collarH / 2, collarW, collarH, collarH * 0.4);
-    c.fill();
-    if (!simplified) {
-      var dR = Math.max(1.2, collarH * 0.42);
-      c.fillStyle = TILE_IVORY;
-      c.beginPath();
-      c.moveTo(cx, midY - dR);
-      c.lineTo(cx + dR, midY);
-      c.lineTo(cx, midY + dR);
-      c.lineTo(cx - dR, midY);
-      c.closePath();
-      c.fill();
+      // 2. Two thin standing legs & small feet
+      tc.strokeStyle = colBlack;
+      tc.lineCap = 'round';
+      tc.lineJoin = 'round';
+      tc.lineWidth = Math.max(0.85, u * 0.055);
+      tc.beginPath();
+      // Back leg
+      tc.moveTo(0.06 * u, 0.28 * u);
+      tc.lineTo(0.02 * u, 0.72 * u);
+      tc.lineTo(-0.08 * u, 0.78 * u);
+      tc.moveTo(0.02 * u, 0.72 * u);
+      tc.lineTo(0.12 * u, 0.78 * u);
+      // Front leg
+      tc.moveTo(0.20 * u, 0.26 * u);
+      tc.lineTo(0.22 * u, 0.72 * u);
+      tc.lineTo(0.14 * u, 0.78 * u);
+      tc.moveTo(0.22 * u, 0.72 * u);
+      tc.lineTo(0.32 * u, 0.78 * u);
+      tc.stroke();
 
-      var capW = sw * 0.72;
-      var capH = Math.max(1, ih * 0.022);
-      c.fillStyle = TILE_NAVY;
-      c.fillRect(cx - capW / 2, topY + capH * 0.5, capW, capH);
-      c.fillRect(cx - capW / 2, botY - capH * 1.5, capW, capH);
-    }
+      // 3. Slim standing profile body & small head facing right
+      tc.beginPath();
+      // Crown back -> nape -> smooth back slope to tail base
+      tc.moveTo(0.04 * u, -0.88 * u);
+      tc.bezierCurveTo(-0.14 * u, -0.84 * u, -0.16 * u, -0.58 * u, -0.06 * u, -0.36 * u);
+      tc.bezierCurveTo(-0.16 * u, -0.10 * u, -0.14 * u, 0.14 * u, 0.04 * u, 0.28 * u);
+      // Belly curve up to chest -> throat -> chin
+      tc.bezierCurveTo(0.28 * u, 0.32 * u, 0.40 * u, 0.12 * u, 0.34 * u, -0.20 * u);
+      tc.bezierCurveTo(0.30 * u, -0.44 * u, 0.22 * u, -0.60 * u, 0.24 * u, -0.74 * u);
+      tc.bezierCurveTo(0.22 * u, -0.86 * u, 0.14 * u, -0.90 * u, 0.04 * u, -0.88 * u);
+      tc.closePath();
+      tc.fillStyle = colGreen;
+      tc.fill();
+      if (!isMask && !isShadow) {
+        tc.strokeStyle = colDark;
+        tc.lineWidth = Math.max(0.8, u * 0.055);
+        tc.lineJoin = 'round';
+        tc.stroke();
+      }
+
+      // 4. Sleek folded wing with red accent & dark quill
+      tc.beginPath();
+      tc.moveTo(0.02 * u, -0.26 * u);
+      tc.quadraticCurveTo(0.24 * u, -0.22 * u, 0.28 * u, 0.10 * u);
+      tc.quadraticCurveTo(0.08 * u, 0.22 * u, -0.04 * u, 0.06 * u);
+      tc.quadraticCurveTo(-0.08 * u, -0.12 * u, 0.02 * u, -0.26 * u);
+      tc.closePath();
+      tc.fillStyle = colDark;
+      tc.fill();
+      if (!isMask && !isShadow) {
+        tc.fillStyle = colRed;
+        tc.beginPath();
+        tc.ellipse(0.11 * u, -0.05 * u, u * 0.08, u * 0.13, 0.25, 0, Math.PI * 2);
+        tc.fill();
+      }
+
+      // 5. Short neat beak pointing right
+      tc.beginPath();
+      tc.moveTo(0.22 * u, -0.78 * u);
+      tc.lineTo(0.46 * u, -0.73 * u);
+      tc.lineTo(0.22 * u, -0.67 * u);
+      tc.closePath();
+      tc.fillStyle = colBlack;
+      tc.fill();
+
+      // 6. Single sleek crest stroke + one red eye/crest dot
+      tc.strokeStyle = colGreen;
+      tc.lineWidth = Math.max(0.8, u * 0.055);
+      tc.beginPath();
+      tc.moveTo(0.04 * u, -0.86 * u);
+      tc.quadraticCurveTo(-0.14 * u, -0.96 * u, -0.28 * u, -0.86 * u);
+      tc.stroke();
+
+      tc.fillStyle = colRed;
+      tc.beginPath();
+      tc.arc(0.10 * u, -0.74 * u, Math.max(1.2, u * 0.085), 0, Math.PI * 2);
+      tc.fill();
+      if (!isMask && !isShadow) {
+        tc.fillStyle = TILE_IVORY;
+        tc.beginPath();
+        tc.arc(0.10 * u, -0.74 * u, Math.max(0.6, u * 0.036), 0, Math.PI * 2);
+        tc.fill();
+      }
+    });
+
     c.restore();
   }
 
@@ -1413,35 +1786,51 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       var fy = iy + ih * 0.06;
       var fw = iw * 0.84;
       var fh = ih * 0.88;
-      var fr = Math.max(1.5, Math.min(4, Math.min(fw, fh) * 0.09));
-      c.save();
-      c.strokeStyle = TILE_NAVY;
-      c.lineWidth = Math.max(1.4, Math.min(fw, fh) * 0.075);
-      roundRectCtx(c, fx, fy, fw, fh, fr);
-      c.stroke();
-      if (!simplified) {
-        var gap = Math.max(2.2, Math.min(fw, fh) * 0.12);
-        c.lineWidth = Math.max(0.8, Math.min(fw, fh) * 0.032);
-        roundRectCtx(c, fx + gap, fy + gap, Math.max(2, fw - gap * 2), Math.max(2, fh - gap * 2), Math.max(1, fr * 0.6));
-        c.stroke();
-      }
-      c.restore();
+      var fr = Math.max(1.5, Math.min(5, Math.min(fw, fh) * 0.08));
+      var gap = Math.max(2.0, Math.min(fw, fh) * 0.115);
+      var iw2 = Math.max(2, fw - gap * 2);
+      var ih2 = Math.max(2, fh - gap * 2);
+      var ir = Math.max(1.2, Math.min(6, fr * 1.15));
+
+      embossed(c, { x: fx, y: fy, w: fw, h: fh }, ah, simplified, function(tc, mode) {
+        var col = (mode === 'mask') ? '#ffffff' : TILE_BLACK;
+        tc.strokeStyle = col;
+        tc.lineWidth = Math.max(1.2, Math.min(fw, fh) * 0.058);
+        roundRectCtx(tc, fx, fy, fw, fh, fr);
+        tc.stroke();
+
+        tc.lineWidth = Math.max(0.7, Math.min(fw, fh) * 0.030);
+        roundRectCtx(tc, fx + gap, fy + gap, iw2, ih2, ir);
+        tc.stroke();
+
+        if (!simplified && mode !== 'shadow') {
+          var inset = gap + Math.max(1.5, Math.min(fw, fh) * 0.045);
+          var clen = Math.min(fw, fh) * 0.11;
+          tc.strokeStyle = (mode === 'mask') ? '#ffffff' : 'rgba(27,27,27,0.55)';
+          tc.lineWidth = Math.max(0.6, Math.min(fw, fh) * 0.018);
+          var corners = [
+            [fx + inset, fy + inset + clen, fx + inset, fy + inset, fx + inset + clen, fy + inset],
+            [fx + fw - inset - clen, fy + inset, fx + fw - inset, fy + inset, fx + fw - inset, fy + inset + clen],
+            [fx + fw - inset, fy + fh - inset - clen, fx + fw - inset, fy + fh - inset, fx + fw - inset - clen, fy + fh - inset],
+            [fx + inset + clen, fy + fh - inset, fx + inset, fy + fh - inset, fx + inset, fy + fh - inset - clen]
+          ];
+          for (var ci = 0; ci < corners.length; ci++) {
+            var cr = corners[ci];
+            tc.beginPath();
+            tc.moveTo(cr[0], cr[1]);
+            tc.quadraticCurveTo(cr[2], cr[3], cr[4], cr[5]);
+            tc.stroke();
+          }
+        }
+      });
       return;
     }
 
     var glyph = (k === 'feng') ? TILE_WIND_GLYPH[n] : TILE_DRAGON_GLYPH[n];
     if (!glyph) return;
-    var color = (k === 'feng') ? TILE_NAVY : (n === 1 ? TILE_RED : TILE_GREEN);
-    var size = Math.max(8, Math.round(Math.min(ah * 0.62, iw * 0.96)));
-    c.save();
-    applyTileSymbolShadow(c, ah, simplified);
-    c.fillStyle = color;
-    c.font = '700 ' + size + 'px ' + TILE_FONT;
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(glyph, ax + aw * 0.5, ay + ah * 0.52);
-    clearTileShadow(c);
-    c.restore();
+    var color = (k === 'feng') ? TILE_BLACK : (n === 1 ? TILE_RED : TILE_GREEN);
+    var size = Math.max(8, Math.round(Math.min(ah * 0.63, iw * 0.96)));
+    drawBrushGlyph(c, glyph, ax + aw * 0.5, ay + ah * 0.52, size, color, ah, simplified);
   }
 
   function drawTileFaceArt(c, ax, ay, aw, ah, tile, simplified) {
@@ -1460,6 +1849,14 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       drawHonourFace(c, ix, iy, iw, ih, ax, ay, aw, ah, tile.k, tile.n, simplified);
     }
   }
+
+  window.MahjongFaceArt = {
+    drawTileFaceArt: drawTileFaceArt,
+    roundRectCtx: roundRectCtx,
+    TILE_IVORY: TILE_IVORY,
+    TILE_FONT: TILE_FONT,
+    TILE_FONT_SAMPLE: TILE_FONT_SAMPLE
+  };
 
   function renderTileFaceSprite(rw, rh, slabH, tile, hlCode, isWild, dpr, rot, simplified) {
     var pad = 2;
@@ -1496,26 +1893,41 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     c.lineWidth = 0.7;
     c.stroke();
 
-    // 象牙白牌面主体（顶亮底暗模拟顶光）
+    // 光泽象牙白牌面主体（顶部暖白到底部微灰象牙）+ 内倒角高光与底/右暗边
     var faceGrad = c.createLinearGradient(x, y, x, y + rh);
-    faceGrad.addColorStop(0, '#fefcf3');
-    faceGrad.addColorStop(0.5, '#f8f2df');
-    faceGrad.addColorStop(1, '#ece2c4');
+    faceGrad.addColorStop(0, '#fcfbf7');
+    faceGrad.addColorStop(0.55, '#f4f3ec');
+    faceGrad.addColorStop(1, '#e1e0d8');
     c.fillStyle = faceGrad;
     roundRectCtx(c, x, y, rw, rh, r);
     c.fill();
-    c.strokeStyle = 'rgba(42,36,20,.24)';
+    c.strokeStyle = 'rgba(38,36,28,.24)';
     c.lineWidth = 1;
     c.stroke();
 
-    // 顶边倒角高光
-    if (rw >= 14) {
-      c.strokeStyle = 'rgba(255,255,255,.72)';
-      c.lineWidth = 1;
+    if (rw >= 12) {
+      c.save();
+      roundRectCtx(c, x + 0.5, y + 0.5, rw - 1, rh - 1, Math.max(1, r - 0.5));
+      c.clip();
+      // Top-left bright inner rim
+      c.strokeStyle = 'rgba(255,255,255,.88)';
+      c.lineWidth = Math.max(1.2, Math.min(2.2, rw * 0.035));
       c.beginPath();
-      c.moveTo(x + r, y + 1.1);
-      c.lineTo(x + rw - r, y + 1.1);
+      c.moveTo(x + 1, y + rh - r);
+      c.lineTo(x + 1, y + r);
+      c.arcTo(x + 1, y + 1, x + r, y + 1, Math.max(1, r - 1));
+      c.lineTo(x + rw - r, y + 1);
       c.stroke();
+      // Bottom-right soft dark inner rim
+      c.strokeStyle = 'rgba(32,30,24,.18)';
+      c.lineWidth = Math.max(1.0, Math.min(2.0, rw * 0.03));
+      c.beginPath();
+      c.moveTo(x + rw - 1, y + r);
+      c.lineTo(x + rw - 1, y + rh - r);
+      c.arcTo(x + rw - 1, y + rh - 1, x + rw - r, y + rh - 1, Math.max(1, r - 1));
+      c.lineTo(x + r, y + rh - 1);
+      c.stroke();
+      c.restore();
     }
 
     // 牌面图案：Canvas 经典中文牌面绘制（支持 0/90/180/-90 旋转）
@@ -2336,6 +2748,18 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     var m = _fsMetrics = computeFsMetrics();
     VH = m.handTopY;
 
+    if (is3DActive()) {
+      _layout = [];
+      _lastHandTileRects = {};
+      sync3DScene();
+      drawFsRoundBadge();
+      drawFsPlayerCards(m);
+      drawClaimEffects();
+      drawScorePanel();
+      drawFsScoreFloats(m);
+      return;
+    }
+
     var layer = getFsTableLayer(m);
     ctx.drawImage(layer, 0, 0, W, H);
 
@@ -2739,6 +3163,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
 
     // 局数 · 底分 放在左上角（64px 返回按钮下方，不遮挡桌面）
+    drawFsRoundBadge();
+    ctx.restore();
+  }
+
+  function drawFsRoundBadge() {
     var rn = _state.roundNumber || 1;
     var info = t('mj_round_label', '第') + rn + t('mj_round_unit', '局');
     var baseScore = typeof _state.baseScore === 'number' ? _state.baseScore
@@ -2746,6 +3175,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       : (typeof _state.ante === 'number' ? _state.ante
       : (_state.cfg && typeof _state.cfg.baseScore === 'number' ? _state.cfg.baseScore : null)));
     if (baseScore !== null) info += ' · ' + t('mj_base_score', '底分') + ' ' + baseScore;
+    ctx.save();
     ctx.font = '600 11px system-ui,"Microsoft YaHei",sans-serif';
     var infoW = Math.ceil(ctx.measureText(info).width) + 16;
     ctx.fillStyle = 'rgba(10,24,17,.74)';
@@ -2756,6 +3186,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     ctx.stroke();
     ctx.fillStyle = 'rgba(255,255,255,.82)';
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
     ctx.fillText(info, 18, 75);
     ctx.restore();
   }
@@ -4385,7 +4816,8 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       }
       return;
     }
-    if (_state.phase === 'over') { status.textContent = t('mj_game_over', '本局结束'); return; }
+    // Fullscreen shows its own settlement panel; the status pill would sit on top of its buttons
+    if (_state.phase === 'over') { status.textContent = isFs() ? '' : t('mj_game_over', '本局结束'); return; }
     status.textContent = '';
   }
 
@@ -4590,9 +5022,15 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         tried[dKey] = true;
         var rem = hand.slice(0, i).concat(hand.slice(i + 1));
         var wList = computeWaitsForHand(rem, melds, vs, seen);
-        if (wList.length > 0) options.push({ discard: dTile, waits: wList });
+        if (wList.length > 0) {
+          var unseenSum = 0;
+          for (var wl = 0; wl < wList.length; wl++) unseenSum += wList[wl].unseen;
+          options.push({ discard: dTile, waits: wList, unseen: unseenSum });
+        }
       }
       if (!canWinNow && options.length === 0) return { mode: 'none' };
+      // Best first: most live winning tiles left, then the most different waits
+      options.sort(function(a, b) { return (b.unseen - a.unseen) || (b.waits.length - a.waits.length); });
       return { mode: 'discard', canWinNow: canWinNow, options: options };
     }
     return { mode: 'none' };
@@ -4668,6 +5106,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           var opt = tp.options[oi];
           bodyHtml += '<div class="mj-tenpai-row"><div class="mj-tenpai-disc">' +
             escapeHtml(t('mj_tenpai_discard_prefix', '打')) + miniTileHtml(opt.discard) +
+            (oi === 0 && tp.options.length > 1 ? '<span class="mj-tenpai-rec">' + escapeHtml(t('mj_tenpai_rec', '推荐')) + '</span>' : '') +
             '</div><span class="mj-tenpai-arrow">→</span><div class="mj-tenpai-grid">';
           for (var ok = 0; ok < opt.waits.length; ok++) {
             var ow = opt.waits[ok];
@@ -4762,6 +5201,38 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
   }
 
+  // Always-on, non-blocking tenpai line above the hand (fullscreen only):
+  //   my turn, a discard makes the hand ready -> "推荐打 X → 听 …… 共N张" (best option)
+  //   already ready                           -> "听 …… 共N张"
+  // Hidden when I can win right now (the 胡 button is up) or the full panel is open.
+  function syncTenpaiHint() {
+    var hintEl = document.getElementById('mjTenpaiHint');
+    if (!hintEl) return;
+    var html = '';
+    if (isFs() && _state && (_state.phase === 'play' || _state.phase === 'claim') && _activePanel !== 'tenpai') {
+      var tp = computeTenpai();
+      var waitsHtml = function(waits) {
+        var s = '', tot = 0;
+        for (var i = 0; i < waits.length; i++) { s += miniTileHtml(waits[i].tile); tot += waits[i].unseen; }
+        return s + '<span class="tot">' + escapeHtml(tf('mj_tenpai_total', '共%s张', tot)) + '</span>';
+      };
+      if (tp.mode === 'discard' && !tp.canWinNow && tp.options.length && _state.currentPlayer === _playerIndex && _state.phase === 'play') {
+        var best = tp.options[0];
+        html = '<span>' + escapeHtml(t('mj_tenpai_hint_rec', '推荐打')) + '</span>' + miniTileHtml(best.discard) +
+          '<span class="sep">→ ' + escapeHtml(t('mj_tenpai_hint_wait', '听')) + '</span>' + waitsHtml(best.waits);
+      } else if (tp.mode === 'wait') {
+        html = '<span>' + escapeHtml(t('mj_tenpai_hint_wait', '听')) + '</span>' + waitsHtml(tp.waits);
+      }
+    }
+    if (html) {
+      if (hintEl.innerHTML !== html) hintEl.innerHTML = html;
+      hintEl.style.display = 'flex';
+    } else if (hintEl.style.display !== 'none') {
+      hintEl.style.display = 'none';
+      hintEl.innerHTML = '';
+    }
+  }
+
   function syncFsOverlays() {
     var tenpaiBtn = document.getElementById('mjTenpaiBtn');
     if (tenpaiBtn) {
@@ -4772,6 +5243,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       }
       tenpaiBtn.classList.toggle('has-ready', ready);
     }
+    syncTenpaiHint();
     var autoBtn = document.getElementById('mjAutoDiscardBtn');
     if (autoBtn) autoBtn.classList.toggle('active', _autoDiscard);
     syncWinPanel();
@@ -4788,7 +5260,12 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           _countdownTimer = null;
           return;
         }
-        draw();
+        if (is3DActive()) {
+          var sec = getTurnSecondsLeft();
+          if (sec !== _last3dCountdownSec) sync3DScene();
+        } else {
+          draw();
+        }
       }, 250);
     } else if (!needsTick && _countdownTimer) {
       clearInterval(_countdownTimer);
@@ -5044,6 +5521,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     var me = _playerIndex;
     // 结算界面：本局结算面板内三按钮（下一局/返回房间/返回大厅）
     if (_state && _state.phase === 'over') {
+      if (nowMs() < _settleAt) return;
       var sm = getScorePanelMetrics();
       // 下一局
       if (x >= W/2 - 60 && x <= W/2 + 60 && y >= sm.nextY && y <= sm.nextY + sm.nextH) {
@@ -5065,9 +5543,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       return;
     }
     // 换三张：点击手牌选中/取消（轮到自己时才能选）
+    var use3d = is3DActive();
     if (_state && _state.phase === 'swap' && _state.currentPlayer === me) {
-      if (!_layout.length) return;
-      var idx = hitTile(x, y);
+      if (!use3d && !_layout.length) return;
+      var idx = use3d ? _mj3d.pick(e.clientX, e.clientY) : hitTile(x, y);
       if (idx < 0) return;
       var hand = _state.hands[me];
       var tile = hand[idx];
@@ -5093,26 +5572,38 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
 
     // 只有自己的出牌回合才能点牌出牌，其它时候误点不发请求
     if (!_state || _state.phase !== 'play' || _state.currentPlayer !== me) return;
-    if (!_layout.length) return;
-    var idx = hitTile(x, y);
+    if (!use3d && !_layout.length) return;
+    var idx = use3d ? _mj3d.pick(e.clientX, e.clientY) : hitTile(x, y);
     if (idx < 0) return;
     window._mjDiscard(idx);
   }
 
   function onMouseMove(e) {
     if (_state && _state.phase === 'over') return;
-    if (!_layout.length) return;
+    var use3d = is3DActive();
+    if (!use3d && !_layout.length) return;
+    var idx = -1;
+    if (use3d) {
+      idx = _mj3d.pick(e.clientX, e.clientY);
+      canvas.style.cursor = idx >= 0 ? 'pointer' : '';
+      if (idx !== _hoverIdx) {
+        _hoverIdx = idx;
+        _mj3d.setHover(idx);
+      }
+      return;
+    }
     var rect = canvas.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     var x = (e.clientX - rect.left) * (W / rect.width);
     var y = (e.clientY - rect.top) * (H / rect.height);
-    var idx = hitTile(x, y);
+    idx = hitTile(x, y);
     if (idx !== _hoverIdx) { _hoverIdx = idx; draw(); }
   }
 
   // ---- 积分面板（Canvas 结算界面，phase === 'over' 时绘制）----
   function drawScorePanel() {
     if (!_state || _state.phase !== 'over') return;
+    if (nowMs() < _settleAt) return;
     var sm = getScorePanelMetrics();
     var panelW = sm.panelW;
     var panelH = sm.panelH;
