@@ -61,6 +61,28 @@
   var INNER_W = CELL_W - CELL_PAD_X * 2;
   var INNER_H = CELL_H - CELL_PAD_Y * 2;
 
+  // Optional painted faces: public/assets/mahjong-tiles/manifest.json maps "wan:1" -> "wan-1.webp".
+  // A tile with a loaded image uses it; every other tile keeps the drawn MahjongFaceArt face.
+  var TILE_IMG_BASE = '/assets/mahjong-tiles/';
+  var tileImages = {};
+  var tileImagesRequested = false;
+
+  function loadTileImages(onLoaded) {
+    if (tileImagesRequested || typeof fetch !== 'function') return;
+    tileImagesRequested = true;
+    fetch(TILE_IMG_BASE + 'manifest.json').then(function(r) {
+      return r.ok ? r.json() : null;
+    }).then(function(m) {
+      var files = m && m.files;
+      if (!files) return;
+      Object.keys(files).forEach(function(key) {
+        var img = new Image();
+        img.onload = function() { tileImages[key] = img; onLoaded(); };
+        img.src = TILE_IMG_BASE + files[key];
+      });
+    }).catch(function() {});
+  }
+
   function drawAtlasCanvas(canvas) {
     var ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
@@ -86,7 +108,13 @@
       var ix = cx + CELL_PAD_X;
       var iy = cy + CELL_PAD_Y;
 
-      if (tile && art && typeof art.drawTileFaceArt === 'function') {
+      var img = tile && tileImages[tileKey(tile)];
+      if (img) {
+        // contain-fit, centred, so a slightly different aspect never crops the art
+        var sc = Math.min(INNER_W / img.width, INNER_H / img.height);
+        var dw = img.width * sc, dh = img.height * sc;
+        ctx.drawImage(img, ix + (INNER_W - dw) / 2, iy + (INNER_H - dh) / 2, dw, dh);
+      } else if (tile && art && typeof art.drawTileFaceArt === 'function') {
         art.drawTileFaceArt(ctx, ix, iy, INNER_W, INNER_H, tile, simplified);
       }
     }
@@ -623,6 +651,12 @@
       atlasTex.magFilter = three.LinearFilter;
       atlasTex.anisotropy = Math.min(8, maxAniso);
       atlasTex.needsUpdate = true;
+      loadTileImages(function() {
+        if (destroyed || !atlasCanvas || !atlasTex) return;
+        drawAtlasCanvas(atlasCanvas);
+        atlasTex.needsUpdate = true;
+        renderOnce();
+      });
 
       faceMat = regMat(new three.MeshStandardMaterial({
         map: atlasTex,
@@ -933,389 +967,19 @@
             }
           }
         }
-        var wxTop = -feltHalfX * 0.56;
-        var wxBot = feltHalfX * 0.56;
+        // Out toward the rim, past where a long river row ends; as the wall shrinks
+        // the stacks nearest the river go first (coords run outermost-first).
+        var wxTop = -feltHalfX * 0.70;
+        var wxBot = feltHalfX * 0.70;
         var topStacks = vm.wallCount >= 36 ? 3 : (vm.wallCount >= 14 ? 2 : (vm.wallCount >= 4 ? 1 : 0));
         if (topStacks > 0) placeWallCluster([[wxTop, -3.35], [wxTop + wStep, -3.35], [wxTop + wStep * 2, -3.35]], topStacks, false);
         var botStacks = vm.wallCount >= 22 ? 3 : (vm.wallCount >= 6 ? 2 : 1);
-        placeWallCluster([[wxBot - wStep * 2, 3.35], [wxBot - wStep, 3.35], [wxBot, 3.35]], botStacks, true);
-      }
-
-      // 2. Opponents standing hands & seat origins for animations
-      var oppS = 0.52 * Math.min(1.10, tableScaleX * 0.96);
-      var oppH = tileInfo.height * oppS;
-      var oppW = tileInfo.width * oppS;
-      var oppGap = 0.03;
-      var sideHandX = feltHalfX - 0.50;
-      var topHandZ = -(FELT_HALF_Z - 0.42);
-
-      // Opponent melds lie flat in line with the standing hand, at the owner's
-      // right end (sections 3). Reserve their length first so the hand is laid
-      // out in what is left and the two never overlap.
-      var OM_S = 0.48, OM_GAP = 0.025, OM_GROUP_GAP = 0.16, MELD_HAND_GAP = 0.22;
-      function meldLineLength(melds) {
-        if (!melds || !melds.length) return 0;
-        var len = 0;
-        for (var mg = 0; mg < melds.length; mg++) {
-          var md = melds[mg];
-          for (var mk = 0; mk < md.tiles.length; mk++) {
-            var claimed = !md.concealedKong && mk === md.claimIdx;
-            len += (claimed ? tileInfo.height : tileInfo.width) * OM_S + OM_GAP;
-          }
-          len += OM_GROUP_GAP - OM_GAP;
-        }
-        return len - (OM_GROUP_GAP - OM_GAP) + MELD_HAND_GAP;
-      }
-      // Lays cnt tiles evenly inside [a, b], shrinking them if they do not fit.
-      function fitHandLine(cnt, a, b) {
-        var natural = oppW + oppGap;
-        var step = Math.min(natural, (b - a) / Math.max(1, cnt));
-        var span = cnt * step;
-        return { step: step, scale: oppS * Math.min(1, step / natural), start: (a + b) * 0.5 - span * 0.5 };
-      }
-
-      // One opponent hand tile. Hidden: standing, back to us. Round over
-      // (seat.revealedHand): knocked down face up toward the table centre; the
-      // first time we see it revealed it tips over, tiles staggered.
-      curSnap.revealed = {};
-      function placeOppHandTile(seat, i, standPos, standQuat, scale, inward, flatYaw) {
-        var obj = acquireTileObj(three);
-        var tile = seat.revealedHand ? seat.revealedHand[i] : null;
-        if (!tile) {
-          placeTileObj(obj, null, { faceUp: false, sx: scale, sy: scale, sz: scale * 0.85, pos: standPos, quat: standQuat });
-          return;
-        }
-        curSnap.revealed[seat.index] = true;
-        var h = tileInfo.height * scale;
-        var flatPos = standPos.clone().addScaledVector(inward, h * 0.5);
-        flatPos.y = baseD * scale * 0.85 * 0.5;
-        var flatQ = flatQuat(three, flatYaw);
-        var rid = 'rev:' + seat.index + ':' + i;
-        if (canAnim && !(prevSnap.revealed && prevSnap.revealed[seat.index]) && !animById[rid]) {
-          var rAnim = { type: 'reveal', id: rid, start: now + i * 40, duration: 360 };
-          activeAnims.push(rAnim);
-          animById[rid] = rAnim;
-        }
-        var pos = flatPos, q = flatQ;
-        var ra = animById[rid];
-        if (ra) {
-          var rt = easeOutCubic((now - ra.start) / ra.duration);
-          pos = new three.Vector3().lerpVectors(standPos, flatPos, rt);
-          pos.y += Math.sin(rt * Math.PI) * h * 0.15;
-          q = new three.Quaternion().slerpQuaternions(standQuat, flatQ, rt);
-        }
-        placeTileObj(obj, tile, {
-          faceUp: true,
-          simplified: scale < 0.5,
-          isWild: !!(wildKey && tileKey(tile) === wildKey),
-          sx: scale, sy: scale, sz: scale * 0.85,
-          pos: pos, quat: q
-        });
-      }
-
-      // Top opponent (their right is our left: melds start at the left end)
-      if (seatsByPos.top) {
-        var topSeat = seatsByPos.top;
-        var tCnt = topSeat.revealedHand ? topSeat.revealedHand.length : (topSeat.handCount || 0);
-        var tLineA = -(feltHalfX - 0.60), tLineB = feltHalfX - 0.60;
-        var tFit = fitHandLine(tCnt, tLineA + meldLineLength(topSeat.melds), tLineB);
-        var tStartX = tFit.start;
-        var tTotalW = tCnt * tFit.step;
-        var tH = tileInfo.height * tFit.scale;
-        var tQ = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), Math.PI);
-        curSnap.seatHandOrigin[topSeat.index] = {
-          pos: new three.Vector3(tStartX + tTotalW * 0.5, tH * 0.5, topHandZ),
-          quat: tQ.clone()
-        };
-        for (var ti = 0; ti < tCnt; ti++) {
-          placeOppHandTile(topSeat, ti, new three.Vector3(tStartX + (ti + 0.5) * tFit.step, tH * 0.5, topHandZ),
-            tQ, tFit.scale, new three.Vector3(0, 0, 1), Math.PI);
-        }
-      }
-
-      // Left & Right opponents
-      // Left player's right is +Z (melds at the near end), right player's right is -Z (far end)
-      var sideDefs = [
-        { posName: 'left', x: -sideHandX, rotY: -Math.PI / 2, meldsAtNear: true },
-        { posName: 'right', x: sideHandX, rotY: Math.PI / 2, meldsAtNear: false }
-      ];
-      var sLineHalf = Math.min(3.4, FELT_HALF_Z - 0.50);
-      for (var sdi = 0; sdi < sideDefs.length; sdi++) {
-        var sd = sideDefs[sdi];
-        var sSeat = seatsByPos[sd.posName];
-        if (!sSeat) continue;
-        var sCnt = sSeat.revealedHand ? sSeat.revealedHand.length : (sSeat.handCount || 0);
-        var sMeldLen = meldLineLength(sSeat.melds);
-        var sA = -sLineHalf, sB = sLineHalf;
-        if (sMeldLen > 0) {
-          if (sd.meldsAtNear) sB = (FELT_HALF_Z - 0.50) - sMeldLen;
-          else sA = -(FELT_HALF_Z - 0.50) + sMeldLen;
-        }
-        var sFit = fitHandLine(sCnt, sA, sB);
-        var sStep = sFit.step;
-        var sScale = sFit.scale;
-        var sSpan = sCnt * sStep;
-        var sStartZ = sFit.start;
-        var sCenterZ = sStartZ + sSpan * 0.5;
-        var sQ = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), sd.rotY);
-        curSnap.seatHandOrigin[sSeat.index] = {
-          pos: new three.Vector3(sd.x, (tileInfo.height * sScale) * 0.5, sCenterZ),
-          quat: sQ.clone()
-        };
-        var sInward = new three.Vector3(sd.x < 0 ? 1 : -1, 0, 0);
-        for (var si2 = 0; si2 < sCnt; si2++) {
-          placeOppHandTile(sSeat, si2, new three.Vector3(sd.x, (tileInfo.height * sScale) * 0.5, sStartZ + (si2 + 0.5) * sStep),
-            sQ, sScale, sInward, sd.rotY);
-        }
-      }
-
-      // 3. Opponent Melds (near corners, flat on felt)
-      var omS = OM_S;
-      var omW = tileInfo.width * omS;
-      var omH = tileInfo.height * omS;
-      var omGap = OM_GAP;
-      var omGroupGap = OM_GROUP_GAP;
-
-      function placeMeldGroupTile(tile, x, z, rotY, scale, faceDown, isClaimed, fromPos, ownerPos, tileId) {
-        var yaw = rotY + (isClaimed ? sideClaimYawOffset(ownerPos, fromPos) : 0);
-        var mQ = flatQuat(three, yaw);
-        var mThick = baseD * scale * 0.72;
-        var targetPos = new three.Vector3(x, mThick * 0.5, z);
-
-        var drawPos = targetPos;
-        var drawQuat = mQ;
-        var active = tileId ? animById['meld:' + tileId] : null;
-        if (active) {
-          var t = easeOutCubic((now - active.start) / active.duration);
-          drawPos = new three.Vector3().lerpVectors(active.fromPos, targetPos, t);
-          drawPos.y += Math.sin(t * Math.PI) * 0.55;
-          drawQuat = new three.Quaternion().slerpQuaternions(active.fromQuat, mQ, t);
-        }
-
-        var obj = acquireTileObj(three);
-        placeTileObj(obj, tile, {
-          faceUp: !faceDown,
-          simplified: scale < 0.5,
-          isWild: !!(wildKey && tile && tileKey(tile) === wildKey),
-          sx: scale,
-          sy: scale,
-          sz: scale * 0.72,
-          pos: drawPos,
-          quat: drawQuat
-        });
-        return { pos: targetPos, quat: mQ };
-      }
-
-      // Top opponent melds: top-left corner, growing left-to-right
-      if (seatsByPos.top && seatsByPos.top.melds && seatsByPos.top.melds.length) {
-        var topM = seatsByPos.top.melds;
-        var tmx = -(feltHalfX - 0.60);
-        var tmz = -(FELT_HALF_Z - 0.58);
-        var prevTopCnt = prevSnap && prevSnap.meldCounts.top !== undefined ? prevSnap.meldCounts.top : topM.length;
-        for (var tmg = 0; tmg < topM.length; tmg++) {
-          var tmd = topM[tmg];
-          var isNewTopMeld = canAnim && tmg >= prevTopCnt;
-          for (var tmk = 0; tmk < tmd.tiles.length; tmk++) {
-            var tmt = tmd.tiles[tmk];
-            var tFaceDown = tmd.concealedKong ? (tmk === 0 || tmk === 3 || !tmt) : (tmd.concealed || !tmt);
-            var tClaimed = !tmd.concealedKong && tmk === tmd.claimIdx;
-            var tAdv = tClaimed ? omH : omW;
-            var tCenterZ = tmz + (tClaimed ? (omH - omW) * 0.25 : 0);
-            if (isNewTopMeld && tClaimed && tmt && tmt.id && prevSnap.riverById[tmt.id] && !animById['meld:' + tmt.id]) {
-              var tFrom = prevSnap.riverById[tmt.id];
-              var tAnim = { type: 'meld', id: 'meld:' + tmt.id, fromPos: tFrom.pos.clone(), fromQuat: tFrom.quat.clone(), start: now, duration: 240 };
-              activeAnims.push(tAnim);
-              animById[tAnim.id] = tAnim;
-            }
-            placeMeldGroupTile(tmt, tmx + tAdv * 0.5, tCenterZ, Math.PI, omS, tFaceDown, tClaimed, tmd.fromPos, 'top', tmt && tmt.id);
-            tmx += tAdv + omGap;
-          }
-          tmx += omGroupGap - omGap;
-        }
-        curSnap.meldCounts.top = topM.length;
-      } else {
-        curSnap.meldCounts.top = 0;
-      }
-
-      // Left opponent melds: bottom-left corner, growing bottom-to-top (-Z)
-      if (seatsByPos.left && seatsByPos.left.melds && seatsByPos.left.melds.length) {
-        var leftM = seatsByPos.left.melds;
-        var lmx = -(feltHalfX - 0.85);
-        var lmz = FELT_HALF_Z - 0.50;
-        var prevLeftCnt = prevSnap && prevSnap.meldCounts.left !== undefined ? prevSnap.meldCounts.left : leftM.length;
-        for (var lmg = 0; lmg < leftM.length; lmg++) {
-          var lmd = leftM[lmg];
-          var isNewLeftMeld = canAnim && lmg >= prevLeftCnt;
-          for (var lmk = 0; lmk < lmd.tiles.length; lmk++) {
-            var lmt = lmd.tiles[lmk];
-            var lFaceDown = lmd.concealedKong ? (lmk === 0 || lmk === 3 || !lmt) : (lmd.concealed || !lmt);
-            var lClaimed = !lmd.concealedKong && lmk === lmd.claimIdx;
-            var lAdv = lClaimed ? omH : omW;
-            var lCenterX = lmx + (lClaimed ? (omH - omW) * 0.25 : 0);
-            if (isNewLeftMeld && lClaimed && lmt && lmt.id && prevSnap.riverById[lmt.id] && !animById['meld:' + lmt.id]) {
-              var lFrom = prevSnap.riverById[lmt.id];
-              var lAnim = { type: 'meld', id: 'meld:' + lmt.id, fromPos: lFrom.pos.clone(), fromQuat: lFrom.quat.clone(), start: now, duration: 240 };
-              activeAnims.push(lAnim);
-              animById[lAnim.id] = lAnim;
-            }
-            placeMeldGroupTile(lmt, lCenterX, lmz - lAdv * 0.5, -Math.PI / 2, omS, lFaceDown, lClaimed, lmd.fromPos, 'left', lmt && lmt.id);
-            lmz -= lAdv + omGap;
-          }
-          lmz -= (omGroupGap - omGap);
-        }
-        curSnap.meldCounts.left = leftM.length;
-      } else {
-        curSnap.meldCounts.left = 0;
-      }
-
-      // Right opponent melds: top-right corner, growing top-to-bottom (+Z)
-      if (seatsByPos.right && seatsByPos.right.melds && seatsByPos.right.melds.length) {
-        var rightM = seatsByPos.right.melds;
-        var rmx = feltHalfX - 0.85;
-        var rmz = -(FELT_HALF_Z - 0.50);
-        var prevRightCnt = prevSnap && prevSnap.meldCounts.right !== undefined ? prevSnap.meldCounts.right : rightM.length;
-        for (var rmg = 0; rmg < rightM.length; rmg++) {
-          var rmd = rightM[rmg];
-          var isNewRightMeld = canAnim && rmg >= prevRightCnt;
-          for (var rmk = 0; rmk < rmd.tiles.length; rmk++) {
-            var rmt = rmd.tiles[rmk];
-            var rFaceDown = rmd.concealedKong ? (rmk === 0 || rmk === 3 || !rmt) : (rmd.concealed || !rmt);
-            var rClaimed = !rmd.concealedKong && rmk === rmd.claimIdx;
-            var rAdv = rClaimed ? omH : omW;
-            var rCenterX = rmx - (rClaimed ? (omH - omW) * 0.25 : 0);
-            if (isNewRightMeld && rClaimed && rmt && rmt.id && prevSnap.riverById[rmt.id] && !animById['meld:' + rmt.id]) {
-              var rFrom = prevSnap.riverById[rmt.id];
-              var rAnim = { type: 'meld', id: 'meld:' + rmt.id, fromPos: rFrom.pos.clone(), fromQuat: rFrom.quat.clone(), start: now, duration: 240 };
-              activeAnims.push(rAnim);
-              animById[rAnim.id] = rAnim;
-            }
-            placeMeldGroupTile(rmt, rCenterX, rmz + rAdv * 0.5, Math.PI / 2, omS, rFaceDown, rClaimed, rmd.fromPos, 'right', rmt && rmt.id);
-            rmz += rAdv + omGap;
-          }
-          rmz += (omGroupGap - omGap);
-        }
-        curSnap.meldCounts.right = rightM.length;
-      } else {
-        curSnap.meldCounts.right = 0;
-      }
-
-      // 4. Rivers (discards): 4 sides around compass forming a 回 shape, 6 per row, rows grow outward (~1.4x larger)
-      var rivS = 0.50;
-      var rivThick = baseD * rivS * 0.72;
-      var rivW = tileInfo.width * rivS;
-      var rivH = tileInfo.height * rivS;
-      var rivGap = 0.025;
-      var rivStepX = rivW + rivGap;
-      var rivStepZ = rivH + rivGap;
-      var COLS = 6;
-      var compassClear = 1.08 + 0.14;
-      // Pinwheel layout (as on a real table): each river starts at its owner's
-      // left corner of the compass and runs past the other corner, so a row
-      // wider than the compass never overlaps the neighbour's river.
-      var rivEdge = compassClear;
-
-      function placeRiverTile(tile, x, z, rotY, seatIndex) {
-        var rQ = flatQuat(three, rotY);
-        var targetPos = new three.Vector3(x, rivThick * 0.5, z);
-        var tid = tile && tile.id;
-        if (tid) curSnap.riverById[tid] = { pos: targetPos.clone(), quat: rQ.clone() };
-
-        var isNewDiscard = tid && canAnim && !prevSnap.riverById[tid];
-        if (isNewDiscard && !animById['fly:' + tid]) {
-          var fromOrigin = prevSnap.handPosById[tid] || prevSnap.seatHandOrigin[seatIndex];
-          if (fromOrigin) {
-            var flyAnim = {
-              type: 'fly',
-              id: 'fly:' + tid,
-              fromPos: fromOrigin.pos.clone(),
-              fromQuat: fromOrigin.quat.clone(),
-              start: now,
-              duration: 250
-            };
-            activeAnims.push(flyAnim);
-            animById[flyAnim.id] = flyAnim;
-          }
-        }
-
-        var drawPos = targetPos;
-        var drawQuat = rQ;
-        var flying = tid ? animById['fly:' + tid] : null;
-        if (flying) {
-          var fp = easeOutCubic((now - flying.start) / flying.duration);
-          drawPos = new three.Vector3().lerpVectors(flying.fromPos, targetPos, fp);
-          drawPos.y += Math.sin(fp * Math.PI) * 0.85;
-          drawQuat = new three.Quaternion().slerpQuaternions(flying.fromQuat, rQ, fp);
-        }
-
-        var isLast = !!(vm.lastDiscardId && tid === vm.lastDiscardId);
-        var obj = acquireTileObj(three);
-        placeTileObj(obj, tile, {
-          faceUp: true,
-          simplified: true,
-          hl: isLast ? 'last' : null,
-          isWild: !!(wildKey && tile && tileKey(tile) === wildKey),
-          sx: rivS,
-          sy: rivS,
-          sz: rivS * 0.72,
-          pos: drawPos,
-          quat: drawQuat
-        });
-
-        if (isLast && !flying) {
-          lastMarkerMesh.visible = true;
-          lastMarkerMesh.position.set(targetPos.x, rivThick + 0.24, targetPos.z);
-        }
-      }
-
-      // Bottom river (mine): left-to-right, rows grow +Z
-      if (seatsByPos.bottom) {
-        var bDisc = seatsByPos.bottom.discards || [];
-        var bRows = Math.ceil(bDisc.length / COLS);
-        var bZStep = bRows > 4 ? Math.min(rivStepZ, 2.7 / bRows) : rivStepZ;
-        for (var bi = 0; bi < bDisc.length; bi++) {
-          var br = Math.floor(bi / COLS);
-          var bc = bi % COLS;
-          placeRiverTile(bDisc[bi], -rivEdge + rivW * 0.5 + bc * rivStepX, compassClear + rivH * 0.5 + br * bZStep, 0, seatsByPos.bottom.index);
-        }
-      }
-
-      // Top river: right-to-left from our view, rows grow -Z
-      if (seatsByPos.top) {
-        var tDisc = seatsByPos.top.discards || [];
-        var tRows = Math.ceil(tDisc.length / COLS);
-        var tZStep = tRows > 4 ? Math.min(rivStepZ, 2.7 / tRows) : rivStepZ;
-        for (var ti2 = 0; ti2 < tDisc.length; ti2++) {
-          var tr = Math.floor(ti2 / COLS);
-          var tc = ti2 % COLS;
-          placeRiverTile(tDisc[ti2], rivEdge - rivW * 0.5 - tc * rivStepX, -(compassClear + rivH * 0.5 + tr * tZStep), Math.PI, seatsByPos.top.index);
-        }
-      }
-
-      // Left river: top-to-bottom (-Z to +Z), cols grow -X
-      if (seatsByPos.left) {
-        var lDisc = seatsByPos.left.discards || [];
-        var lRows = Math.ceil(lDisc.length / COLS);
-        var lXStep = lRows > 4 ? Math.min(rivStepZ, 2.7 / lRows) : rivStepZ;
-        for (var li = 0; li < lDisc.length; li++) {
-          var lr = Math.floor(li / COLS);
-          var lc = li % COLS;
-          placeRiverTile(lDisc[li], -(compassClear + rivH * 0.5 + lr * lXStep), -rivEdge + rivW * 0.5 + lc * rivStepX, -Math.PI / 2, seatsByPos.left.index);
-        }
-      }
-
-      // Right river: bottom-to-top (+Z to -Z), cols grow +X
-      if (seatsByPos.right) {
-        var rDisc = seatsByPos.right.discards || [];
-        var rRows = Math.ceil(rDisc.length / COLS);
-        var rXStep = rRows > 4 ? Math.min(rivStepZ, 2.7 / rRows) : rivStepZ;
-        for (var ri = 0; ri < rDisc.length; ri++) {
-          var rr = Math.floor(ri / COLS);
-          var rc = ri % COLS;
-          placeRiverTile(rDisc[ri], compassClear + rivH * 0.5 + rr * rXStep, rivEdge - rivW * 0.5 - rc * rivStepX, Math.PI / 2, seatsByPos.right.index);
-        }
+        placeWallCluster([[wxBot, 3.35], [wxBot - wStep, 3.35], [wxBot - wStep * 2, 3.35]], botStacks, true);
       }
 
       // 5. My Hand (standing near bottom edge facing camera) + My Melds (flat to the right)
+      // Laid out before the other seats so they can keep clear of it (handCoverZ).
+      var handCoverZ = Infinity;
       var mySeat = seatsByPos.bottom;
       if (mySeat) {
         var hand = Array.isArray(mySeat.hand) ? mySeat.hand : [];
@@ -1398,9 +1062,43 @@
           return (lo + hi) * 0.5;
         }
 
+        // On narrow (4:3) screens the camera pulls back, and reaching the bottom edge
+        // would sink the hand below the tabletop where the table hides half of it.
+        // Then keep it standing on the table and bring it nearer the camera instead.
+        function minHandBaseY(curHs) {
+          return (unitH * 0.5) * curHs * heightRatio * cosT + 0.05;
+        }
+        function solveHandZ(curHs, baseY) {
+          var halfLocalH = (unitH * 0.5) * curHs * heightRatio;
+          var halfLocalD = (baseD * 0.5) * curHs * 0.88;
+          var dy1 = -(halfLocalH * cosT - halfLocalD * sinT);
+          var dz1 = halfLocalH * sinT + halfLocalD * cosT;
+          var dy2 = -(halfLocalH * cosT + halfLocalD * sinT);
+          var dz2 = halfLocalH * sinT - halfLocalD * cosT;
+          var lo = 4.96, hi = Math.max(lo, camera.position.z - 1.5);
+          for (var it = 0; it < 16; it++) {
+            var mid = (lo + hi) * 0.5;
+            var p1 = new three.Vector3(0, baseY + dy1, mid + dz1).project(camera);
+            var p2 = new three.Vector3(0, baseY + dy2, mid + dz2).project(camera);
+            if (Math.min(p1.y, p2.y) < targetBotNdcY) hi = mid;
+            else lo = mid;
+          }
+          return (lo + hi) * 0.5;
+        }
+        function placeHandVertically(curHs) {
+          handZ = 4.96;
+          var y = solveHandBaseY(curHs);
+          var yMin = minHandBaseY(curHs);
+          if (y < yMin) {
+            y = yMin;
+            handZ = solveHandZ(curHs, y);
+          }
+          return y;
+        }
+
         // Two-pass exact camera-space fit for [8% .. 88%] width and 6px bottom margin
         var hs = 0.72;
-        var handBaseY = solveHandBaseY(hs);
+        var handBaseY = placeHandVertically(hs);
         var handCenterX = 0;
         for (var pass = 0; pass < 2; pass++) {
           var p0 = new three.Vector3(0, handBaseY, handZ).project(camera);
@@ -1410,7 +1108,7 @@
           handCenterX = -0.04 / ndcPerUnit;        // center of [8%, 88%] = 48% -> -0.04 NDC
           var unitSpan = computeMySpan(1.0);
           hs = targetWorldSpan / Math.max(1, unitSpan.budget);
-          handBaseY = solveHandBaseY(hs);
+          handBaseY = placeHandVertically(hs);
         }
 
         var span = computeMySpan(hs);
@@ -1517,7 +1215,410 @@
         } else {
           curSnap.meldCounts.bottom = 0;
         }
+
+        // Where my standing hand starts hiding the felt: the felt depth whose screen
+        // height matches the hand's top edge (lifted tiles included). Side seats keep
+        // their tiles behind it, so a late-game meld row never slides under my hand.
+        if (hn > 0) {
+          var topH = (unitH * 0.5) * hs * heightRatio + 0.24 * hs;
+          var topD = (baseD * 0.5) * hs * 0.88;
+          var handTopNdcY = Math.max(
+            new three.Vector3(0, handBaseY + topH * cosT - topD * sinT, handZ - (topH * sinT + topD * cosT)).project(camera).y,
+            new three.Vector3(0, handBaseY + topH * cosT + topD * sinT, handZ - (topH * sinT - topD * cosT)).project(camera).y
+          );
+          var zLo = 0, zHi = FELT_HALF_Z + 1;
+          for (var zi = 0; zi < 18; zi++) {
+            var zMid = (zLo + zHi) * 0.5;
+            if (new three.Vector3(0, 0.12, zMid).project(camera).y > handTopNdcY) zLo = zMid;
+            else zHi = zMid;
+          }
+          handCoverZ = zLo;
+        }
       }
+
+      // 2. Opponents standing hands & seat origins for animations
+      var oppS = 0.52 * Math.min(1.10, tableScaleX * 0.96);
+      var oppH = tileInfo.height * oppS;
+      var oppW = tileInfo.width * oppS;
+      var oppGap = 0.03;
+      var sideHandX = feltHalfX - 0.50;
+      var topHandZ = -(FELT_HALF_Z - 0.42);
+
+      // Opponent melds lie flat in line with the standing hand, at the owner's
+      // right end (sections 3). Reserve their length first so the hand is laid
+      // out in what is left and the two never overlap.
+      var OM_S = 0.48, OM_GAP = 0.025, OM_GROUP_GAP = 0.16, MELD_HAND_GAP = 0.22;
+      function meldLineLength(melds) {
+        if (!melds || !melds.length) return 0;
+        var len = 0;
+        for (var mg = 0; mg < melds.length; mg++) {
+          var md = melds[mg];
+          for (var mk = 0; mk < md.tiles.length; mk++) {
+            var claimed = !md.concealedKong && mk === md.claimIdx;
+            len += (claimed ? tileInfo.height : tileInfo.width) * OM_S + OM_GAP;
+          }
+          len += OM_GROUP_GAP - OM_GAP;
+        }
+        return len - (OM_GROUP_GAP - OM_GAP) + MELD_HAND_GAP;
+      }
+      // Lays cnt tiles evenly inside [a, b], shrinking them if they do not fit.
+      function fitHandLine(cnt, a, b) {
+        var natural = oppW + oppGap;
+        var step = Math.min(natural, (b - a) / Math.max(1, cnt));
+        var span = cnt * step;
+        return { step: step, scale: oppS * Math.min(1, step / natural), start: (a + b) * 0.5 - span * 0.5 };
+      }
+
+      // One opponent hand tile. Hidden: standing, back to us. Round over
+      // (seat.revealedHand): knocked down face up toward the table centre; the
+      // first time we see it revealed it tips over, tiles staggered.
+      curSnap.revealed = {};
+      function placeOppHandTile(seat, i, standPos, standQuat, scale, inward, flatYaw) {
+        var obj = acquireTileObj(three);
+        var tile = seat.revealedHand ? seat.revealedHand[i] : null;
+        if (!tile) {
+          placeTileObj(obj, null, { faceUp: false, sx: scale, sy: scale, sz: scale * 0.85, pos: standPos, quat: standQuat });
+          return;
+        }
+        curSnap.revealed[seat.index] = true;
+        var h = tileInfo.height * scale;
+        var flatPos = standPos.clone().addScaledVector(inward, h * 0.5);
+        flatPos.y = baseD * scale * 0.85 * 0.5;
+        var flatQ = flatQuat(three, flatYaw);
+        var rid = 'rev:' + seat.index + ':' + i;
+        if (canAnim && !(prevSnap.revealed && prevSnap.revealed[seat.index]) && !animById[rid]) {
+          var rAnim = { type: 'reveal', id: rid, start: now + i * 40, duration: 360 };
+          activeAnims.push(rAnim);
+          animById[rid] = rAnim;
+        }
+        var pos = flatPos, q = flatQ;
+        var ra = animById[rid];
+        if (ra) {
+          var rt = easeOutCubic((now - ra.start) / ra.duration);
+          pos = new three.Vector3().lerpVectors(standPos, flatPos, rt);
+          pos.y += Math.sin(rt * Math.PI) * h * 0.15;
+          q = new three.Quaternion().slerpQuaternions(standQuat, flatQ, rt);
+        }
+        placeTileObj(obj, tile, {
+          faceUp: true,
+          simplified: scale < 0.5,
+          isWild: !!(wildKey && tileKey(tile) === wildKey),
+          sx: scale, sy: scale, sz: scale * 0.85,
+          pos: pos, quat: q
+        });
+      }
+
+      // Top opponent (their right is our left: melds start at the left end)
+      if (seatsByPos.top) {
+        var topSeat = seatsByPos.top;
+        var tCnt = topSeat.revealedHand ? topSeat.revealedHand.length : (topSeat.handCount || 0);
+        var tLineA = -(feltHalfX - 0.60), tLineB = feltHalfX - 0.60;
+        var tFit = fitHandLine(tCnt, tLineA + meldLineLength(topSeat.melds), tLineB);
+        var tStartX = tFit.start;
+        var tTotalW = tCnt * tFit.step;
+        var tH = tileInfo.height * tFit.scale;
+        var tQ = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), Math.PI);
+        curSnap.seatHandOrigin[topSeat.index] = {
+          pos: new three.Vector3(tStartX + tTotalW * 0.5, tH * 0.5, topHandZ),
+          quat: tQ.clone()
+        };
+        for (var ti = 0; ti < tCnt; ti++) {
+          placeOppHandTile(topSeat, ti, new three.Vector3(tStartX + (ti + 0.5) * tFit.step, tH * 0.5, topHandZ),
+            tQ, tFit.scale, new three.Vector3(0, 0, 1), Math.PI);
+        }
+      }
+
+      // Left & Right opponents
+      // Left player's right is +Z (melds at the near end), right player's right is -Z (far end)
+      var sideDefs = [
+        { posName: 'left', x: -sideHandX, rotY: -Math.PI / 2, meldsAtNear: true },
+        { posName: 'right', x: sideHandX, rotY: Math.PI / 2, meldsAtNear: false }
+      ];
+      var sLineHalf = Math.min(3.4, FELT_HALF_Z - 0.50);
+      // Near end of the side seats' line (their melds or hand), kept above my hand
+      var sNearZ = Math.min(FELT_HALF_Z - 0.50, handCoverZ - 0.10);
+      for (var sdi = 0; sdi < sideDefs.length; sdi++) {
+        var sd = sideDefs[sdi];
+        var sSeat = seatsByPos[sd.posName];
+        if (!sSeat) continue;
+        var sCnt = sSeat.revealedHand ? sSeat.revealedHand.length : (sSeat.handCount || 0);
+        var sMeldLen = meldLineLength(sSeat.melds);
+        var sA = -sLineHalf, sB = Math.min(sLineHalf, sNearZ);
+        if (sMeldLen > 0) {
+          if (sd.meldsAtNear) sB = sNearZ - sMeldLen;
+          else sA = -(FELT_HALF_Z - 0.50) + sMeldLen;
+        }
+        var sFit = fitHandLine(sCnt, sA, sB);
+        var sStep = sFit.step;
+        var sScale = sFit.scale;
+        var sSpan = sCnt * sStep;
+        var sStartZ = sFit.start;
+        var sCenterZ = sStartZ + sSpan * 0.5;
+        var sQ = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), sd.rotY);
+        curSnap.seatHandOrigin[sSeat.index] = {
+          pos: new three.Vector3(sd.x, (tileInfo.height * sScale) * 0.5, sCenterZ),
+          quat: sQ.clone()
+        };
+        var sInward = new three.Vector3(sd.x < 0 ? 1 : -1, 0, 0);
+        for (var si2 = 0; si2 < sCnt; si2++) {
+          placeOppHandTile(sSeat, si2, new three.Vector3(sd.x, (tileInfo.height * sScale) * 0.5, sStartZ + (si2 + 0.5) * sStep),
+            sQ, sScale, sInward, sd.rotY);
+        }
+      }
+
+      // 3. Opponent Melds (near corners, flat on felt)
+      var omS = OM_S;
+      var omW = tileInfo.width * omS;
+      var omH = tileInfo.height * omS;
+      var omGap = OM_GAP;
+      var omGroupGap = OM_GROUP_GAP;
+
+      function placeMeldGroupTile(tile, x, z, rotY, scale, faceDown, isClaimed, fromPos, ownerPos, tileId) {
+        var yaw = rotY + (isClaimed ? sideClaimYawOffset(ownerPos, fromPos) : 0);
+        var mQ = flatQuat(three, yaw);
+        var mThick = baseD * scale * 0.72;
+        var targetPos = new three.Vector3(x, mThick * 0.5, z);
+
+        var drawPos = targetPos;
+        var drawQuat = mQ;
+        var active = tileId ? animById['meld:' + tileId] : null;
+        if (active) {
+          var t = easeOutCubic((now - active.start) / active.duration);
+          drawPos = new three.Vector3().lerpVectors(active.fromPos, targetPos, t);
+          drawPos.y += Math.sin(t * Math.PI) * 0.55;
+          drawQuat = new three.Quaternion().slerpQuaternions(active.fromQuat, mQ, t);
+        }
+
+        var obj = acquireTileObj(three);
+        placeTileObj(obj, tile, {
+          faceUp: !faceDown,
+          simplified: scale < 0.5,
+          isWild: !!(wildKey && tile && tileKey(tile) === wildKey),
+          sx: scale,
+          sy: scale,
+          sz: scale * 0.72,
+          pos: drawPos,
+          quat: drawQuat
+        });
+        return { pos: targetPos, quat: mQ };
+      }
+
+      // Top opponent melds: top-left corner, growing left-to-right
+      if (seatsByPos.top && seatsByPos.top.melds && seatsByPos.top.melds.length) {
+        var topM = seatsByPos.top.melds;
+        var tmx = -(feltHalfX - 0.60);
+        var tmz = -(FELT_HALF_Z - 0.58);
+        var prevTopCnt = prevSnap && prevSnap.meldCounts.top !== undefined ? prevSnap.meldCounts.top : topM.length;
+        for (var tmg = 0; tmg < topM.length; tmg++) {
+          var tmd = topM[tmg];
+          var isNewTopMeld = canAnim && tmg >= prevTopCnt;
+          for (var tmk = 0; tmk < tmd.tiles.length; tmk++) {
+            var tmt = tmd.tiles[tmk];
+            var tFaceDown = tmd.concealedKong ? (tmk === 0 || tmk === 3 || !tmt) : (tmd.concealed || !tmt);
+            var tClaimed = !tmd.concealedKong && tmk === tmd.claimIdx;
+            var tAdv = tClaimed ? omH : omW;
+            var tCenterZ = tmz + (tClaimed ? (omH - omW) * 0.25 : 0);
+            if (isNewTopMeld && tClaimed && tmt && tmt.id && prevSnap.riverById[tmt.id] && !animById['meld:' + tmt.id]) {
+              var tFrom = prevSnap.riverById[tmt.id];
+              var tAnim = { type: 'meld', id: 'meld:' + tmt.id, fromPos: tFrom.pos.clone(), fromQuat: tFrom.quat.clone(), start: now, duration: 240 };
+              activeAnims.push(tAnim);
+              animById[tAnim.id] = tAnim;
+            }
+            placeMeldGroupTile(tmt, tmx + tAdv * 0.5, tCenterZ, Math.PI, omS, tFaceDown, tClaimed, tmd.fromPos, 'top', tmt && tmt.id);
+            tmx += tAdv + omGap;
+          }
+          tmx += omGroupGap - omGap;
+        }
+        curSnap.meldCounts.top = topM.length;
+      } else {
+        curSnap.meldCounts.top = 0;
+      }
+
+      // Left opponent melds: bottom-left corner, growing bottom-to-top (-Z)
+      if (seatsByPos.left && seatsByPos.left.melds && seatsByPos.left.melds.length) {
+        var leftM = seatsByPos.left.melds;
+        var lmx = -(feltHalfX - 0.85);
+        var lmz = sNearZ;
+        var prevLeftCnt = prevSnap && prevSnap.meldCounts.left !== undefined ? prevSnap.meldCounts.left : leftM.length;
+        for (var lmg = 0; lmg < leftM.length; lmg++) {
+          var lmd = leftM[lmg];
+          var isNewLeftMeld = canAnim && lmg >= prevLeftCnt;
+          for (var lmk = 0; lmk < lmd.tiles.length; lmk++) {
+            var lmt = lmd.tiles[lmk];
+            var lFaceDown = lmd.concealedKong ? (lmk === 0 || lmk === 3 || !lmt) : (lmd.concealed || !lmt);
+            var lClaimed = !lmd.concealedKong && lmk === lmd.claimIdx;
+            var lAdv = lClaimed ? omH : omW;
+            var lCenterX = lmx + (lClaimed ? (omH - omW) * 0.25 : 0);
+            if (isNewLeftMeld && lClaimed && lmt && lmt.id && prevSnap.riverById[lmt.id] && !animById['meld:' + lmt.id]) {
+              var lFrom = prevSnap.riverById[lmt.id];
+              var lAnim = { type: 'meld', id: 'meld:' + lmt.id, fromPos: lFrom.pos.clone(), fromQuat: lFrom.quat.clone(), start: now, duration: 240 };
+              activeAnims.push(lAnim);
+              animById[lAnim.id] = lAnim;
+            }
+            placeMeldGroupTile(lmt, lCenterX, lmz - lAdv * 0.5, -Math.PI / 2, omS, lFaceDown, lClaimed, lmd.fromPos, 'left', lmt && lmt.id);
+            lmz -= lAdv + omGap;
+          }
+          lmz -= (omGroupGap - omGap);
+        }
+        curSnap.meldCounts.left = leftM.length;
+      } else {
+        curSnap.meldCounts.left = 0;
+      }
+
+      // Right opponent melds: top-right corner, growing top-to-bottom (+Z)
+      if (seatsByPos.right && seatsByPos.right.melds && seatsByPos.right.melds.length) {
+        var rightM = seatsByPos.right.melds;
+        var rmx = feltHalfX - 0.85;
+        var rmz = -(FELT_HALF_Z - 0.50);
+        var prevRightCnt = prevSnap && prevSnap.meldCounts.right !== undefined ? prevSnap.meldCounts.right : rightM.length;
+        for (var rmg = 0; rmg < rightM.length; rmg++) {
+          var rmd = rightM[rmg];
+          var isNewRightMeld = canAnim && rmg >= prevRightCnt;
+          for (var rmk = 0; rmk < rmd.tiles.length; rmk++) {
+            var rmt = rmd.tiles[rmk];
+            var rFaceDown = rmd.concealedKong ? (rmk === 0 || rmk === 3 || !rmt) : (rmd.concealed || !rmt);
+            var rClaimed = !rmd.concealedKong && rmk === rmd.claimIdx;
+            var rAdv = rClaimed ? omH : omW;
+            var rCenterX = rmx - (rClaimed ? (omH - omW) * 0.25 : 0);
+            if (isNewRightMeld && rClaimed && rmt && rmt.id && prevSnap.riverById[rmt.id] && !animById['meld:' + rmt.id]) {
+              var rFrom = prevSnap.riverById[rmt.id];
+              var rAnim = { type: 'meld', id: 'meld:' + rmt.id, fromPos: rFrom.pos.clone(), fromQuat: rFrom.quat.clone(), start: now, duration: 240 };
+              activeAnims.push(rAnim);
+              animById[rAnim.id] = rAnim;
+            }
+            placeMeldGroupTile(rmt, rCenterX, rmz + rAdv * 0.5, Math.PI / 2, omS, rFaceDown, rClaimed, rmd.fromPos, 'right', rmt && rmt.id);
+            rmz += rAdv + omGap;
+          }
+          rmz += (omGroupGap - omGap);
+        }
+        curSnap.meldCounts.right = rightM.length;
+      } else {
+        curSnap.meldCounts.right = 0;
+      }
+
+      // 4. Rivers (discards): 4 sides around compass forming a 回 shape, 6 per row, rows grow outward (~1.4x larger)
+      var rivS = 0.50;
+      var rivThick = baseD * rivS * 0.72;
+      var rivW = tileInfo.width * rivS;
+      var rivH = tileInfo.height * rivS;
+      var rivGap = 0.025;
+      var rivStepX = rivW + rivGap;
+      var rivStepZ = rivH + rivGap;
+      var COLS = 6;
+      var compassClear = 1.08 + 0.14;
+      // Pinwheel layout (as on a real table): each river starts at its owner's
+      // left corner of the compass and runs past the other corner, so a row
+      // wider than the compass never overlaps the neighbour's river.
+      var rivEdge = compassClear;
+      // At most 3 rows: deeper rows ran into the melds and walls near the rim, so a
+      // long river grows its rows instead (the pinwheel keeps longer rows apart).
+      var RIV_MAX_ROWS = 3, RIV_MAX_COLS = 10;
+      function riverCols(n) {
+        if (n <= COLS * RIV_MAX_ROWS) return COLS;
+        return Math.min(RIV_MAX_COLS, Math.ceil(n / RIV_MAX_ROWS));
+      }
+
+      function placeRiverTile(tile, x, z, rotY, seatIndex) {
+        var rQ = flatQuat(three, rotY);
+        var targetPos = new three.Vector3(x, rivThick * 0.5, z);
+        var tid = tile && tile.id;
+        if (tid) curSnap.riverById[tid] = { pos: targetPos.clone(), quat: rQ.clone() };
+
+        var isNewDiscard = tid && canAnim && !prevSnap.riverById[tid];
+        if (isNewDiscard && !animById['fly:' + tid]) {
+          var fromOrigin = prevSnap.handPosById[tid] || prevSnap.seatHandOrigin[seatIndex];
+          if (fromOrigin) {
+            var flyAnim = {
+              type: 'fly',
+              id: 'fly:' + tid,
+              fromPos: fromOrigin.pos.clone(),
+              fromQuat: fromOrigin.quat.clone(),
+              start: now,
+              duration: 250
+            };
+            activeAnims.push(flyAnim);
+            animById[flyAnim.id] = flyAnim;
+          }
+        }
+
+        var drawPos = targetPos;
+        var drawQuat = rQ;
+        var flying = tid ? animById['fly:' + tid] : null;
+        if (flying) {
+          var fp = easeOutCubic((now - flying.start) / flying.duration);
+          drawPos = new three.Vector3().lerpVectors(flying.fromPos, targetPos, fp);
+          drawPos.y += Math.sin(fp * Math.PI) * 0.85;
+          drawQuat = new three.Quaternion().slerpQuaternions(flying.fromQuat, rQ, fp);
+        }
+
+        var isLast = !!(vm.lastDiscardId && tid === vm.lastDiscardId);
+        var obj = acquireTileObj(three);
+        placeTileObj(obj, tile, {
+          faceUp: true,
+          simplified: true,
+          hl: isLast ? 'last' : null,
+          isWild: !!(wildKey && tile && tileKey(tile) === wildKey),
+          sx: rivS,
+          sy: rivS,
+          sz: rivS * 0.72,
+          pos: drawPos,
+          quat: drawQuat
+        });
+
+        if (isLast && !flying) {
+          lastMarkerMesh.visible = true;
+          lastMarkerMesh.position.set(targetPos.x, rivThick + 0.24, targetPos.z);
+        }
+      }
+
+      // Bottom river (mine): left-to-right, rows grow +Z
+      if (seatsByPos.bottom) {
+        var bDisc = seatsByPos.bottom.discards || [];
+        var bCols = riverCols(bDisc.length);
+        var bZStep = rivStepZ;
+        for (var bi = 0; bi < bDisc.length; bi++) {
+          var br = Math.floor(bi / bCols);
+          var bc = bi % bCols;
+          placeRiverTile(bDisc[bi], -rivEdge + rivW * 0.5 + bc * rivStepX, compassClear + rivH * 0.5 + br * bZStep, 0, seatsByPos.bottom.index);
+        }
+      }
+
+      // Top river: right-to-left from our view, rows grow -Z
+      if (seatsByPos.top) {
+        var tDisc = seatsByPos.top.discards || [];
+        var tCols = riverCols(tDisc.length);
+        var tZStep = rivStepZ;
+        for (var ti2 = 0; ti2 < tDisc.length; ti2++) {
+          var tr = Math.floor(ti2 / tCols);
+          var tc = ti2 % tCols;
+          placeRiverTile(tDisc[ti2], rivEdge - rivW * 0.5 - tc * rivStepX, -(compassClear + rivH * 0.5 + tr * tZStep), Math.PI, seatsByPos.top.index);
+        }
+      }
+
+      // Left river: top-to-bottom (-Z to +Z), cols grow -X
+      if (seatsByPos.left) {
+        var lDisc = seatsByPos.left.discards || [];
+        var lCols = riverCols(lDisc.length);
+        var lXStep = rivStepZ;
+        for (var li = 0; li < lDisc.length; li++) {
+          var lr = Math.floor(li / lCols);
+          var lc = li % lCols;
+          placeRiverTile(lDisc[li], -(compassClear + rivH * 0.5 + lr * lXStep), -rivEdge + rivW * 0.5 + lc * rivStepX, -Math.PI / 2, seatsByPos.left.index);
+        }
+      }
+
+      // Right river: bottom-to-top (+Z to -Z), cols grow +X
+      if (seatsByPos.right) {
+        var rDisc = seatsByPos.right.discards || [];
+        var rCols = riverCols(rDisc.length);
+        var rXStep = rivStepZ;
+        for (var ri = 0; ri < rDisc.length; ri++) {
+          var rr = Math.floor(ri / rCols);
+          var rc = ri % rCols;
+          placeRiverTile(rDisc[ri], compassClear + rivH * 0.5 + rr * rXStep, rivEdge - rivW * 0.5 - rc * rivStepX, Math.PI / 2, seatsByPos.right.index);
+        }
+      }
+
 
       // Hide unused pooled tiles
       for (var pi = poolCursor; pi < tilePool.length; pi++) {
