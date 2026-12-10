@@ -1,7 +1,9 @@
 // Regenerate the README screenshots in docs/media/:
 //   lobby.png / lobby.en.png, room.png / room.en.png, game-pool.png / game-pool.en.png (1280x674; zh at 2x, en at 1x)
+//   game-mahjong.png / game-mahjong.en.png (1280x674; 3D Mahjong table)
+//   android-host.jpg / android-host.en.jpg (390x780 at 2x; mobile lobby with Android host banner)
 //   join-flow.gif (host | guest side by side, 960x352, the create -> join -> ready -> start flow)
-// Usage: NODE_PATH=C:/Users/Sam/node_modules node scripts/shot-readme.js http://localhost:3000
+// Usage: NODE_PATH=C:/Users/Sam/node_modules node scripts/shot-readme.js http://localhost:3000 [--only=android,mahjong]
 // Needs playwright-core somewhere on NODE_PATH and Python with Pillow (for the GIF).
 const path = require('path');
 const fs = require('fs');
@@ -166,12 +168,67 @@ async function joinFlowGif(browser) {
   console.log('gif done,', frames.length, 'frames');
 }
 
+const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+const ONLY = onlyArg ? new Set(onlyArg.slice(7).split(',').map((s) => s.trim()).filter(Boolean)) : null;
+const wants = (key) => !ONLY || ONLY.has(key);
+
+async function androidHost(browser) {
+  for (const [lang, suffix] of [['zh', ''], ['en', '.en']]) {
+    const page = await newPage(browser, lang, { width: 390, height: 780 }, 2);
+    await page.goto(base + '/');
+    await page.waitForTimeout(2500);
+    await page.evaluate((l) => {
+      const bar = document.createElement('div');
+      bar.textContent = l === 'en'
+        ? '📡 Other devices visit: http://192.168.5.10:3000'
+        : '📡 其他设备访问：http://192.168.5.10:3000';
+      bar.style.cssText = 'position:sticky;top:0;z-index:9999;background:#ffffff;color:#1f2328;font-size:13px;font-weight:500;text-align:center;padding:10px 12px;border-bottom:1px solid #e5e7eb;font-family:system-ui,-apple-system,sans-serif;';
+      document.body.insertBefore(bar, document.body.firstChild);
+    }, lang);
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(MEDIA, `android-host${suffix}.jpg`), type: 'jpeg', quality: 90 });
+    await page.context().close();
+    console.log('androidHost', lang, 'done');
+  }
+}
+
+async function mahjong3d(browser) {
+  for (const [lang, suffix, scale] of [['zh', '', 2], ['en', '.en', 1]]) {
+    const page = await newPage(browser, lang, VIEW, scale);
+    await openRoomAsHost(page, 'mahjong-sichuan', { mahjongMode: 'cantonese' });
+    await addBots(page, 3);
+    await startGame(page);
+    const fsCard = page.locator('.fs-launch-card');
+    if (await fsCard.isVisible().catch(() => false)) {
+      await fsCard.click();
+    }
+    await page.waitForTimeout(2500);
+    const hasWebGL = await page.evaluate(() => {
+      const canvases = Array.from(document.querySelectorAll('canvas'));
+      return canvases.some((c) => {
+        if (!c.width || !c.height) return false;
+        const gl = c.getContext('webgl2') || c.getContext('webgl');
+        return !!gl;
+      });
+    });
+    if (!hasWebGL) throw new Error('3D Mahjong WebGL canvas did not initialize');
+    await page.screenshot({ path: path.join(MEDIA, `game-mahjong${suffix}.png`) });
+    await page.context().close();
+    console.log('mahjong3d', lang, 'done');
+  }
+}
+
 (async () => {
-  const browser = await chromium.launch({ executablePath: CHROME });
+  const browser = await chromium.launch({
+    executablePath: CHROME,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'],
+  });
   try {
     // GIF first, on a fresh server: the stills create rooms that would show up in the lobby's LAN room list.
-    await joinFlowGif(browser);
-    await stills(browser);
+    if (wants('gif')) await joinFlowGif(browser);
+    if (wants('stills')) await stills(browser);
+    if (wants('android')) await androidHost(browser);
+    if (wants('mahjong')) await mahjong3d(browser);
   } finally {
     await browser.close();
   }
