@@ -61,7 +61,10 @@ test('yourTurn in game_started and /api/share-url', async () => {
     const ok = await getJson('/api/share-url?room=' + encodeURIComponent(roomId));
     assert.equal(ok.status, 200);
     const url = JSON.parse(ok.body).url;
-    assert.match(url, new RegExp('^http://[^/]+/\\?room=' + roomId + '$'));
+    const parsed = new URL(url);
+    assert.equal(parsed.protocol, 'http:');
+    assert.equal(parsed.pathname, '/');
+    assert.equal(parsed.searchParams.get('room'), roomId);
     const bad = await getJson('/api/share-url?room=' + encodeURIComponent('a/b'));
     assert.equal(bad.status, 400);
   } finally {
