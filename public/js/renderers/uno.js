@@ -58,6 +58,7 @@
   var lastHandLen = 0;
   var drawTracker = window.Motion ? Motion.handTracker() : null;
   var lastChallengeKey = null; // detects when a challenge resolves, to toast the result
+  var lastSwapKey = null;
 
   var STYLES = '' +
     '.uno-table{width:100%;display:flex;flex-direction:column;gap:5px;}' +
@@ -116,6 +117,8 @@
     '.uno-color-picker-btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:2px 0;}' +
     '.uno-color-picker-btn{width:48px;height:48px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;font-size:12px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s;}' +
     '.uno-color-picker-btn:active{transform:scale(.9);}' +
+    '.uno-swap-btn{padding:8px 14px;border-radius:999px;border:2px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;font-weight:700;cursor:pointer;min-height:40px;box-shadow:0 2px 6px rgba(0,0,0,.1);transition:transform .15s;}' +
+    '.uno-swap-btn:active{transform:scale(.94);}' +
     '@keyframes unoDiscardPop{' +
       '0%{transform:translateY(12px) scale(.92) rotate(-6deg);opacity:.55;}' +
       '60%{transform:translateY(-4px) scale(1.03) rotate(1deg);opacity:1;}' +
@@ -168,6 +171,9 @@
       // Inject styles once
       injectStylesOnce('unoRendererStyles', STYLES);
       if (drawTracker) drawTracker.reset();
+      lastSwapKey = null;
+      window._pendingWildCard = null;
+      window._pendingSwapCard = null;
 
       container.innerHTML = '' +
         '<div class="uno-table">' +
@@ -197,6 +203,12 @@
             '<div class="uno-color-picker-btns" id="unoColorBtns"></div>' +
           '</div>' +
         '</div>' +
+        '<div class="overlay" id="unoSwapPicker" style="display:none">' +
+          '<div class="overlay-card">' +
+            '<div style="font-size:18px;font-weight:700;margin-bottom:10px">' + t('uno_choose_swap') + '</div>' +
+            '<div class="uno-color-picker-btns" id="unoSwapBtns"></div>' +
+          '</div>' +
+        '</div>' +
         '<div class="overlay" id="unoChallenge" style="display:none">' +
           '<div class="overlay-card">' +
             '<div style="font-size:18px;font-weight:700;margin-bottom:6px">' + t('uno_challenge_title') + '</div>' +
@@ -217,7 +229,9 @@
           btn.style.background = COLOR_HEX[col];
           btn.textContent = COLOR_NAMES[col];
           btn.addEventListener('click', function() {
-            document.getElementById('unoColorPicker').style.display = 'none';
+            var cp = document.getElementById('unoColorPicker');
+            if (window.Motion && Motion.hideModal) Motion.hideModal(cp, function() { cp.style.display = 'none'; });
+            else cp.style.display = 'none';
             if (window._pendingWildCard) {
               window.makeGameMove({ cardId: window._pendingWildCard, chosenColor: col });
               window._pendingWildCard = null;
@@ -225,6 +239,18 @@
           });
           cbox.appendChild(btn);
         })(COLOR_ORDER[ci]);
+      }
+
+      // Swap picker backdrop cancel
+      var swapOverlay = document.getElementById('unoSwapPicker');
+      if (swapOverlay) {
+        swapOverlay.addEventListener('click', function(e) {
+          if (e.target === swapOverlay) {
+            if (window.Motion && Motion.hideModal) Motion.hideModal(swapOverlay, function() { swapOverlay.style.display = 'none'; });
+            else swapOverlay.style.display = 'none';
+            window._pendingSwapCard = null;
+          }
+        });
       }
 
       // Draw button
@@ -257,6 +283,8 @@
       var currentPlayer = state.currentPlayer;
       var drawStack = state.drawStack || 0;
       var unoCalled = state.unoCalled || [];
+      var stackOn = !(state._options && (state._options.unoStack === false || state._options.unoStack === 'false'));
+      var sevenZeroOn = !!(state._options && (state._options.unoSevenZero === true || state._options.unoSevenZero === 'true'));
       var isMyTurn = (currentPlayer === playerIndex) && (winner === null || winner === undefined);
       var topCard = discard[0] || null;
       var discardKey = topCard ? topCard.id + ':' + currentColor : null;
@@ -269,10 +297,11 @@
       renderColorBadge(currentColor);
       renderDiscard(discard, discardChanged);
       renderDrawPile(deck, drawStack);
-      renderHand(hands[playerIndex] || [], discard, currentColor, isMyTurn, drewCard, drawStack);
-      renderButtons(hands[playerIndex] || [], drawStack, isMyTurn, unoCalled[playerIndex]);
+      renderHand(hands, playerIndex, discard, currentColor, isMyTurn, drewCard, drawStack, stackOn, sevenZeroOn);
+      renderButtons(hands[playerIndex] || [], drawStack, isMyTurn, unoCalled[playerIndex], stackOn);
       announceDrawn(hands[playerIndex] || []);
       renderChallenge(state, playerIndex);
+      renderLastSwap(state.lastSwap, discard.length);
       lastDiscardKey = discardKey;
       lastHandSignature = handSignature;
       lastHandLen = currentLen;
@@ -310,7 +339,7 @@
               (called ? ' <span style="background:#2ecc71;color:#fff;font-size:9px;padding:1px 5px;border-radius:6px;font-weight:700;">UNO</span>' : '') +
               (notCalled ? ' <span style="color:#e74c3c;font-size:9px;font-weight:700;">' + t('uno_uno_warning') + '</span>' : '') +
             '</span>' +
-            '<span class="card-count">×' + count + '</span>' +
+            (notCalled ? '' : '<span class="card-count">×' + count + '</span>') +
           '</div>' +
           '<div class="card-backs">' + backs + '</div>' +
         '</div>';
@@ -378,7 +407,53 @@
     Motion.refreshGlow(document.getElementById('unoHand'));
   }
 
-  function renderHand(hand, discard, currentColor, isMyTurn, drewCard, drawStack) {
+  function playerName(idx) {
+    return (window.gamePlayers && window.gamePlayers[idx]) ? window.gamePlayers[idx].name : tf('uno_player', idx + 1);
+  }
+
+  function openSwapPicker(cardId, hands, selfIndex) {
+    var overlay = document.getElementById('unoSwapPicker');
+    var btns = document.getElementById('unoSwapBtns');
+    if (!overlay || !btns) return;
+    window._pendingSwapCard = cardId;
+    btns.innerHTML = '';
+    for (var i = 0; i < hands.length; i++) {
+      if (i === selfIndex) continue;
+      (function(targetIdx, count) {
+        var btn = document.createElement('button');
+        btn.className = 'uno-swap-btn';
+        btn.textContent = tf('uno_swap_target_fmt', playerName(targetIdx), count);
+        btn.addEventListener('click', function() {
+          if (window.Motion && Motion.hideModal) Motion.hideModal(overlay, function() { overlay.style.display = 'none'; });
+          else overlay.style.display = 'none';
+          if (window._pendingSwapCard) {
+            window.makeGameMove({ cardId: window._pendingSwapCard, swapWith: targetIdx });
+            window._pendingSwapCard = null;
+          }
+        });
+        btns.appendChild(btn);
+      })(i, (hands[i] && hands[i].length) || 0);
+    }
+    overlay.style.display = 'flex';
+  }
+
+  function renderLastSwap(lastSwap, discardLen) {
+    if (!lastSwap) {
+      lastSwapKey = null;
+      return;
+    }
+    var key = lastSwap.type + ':' + lastSwap.by + ':' + (lastSwap.with !== undefined ? lastSwap.with : '') + ':' + discardLen;
+    if (key === lastSwapKey) return;
+    lastSwapKey = key;
+    if (lastSwap.type === 'seven') {
+      showToast(tf('uno_swap_toast_seven', playerName(lastSwap.by), playerName(lastSwap.with)));
+    } else if (lastSwap.type === 'zero') {
+      showToast(tf('uno_swap_toast_zero', playerName(lastSwap.by)));
+    }
+  }
+
+  function renderHand(hands, selfIndex, discard, currentColor, isMyTurn, drewCard, drawStack, stackOn, sevenZeroOn) {
+    var hand = hands[selfIndex] || [];
     var el = document.getElementById('unoHand');
     if (!el) return;
     if (!hand || hand.length === 0) {
@@ -389,7 +464,7 @@
     var html = '';
     for (var i = 0; i < hand.length; i++) {
       var c = hand[i];
-      var playable = isMyTurn && canPlayCard(c, top, currentColor, drawStack);
+      var playable = isMyTurn && canPlayCard(c, top, currentColor, drawStack, stackOn);
       // Off-turn the whole hand is dimmed; on your turn only the unplayable cards are
       var stateCls = isMyTurn ? (playable ? ' playable' : ' not-playable') : ' not-playable';
       var newCardCls = drewCard && i === hand.length - 1 ? ' new-card' : '';
@@ -406,13 +481,15 @@
             showToast(t('uno_opponent_turn'));
             return;
           }
-          if (!canPlayCard(cardData, top, currentColor, drawStack)) {
-            showToast(drawStack > 0 ? tf('uno_stack_hint', drawStack) : t('uno_cannot_play'));
+          if (!canPlayCard(cardData, top, currentColor, drawStack, stackOn)) {
+            showToast(drawStack > 0 ? tf(stackOn ? 'uno_stack_hint' : 'uno_must_draw_hint', drawStack) : t('uno_cannot_play'));
             return;
           }
           if (cardData.color === 'wild') {
             window._pendingWildCard = cardData.id;
             document.getElementById('unoColorPicker').style.display = 'flex';
+          } else if (sevenZeroOn && cardData.value === '7' && hand.length > 1) {
+            openSwapPicker(cardData.id, hands, selfIndex);
           } else {
             window.makeGameMove({ cardId: cardData.id });
           }
@@ -421,18 +498,19 @@
     }
   }
 
-  function renderButtons(hand, drawStack, isMyTurn, unoCalled) {
+  function renderButtons(hand, drawStack, isMyTurn, unoCalled, stackOn) {
     var drawBtn = document.getElementById('drawBtn');
     var unoBtn = document.getElementById('unoBtn');
     if (!drawBtn || !unoBtn) return;
 
     if (isMyTurn) {
       drawBtn.style.display = '';
+      drawBtn.style.opacity = '';
       drawBtn.textContent = drawStack > 0 ? tf('uno_draw_stack', drawStack) : t('uno_draw');
       drawBtn.disabled = false;
       var stackHint = document.getElementById('unoStackHint');
       if (stackHint) {
-        stackHint.textContent = drawStack > 0 ? tf('uno_stack_hint', drawStack) : '';
+        stackHint.textContent = drawStack > 0 ? tf(stackOn ? 'uno_stack_hint' : 'uno_must_draw_hint', drawStack) : '';
         stackHint.style.display = drawStack > 0 ? '' : 'none';
       }
 
@@ -454,7 +532,10 @@
     } else {
       var sh = document.getElementById('unoStackHint');
       if (sh) sh.style.display = 'none';
-      drawBtn.style.display = 'none';
+      drawBtn.style.display = '';
+      drawBtn.textContent = t('uno_draw');
+      drawBtn.disabled = true;
+      drawBtn.style.opacity = '0.45';
       unoBtn.style.display = 'none';
     }
   }
@@ -510,10 +591,10 @@
     overlay.style.display = 'flex';
   }
 
-  function canPlayCard(card, topCard, currentColor, drawStack) {
+  function canPlayCard(card, topCard, currentColor, drawStack, stackOn) {
     if (!card) return false;
-    // With a +2/+4 pending, only another +2/+4 may be played (same as games/uno.js)
-    if (drawStack > 0) return card.value === '+2' || card.value === '+4';
+    // With a +2/+4 pending, only another +2/+4 may be played when stacking is enabled
+    if (drawStack > 0) return stackOn !== false && (card.value === '+2' || card.value === '+4');
     if (card.color === 'wild') return true;
     if (!topCard) return true;
     if (card.value === topCard.value) return true;

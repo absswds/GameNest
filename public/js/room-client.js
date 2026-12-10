@@ -25,6 +25,13 @@
   let leavingOnPurpose = false; // the app itself is navigating away: no beforeunload prompt
   let seatSwapFromIndex = null;
   let resultHapticPlayed = false;
+  let resultEpoch = 0;
+  let resultHandledForGameEnd = false;
+
+  function resetResultWaitState() {
+    resultEpoch += 1;
+    resultHandledForGameEnd = false;
+  }
 
   el.roomBadge.textContent = roomId;
 
@@ -33,7 +40,7 @@
     'reversi', 'gomoku', 'chess', 'connect4', 'checkers', 'chinesechess', 'go9', 'hearts', 'battleship',
     'tictactoe', 'numberbomb', 'twentyfour', 'uno', 'doudizhu', 'bigtwo', 'texas', 'liarsbar',
     'exploding-kittens', 'flightchess', 'mahjong-sichuan', 'mahjong-cantonese',
-    'monopoly', 'werewolf', 'sanguo', 'rummikub', 'davinci', '2048', 'snakebattle', 'sudoku', 'sheeptile', 'undercover', 'quizrace', 'paodekuai', 'blackjack', 'liarsdice', 'pool'
+    'monopoly', 'werewolf', 'sanguo', 'rummikub', 'davinci', '2048', 'snakebattle', 'sudoku', 'sheeptile', 'undercover', 'quizrace', 'paodekuai', 'blackjack', 'liarsdice', 'pool', 'guandan'
   ];
 
   // ---- Game name lookup ----
@@ -45,7 +52,7 @@
   // Games that can be started and played solo (defined in game-catalog.js).
   const SOLO_GAMES = window.SOLO_GAMES || [];
   // Games that need more than 2 players to start (mirrors the server-side minPlayers)
-  const MIN_PLAYERS = { bigtwo: 3 };
+  const MIN_PLAYERS = { bigtwo: 3, guandan: 4 };
 
   let roomOptions = {};
   let match = null; // best-of-N score for board games, from the server
@@ -56,10 +63,10 @@
     const bar = el.notifyBar;
     if (!bar) return;
     bar.textContent = msg;
-    bar.style.transform = 'translateY(0)';
+    bar.classList.add('show');
     clearTimeout(bar._timer);
     bar._timer = setTimeout(function() {
-      bar.style.transform = 'translateY(-100%)';
+      bar.classList.remove('show');
       bar._timer = null;
     }, 2500);
   }
@@ -257,6 +264,7 @@
         var wasRestart = false;
         if (msg.state && (msg.state.winner === null || msg.state.winner === undefined)) {
           resultHapticPlayed = false;
+          resetResultWaitState();
         }
         if (state && state.winner != null && msg.state &&
             (msg.state.winner === null || msg.state.winner === undefined)) {
@@ -289,6 +297,7 @@
       },
       game_started(msg) {
         resultHapticPlayed = false;
+        resetResultWaitState();
         state = msg.state;
         if (msg.match !== undefined) match = msg.match;
         players = msg.players;
@@ -307,6 +316,7 @@
       // Host started a new game: non-hosts should drop their result overlay
       // and see "continue" instead of "play again".
       game_restart(msg) {
+        resetResultWaitState();
         if (!isHost) {
           if (typeof window._updateOverlayForNewGame === 'function') {
             window._updateOverlayForNewGame();
@@ -331,6 +341,7 @@
       },
       // Host removed this player from the room: clear local state and go back to lobby.
       kicked(msg) {
+        resetResultWaitState();
         exitFullscreen();
         setImmersiveLandscape(false);
         terminalRoomError = true;
@@ -448,6 +459,7 @@
         updateWaitingRoom();
       }
       if (type === 'player_left') {
+        resetResultWaitState();
         el.status.textContent = _t('opponent_left');
         el.overlay.style.display = 'none';
       }
@@ -464,7 +476,7 @@
       if (msg.type !== 'error') {
         var bar = el.notifyBar;
         if (bar && bar._timer === 0) {
-          bar.style.transform = 'translateY(-100%)';
+          bar.classList.remove('show');
           bar._timer = null;
         }
       }
@@ -478,7 +490,7 @@
         var bar = el.notifyBar;
         if (bar) {
           bar.textContent = _t('reconnecting') || 'Disconnected. Reconnecting…';
-          bar.style.transform = 'translateY(0)';
+          bar.classList.add('show');
           clearTimeout(bar._timer);
           bar._timer = 0;
         }
@@ -575,6 +587,17 @@
           btn.textContent = muted ? _t('ui_sound_off') : _t('ui_sound_on');
         });
 
+        var canHaptic = (typeof navigator !== 'undefined' && !!navigator.vibrate) || !!(window.GameNestNative && window.GameNestNative.haptic);
+        if (canHaptic) {
+          var hapticsOn = true;
+          try { hapticsOn = localStorage.getItem('gn_haptics') !== '0'; } catch (e) {}
+          addItem(hapticsOn ? _t('ui_haptics_on') : _t('ui_haptics_off'), function(btn) {
+            hapticsOn = !hapticsOn;
+            try { localStorage.setItem('gn_haptics', hapticsOn ? '1' : '0'); } catch (e) {}
+            btn.textContent = hapticsOn ? _t('ui_haptics_on') : _t('ui_haptics_off');
+          });
+        }
+
         if (roomPhase === 'playing') {
           addItem(_t('restart'), function() {
             sheet.close();
@@ -613,21 +636,22 @@
   }, { passive: true });
 
   function playTurnCue() {
-    if (muted) return;
-    try {
-      if (audioCtx && audioCtx.state === 'running') {
-        var osc = audioCtx.createOscillator();
-        var gain = audioCtx.createGain();
-        var t = audioCtx.currentTime;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, t);
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
-        osc.connect(gain); gain.connect(audioCtx.destination);
-        osc.start(t); osc.stop(t + 0.2);
-      }
-    } catch (e) {}
+    if (!muted) {
+      try {
+        if (audioCtx && audioCtx.state === 'running') {
+          var osc = audioCtx.createOscillator();
+          var gain = audioCtx.createGain();
+          var t = audioCtx.currentTime;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(880, t);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+          osc.connect(gain); gain.connect(audioCtx.destination);
+          osc.start(t); osc.stop(t + 0.2);
+        }
+      } catch (e) {}
+    }
     if (window.GNHaptics) GNHaptics.play('turn');
   }
 
@@ -677,7 +701,19 @@
     el.shareLinkBtn.addEventListener('click', function() {
       if (!shareUrl) { prefetchShareUrl(); return; }
       var url = shareUrl;
-      var done = function(ok) { if (ok) showToast(_t('link_copied')); };
+      var done = function(ok) {
+        if (!ok) return;
+        var btn = el.shareLinkBtn;
+        btn.style.minWidth = btn.offsetWidth + 'px';
+        btn.classList.add('is-copied');
+        btn.textContent = '✓ ' + _t('link_copied');
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(function() {
+          btn.classList.remove('is-copied');
+          btn.textContent = _t('share_room_link');
+          btn.style.minWidth = '';
+        }, 1600);
+      };
       if (navigator.share) {
         navigator.share({ url: url }).catch(function(err) {
           if (err && err.name === 'AbortError') return; // user cancelled
@@ -782,6 +818,13 @@
     });
   }
 
+  // Android back (public/js/back-preview.js): leave fullscreen first, before leaving the room.
+  window.__gnExitFullscreen = function() {
+    if (!isFullscreen) return false;
+    exitFullscreen();
+    return true;
+  };
+
   function onFullscreenChange() {
     if (isFullscreen && !getFullscreenElement()) {
       exitFullscreen();
@@ -829,6 +872,7 @@
 
   function showLobby() {
     resultHapticPlayed = false;
+    resetResultWaitState();
     exitFullscreen();
     setImmersiveLandscape(false);
     if (el.fsEnterBtn) el.fsEnterBtn.style.display = 'none';
@@ -1240,6 +1284,28 @@
         ], pdkTurnTime));
         target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), pdkDiff));
       });
+    } else if (game === 'guandan') {
+      var gdLenRaw = roomOptions.gdLength;
+      var gdLength = (Number(gdLenRaw) === 4 || Number(gdLenRaw) === 8) ? Number(gdLenRaw) : 'A';
+      var gdTimeRaw = roomOptions.gdTurnTime;
+      var gdTurnTime = (gdTimeRaw !== undefined && gdTimeRaw !== null && gdTimeRaw !== '' && [0, 20, 30].indexOf(Number(gdTimeRaw)) >= 0) ? Number(gdTimeRaw) : 30;
+      var gdDiff = roomOptions.difficulty || 'normal';
+      var gdLenLabel = gdLength === 'A' ? _t('gd_length_a') : tf('gd_length_n', gdLength);
+      var gdTimeLabel = gdTurnTime === 0 ? _t('gd_turn_time_off') : tf('gd_turn_time_n', gdTurnTime);
+      parts.push(gdLenLabel, gdTimeLabel, diffLabelText(gdDiff));
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('gd_length_opt'), 'gdLength', [
+          { value: 'A', label: _t('gd_length_a') },
+          { value: 4, label: tf('gd_length_n', 4) },
+          { value: 8, label: tf('gd_length_n', 8) }
+        ], gdLength));
+        target.appendChild(optSegRow(_t('gd_turn_time_opt'), 'gdTurnTime', [
+          { value: 0, label: _t('gd_turn_time_off') },
+          { value: 20, label: tf('gd_turn_time_n', 20) },
+          { value: 30, label: tf('gd_turn_time_n', 30) }
+        ], gdTurnTime));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), gdDiff));
+      });
     } else if (game === 'liarsdice') {
       var ldStartDice = [3, 4, 5].indexOf(Number(roomOptions.startDice)) >= 0 ? Number(roomOptions.startDice) : 5;
       var ldOnesWild = roomOptions.onesWild !== false && roomOptions.onesWild !== 'false';
@@ -1340,6 +1406,38 @@
           { value: 'snooker', label: _t('pool_variant_snooker') }
         ], poolVariant));
         target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), poolDiff));
+      });
+    } else if (game === 'gomoku') {
+      var gkRenju = roomOptions.renju === true || roomOptions.renju === 'true';
+      var gkDiff = roomOptions.difficulty || 'normal';
+      if (gkRenju) parts.push(_t('gk_renju_label'));
+      parts.push(diffLabelText(gkDiff));
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('gk_renju_label'), 'renju', [
+          { value: false, label: _t('gk_renju_off') },
+          { value: true, label: _t('gk_renju_on') }
+        ], gkRenju));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), gkDiff));
+      });
+    } else if (game === 'uno') {
+      var unoStack = roomOptions.unoStack !== false && roomOptions.unoStack !== 'false';
+      var unoSevenZero = roomOptions.unoSevenZero === true || roomOptions.unoSevenZero === 'true';
+      var unoDiff = roomOptions.difficulty || 'normal';
+      parts.push(
+        _t('uno_opt_stack') + ': ' + _t(unoStack ? 'uno_opt_on' : 'uno_opt_off'),
+        unoSevenZero ? _t('uno_opt_seven_zero') : '',
+        diffLabelText(unoDiff)
+      );
+      builders.push(function(target) {
+        target.appendChild(optSegRow(_t('uno_opt_stack'), 'unoStack', [
+          { value: false, label: _t('uno_opt_off') },
+          { value: true, label: _t('uno_opt_on') }
+        ], unoStack));
+        target.appendChild(optSegRow(_t('uno_opt_seven_zero'), 'unoSevenZero', [
+          { value: false, label: _t('uno_opt_off') },
+          { value: true, label: _t('uno_opt_on') }
+        ], unoSevenZero));
+        target.appendChild(optSegRow(_t('difficulty_label'), 'difficulty', difficultyOpts(), unoDiff));
       });
     } else if (gameInfo.supportsAI && window._gamesWithDifficulty.indexOf(game) >= 0) {
       var curDiff = roomOptions.difficulty || 'normal';
@@ -1833,10 +1931,23 @@
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       const tag = document.createElement('div');
-      tag.className = 'player-tag p' + p.index;
+      var extraCls = '';
+      if (game === 'gomoku' || game === 'go9') {
+        extraCls = p.index === 0 ? ' stone-black' : ' stone-white';
+      } else if (game === 'guandan') {
+        extraCls = (p.index % 2 === playerIndex % 2) ? ' team-a' : ' team-b';
+      }
+      tag.className = 'player-tag p' + p.index + extraCls;
       if (state && state.currentPlayer === p.index) tag.classList.add('active');
       const avatar = p.avatar || (p.isBot ? '\u{1F916}' : '\u{1F60A}');
-      tag.innerHTML = '<span class="dot"></span><span class="player-tag-avatar">' + escapeHtml(avatar) + '</span><span class="player-tag-name">' + escapeHtml(p.name) + (p.isBot ? ' \u{1F916}' : '') + '</span>';
+      const botSuffix = (p.isBot && avatar !== '\u{1F916}') ? ' \u{1F916}' : '';
+      let teamBadge = '';
+      if (game === 'guandan') {
+        var sameTeam = (p.index % 2 === playerIndex % 2);
+        var teamText = p.index === (playerIndex + 2) % 4 ? _t('gd_partner_badge') : _t(sameTeam ? 'gd_our_team' : 'gd_opp_team');
+        teamBadge = '<span class="player-team-badge ' + (sameTeam ? 'team-a' : 'team-b') + '">' + escapeHtml(teamText) + '</span>';
+      }
+      tag.innerHTML = '<span class="dot"></span><span class="player-tag-avatar">' + escapeHtml(avatar) + '</span><span class="player-tag-name">' + escapeHtml(p.name) + botSuffix + '</span>' + teamBadge;
       // Tap to show name tooltip (works on touch + mouse)
       tag.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -1845,7 +1956,7 @@
       bar.appendChild(tag);
       if (i < players.length - 1) {
         const vs = document.createElement('span');
-        vs.className = 'vs-text'; vs.textContent = 'VS'; bar.appendChild(vs);
+        vs.className = 'vs-text'; vs.textContent = game === 'guandan' ? '·' : 'VS'; bar.appendChild(vs);
       }
     }
     // Overflowing bar (many players): bring whoever is acting into view
@@ -1865,7 +1976,7 @@
       else if (state && state.currentPlayer >= 0) st.textContent = _t('opponent_turn');
       else if (state) st.textContent = _t('realtime_race');
       // These renderers draw their own whose-turn header; the generic line would be wrong for them.
-      if (game === 'sanguo' || game === 'werewolf' || game === 'undercover' || game === 'quizrace' || game === 'blackjack' || game === 'liarsdice') st.style.display = 'none';
+      if (game === 'sanguo' || game === 'werewolf' || game === 'undercover' || game === 'quizrace' || game === 'blackjack' || game === 'liarsdice' || game === 'guandan') st.style.display = 'none';
     }
   }
 
@@ -2004,6 +2115,7 @@
     if (!state) return;
     var key = rendererKeyFor(game);
     if (!currentRenderer || currentRendererKey !== key) {
+      resetResultWaitState();
       if (typeof unregisterAllActions === 'function') unregisterAllActions();
       currentRenderer = window.gameRenderers.get(key);
       currentRendererKey = key;
@@ -2013,7 +2125,23 @@
     window.gamePlayers = players;
     if (currentRenderer) currentRenderer.render(state, el.boardArea, playerIndex, state.winner);
     updateStageInfo();
-    if (state.winner !== null && state.winner !== undefined) showResult(state.winner);
+    if (state.winner !== null && state.winner !== undefined) {
+      if (currentRenderer && typeof currentRenderer.whenIdle === 'function') {
+        if (!resultHandledForGameEnd) {
+          resultHandledForGameEnd = true;
+          var w = state.winner;
+          var epoch = resultEpoch;
+          currentRenderer.whenIdle(function() {
+            if (epoch !== resultEpoch) return;
+            if (roomPhase !== 'playing' || leavingOnPurpose) return;
+            if (!state || state.winner === null || state.winner === undefined) return;
+            showResult(w);
+          });
+        }
+      } else {
+        showResult(state.winner);
+      }
+    }
   }
 
   // 卧底结算：胜负阵营 + 词卡 + 玩家 | 身份 | 结果（表格样式沿用跑得快的 pdk-score）
@@ -2093,9 +2221,32 @@
     return h + '</tbody></table></div>';
   }
 
+  function gdResultTable(winner) {
+    var winTeam = winner === -2 ? 0 : 1;
+    var myTeam = playerIndex % 2;
+    var ranks = state.teamLevelRanks || ['2', '2'];
+    var rr = state.roundResult || {};
+    var order = Array.isArray(rr.finishOrder) ? rr.finishOrder : [];
+    var finishKeys = ['gd_rank_1', 'gd_rank_2', 'gd_rank_3', 'gd_rank_4'];
+    var h = '<div class="res-camp">' + esc(_t(winTeam === myTeam ? 'gd_win_our_team' : 'gd_win_opp_team')) + '</div>';
+    h += '<div style="font-size:13px;margin:6px 0 8px;">' +
+      esc(_t('gd_our_team')) + ': <b>' + esc(ranks[myTeam]) + '</b> · ' +
+      esc(_t('gd_opp_team')) + ': <b>' + esc(ranks[1 - myTeam]) + '</b></div>';
+    if (order.length === 4) {
+      h += '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + esc(_t('gd_tbl_finish')) + '</th><th class="pdk-name">' + esc(_t('gd_tbl_player')) + '</th><th>' + esc(_t('gd_tbl_team')) + '</th></tr></thead><tbody>';
+      order.forEach(function(seat, pos) {
+        var nm = seat === playerIndex ? _t('you') : window.getPlayerName(seat);
+        var teamLbl = (seat % 2 === myTeam) ? _t('gd_our_team') : _t('gd_opp_team');
+        h += '<tr' + (seat === playerIndex ? ' class="me"' : '') + '><td>' + esc(_t(finishKeys[pos])) + '</td><td class="pdk-name">' + esc(nm) + '</td><td>' + esc(teamLbl) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    return h;
+  }
+
   function showResult(winner) {
     if (game === 'mahjong-sichuan' || game === 'mahjong-cantonese') return;
-    exitFullscreen();
+    if (game !== 'texas') exitFullscreen();
     const overlay = el.overlay;
     const resultEl = el.resultText;
     let txt, sub, isWin = false, subHtml = '';
@@ -2158,6 +2309,10 @@
       isWin = (winner === playerIndex);
       txt = isWin ? _t('you_win') : _t('you_lose');
       subHtml = pdkScoreTable();
+    } else if (game === 'guandan' && state) {
+      isWin = Array.isArray(state.winners) ? state.winners.indexOf(playerIndex) >= 0 : (winner === -2 ? playerIndex % 2 === 0 : playerIndex % 2 === 1);
+      txt = isWin ? _t('you_win') : _t('you_lose');
+      subHtml = gdResultTable(winner);
     } else if (game === 'quizrace' && state && Array.isArray(state.ranking)) {
       isWin = (winner === playerIndex);
       txt = isWin ? _t('you_win') : _t('you_lose');
@@ -2197,6 +2352,31 @@
     }
     if (subHtml) el.resultSub.innerHTML = subHtml; else el.resultSub.textContent = sub;
     overlay.style.display = 'flex';
+    if (window.Motion) {
+      var resCard = overlay.querySelector('.overlay-card');
+      if (resCard && typeof resCard.animate === 'function') {
+        resCard.animate(
+          Motion.reduced()
+            ? [{ opacity: 0 }, { opacity: 1 }]
+            : [{ opacity: 0, transform: 'scale(0.95) translateY(8px)' }, { opacity: 1, transform: 'scale(1) translateY(0)' }],
+          { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+        );
+      }
+      if (!Motion.reduced() && subHtml) {
+        var rows = el.resultSub.querySelectorAll('tbody tr');
+        for (var ri = 0; ri < Math.min(rows.length, 6); ri++) {
+          if (typeof rows[ri].animate === 'function') {
+            rows[ri].animate(
+              [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+              { duration: 200, delay: ri * 45, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' }
+            );
+          }
+        }
+      }
+      if (isWin && typeof Motion.confetti === 'function') {
+        Motion.confetti(1200);
+      }
+    }
     var st = el.status;
     st.classList.remove('my-turn');
     // The overlay already says win / draw: keep the top line from repeating it
@@ -2214,7 +2394,16 @@
         accentBtn.onclick = function() { window.doNextRound(); };
       }
     }
-    if (game === 'texas' && state && state.chips && accentBtn) accentBtn.textContent = _t(state.sessionOver ? 'tx_new_session' : 'tx_next_hand');
+    if (game === 'texas' && state && state.chips && accentBtn) {
+      accentBtn.textContent = _t(state.sessionOver ? 'tx_new_session' : 'tx_next_hand');
+      if (!state.sessionOver && (state.chips[playerIndex] || 0) <= 0) {
+        accentBtn.style.display = 'none';
+      } else {
+        accentBtn.style.display = '';
+      }
+    } else if (accentBtn) {
+      accentBtn.style.display = '';
+    }
     pendingRestart = false;
 
     // Stays open until the player dismisses it, so the final board and score can be read.
@@ -2251,6 +2440,7 @@
       var finished = el.overlay.style.display === 'flex' || (state && state.winner !== null && state.winner !== undefined);
       if (!finished && !confirm(_t('restart_confirm'))) return;
       el.overlay.style.display = 'none';
+      resetResultWaitState();
       if (typeof window._beforeGameRestart === 'function') window._beforeGameRestart();
       send('game_restart');
     } else {
@@ -2268,6 +2458,7 @@
   window.doNextRound = function() {
     if (isHost) {
       el.overlay.style.display = 'none';
+      resetResultWaitState();
       if (typeof window._beforeGameRestart === 'function') window._beforeGameRestart();
       send('game_restart');
     } else {
@@ -2284,12 +2475,14 @@
   };
 
   window.doReturnToRoom = function() {
+    resetResultWaitState();
     exitFullscreen();
     el.overlay.style.display = 'none';
     send('return_to_room');
   };
 
   window.doLeaveRoom = function() {
+    resetResultWaitState();
     if (typeof window._beforeLeaveRoom === 'function') window._beforeLeaveRoom();
     // 页面马上要 location.replace 跳走，showLobby() 不会执行，必须在这里主动解锁横屏
     exitFullscreen();

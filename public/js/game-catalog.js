@@ -531,6 +531,20 @@
     supportsAI: true,
     maxPlayers: 2,
   };
+  zhCatalog.guandan = {
+    name: '掼蛋',
+    icon: '🃏',
+    subtitle: '两副牌对家配合，逢人配升级过A',
+    description: '经典四人两对两扑克竞技：两副牌 108 张、红桃级牌逢人配、双下进贡还贡与抗贡，配合升级直到过 A！',
+    players: '4人',
+    duration: '约20分钟',
+    category: '牌桌竞技',
+    tags: ['团队', '升级', '扑克'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 4,
+    cover: '/assets/game-covers/guandan.webp',
+  };
   var catalog = zhCatalog;
 
   Object.keys(catalog).forEach(function(id) {
@@ -574,7 +588,7 @@
     'sanguo',
     'snakebattle',
     'battleship',
-    'undercover', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool'
+    'undercover', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool', 'guandan'
   ];
 
   function getLangPack() {

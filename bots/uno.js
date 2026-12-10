@@ -5,6 +5,40 @@ exports.name = 'uno';
 
 const COLORS = ['red', 'blue', 'green', 'yellow'];
 
+function isStackOn(state) {
+  const v = state && state._options && state._options.unoStack;
+  return v !== false && v !== 'false';
+}
+
+function isSevenZeroOn(state) {
+  const v = state && state._options && state._options.unoSevenZero;
+  return v === true || v === 'true';
+}
+
+function bestSwapTarget(state, selfIndex) {
+  const hands = state.hands || [];
+  let bestIdx = -1;
+  let bestCount = Infinity;
+  for (let i = 0; i < hands.length; i++) {
+    if (i === selfIndex) continue;
+    const len = hands[i] ? hands[i].length : 0;
+    if (len < bestCount) {
+      bestCount = len;
+      bestIdx = i;
+    }
+  }
+  return bestIdx === -1 ? 0 : bestIdx;
+}
+
+function buildCardMove(card, state, playerIndex, chosenColor) {
+  const move = { cardId: card.id };
+  if (chosenColor) move.chosenColor = chosenColor;
+  if (isSevenZeroOn(state) && card.value === '7' && (state.hands || []).length > 1) {
+    move.swapWith = bestSwapTarget(state, playerIndex);
+  }
+  return move;
+}
+
 // Calibrated 2026-11-06 (bot-tier-eval uno --dup --n=2000, 4 seats): UNO is luck-driven (hard vs random only 66.7%), so the
 // three tiers span ~65%: hard>easy 65.3%, hard>normal 57.9%, normal>easy 57.6%. easy is effectively random play.
 // The old values (easy T=40) played almost as well as hard (52%), and an earlier n=60 run showing hard 31.7% vs normal was noise (n=600: 50.3%).
@@ -77,6 +111,7 @@ exports.createBot = (playerIndex) => {
       const nextLacks = mem.lacks[nextIndex];
 
       if (state.drawStack > 0) {
+        if (!isStackOn(state)) return {};
         const stackable = hand.filter((card) => card.value === '+2' || card.value === '+4');
         if (stackable.length === 0) return {};
         const cands = [{ move: {}, score: -120 }];
@@ -104,7 +139,7 @@ exports.createBot = (playerIndex) => {
       const playable = hand.filter((card) => canPlay(card, state));
       if (playable.length === 0) return {};
       if (playable.length === 1 && playable[0].color !== 'wild') {
-        return { cardId: playable[0].id };
+        return buildCardMove(playable[0], state, playerIndex);
       }
 
       const top = state.discard && state.discard[0];
@@ -133,7 +168,7 @@ exports.createBot = (playerIndex) => {
             score: score + cVal * 18 - spare,
           });
         } else {
-          cands.push({ move: { cardId: card.id }, score });
+          cands.push({ move: buildCardMove(card, state, playerIndex), score });
         }
       }
 

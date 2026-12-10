@@ -15,7 +15,7 @@
       sections: [
         { h: '游戏目标', p: '在 15×15 的棋盘上，先让自己的棋子在横、竖、斜任一方向连成五颗或更多即获胜。' },
         { h: '回合流程', p: '黑棋（座位 1）先手，双方轮流在空交叉点落子。落子后不能移动或悔棋，没有吃子。' },
-        { h: '胜负判定', p: '本游戏无禁手：长连（六子及以上）、双三、双四、四三都不受限制，只要落子后某一方向连续至少 5 子就立刻获胜。棋盘 225 格全部下满仍无五连则为平局。' },
+        { h: '胜负判定', p: '默认无禁手：长连（六子及以上）、双三、双四、四三都不受限制，只要落子后某一方向连续至少 5 子就立刻获胜。若房主开启「禁手」选项，黑棋不能下三三、四四或长连（恰好五连仍直接获胜），白棋不受限制。棋盘 225 格全部下满仍无五连则为平局。' },
         { h: '连珠术语', p: '活三：再走一步可成活四的三子。活四：两端都空，对方无法同时堵住，必胜。冲四：只剩一端可成五，对方必须马上堵。' },
         { h: '比赛设置', p: '房间可设置 1/3/5 局制。多局时每局结束后双方交换座位，所以先后手交替；全局以胜局数决定。' },
         { h: '操作与提示', p: '点击棋盘交叉点落子。由于无禁手，先手优势较大，后手要优先堵对方的活三和冲四；先手可尝试制造「四三」或「双活三」让对手顾此失彼。' },
@@ -61,6 +61,7 @@
         { h: '+4 与质疑', p: '打出 +4 后，目标玩家要选择：接受（抽 4 张并被跳过）或质疑。质疑时看出牌者打出 +4 之前，手里是否还有与当时颜色相同的牌。有，质疑成功，出牌者抽 4 张，质疑者接着出牌；没有，质疑失败，质疑者抽 6 张并被跳过。' },
         { h: '喊 UNO', p: '你在手牌剩两张、准备打出倒数第二张后只剩一张时，必须在自己的回合里点击「UNO」。如果最后一张牌打出时尚未喊 UNO，立即判负，下一位玩家获胜。' },
         { h: '牌堆耗尽', p: '抽牌堆用完时，弃牌堆（保留最上面的一张）会重新洗牌作为抽牌堆。' },
+        { h: '房间规则选项', p: '房主可调整两项房规：「叠加 +2/+4」默认开启，关闭后遇到罚抽时只能摸牌不能叠加；「7 换牌 · 0 传牌」默认关闭，开启后打出 7（非最后一张）需选一名对手交换手牌，打出 0（非最后一张）则所有人按当前出牌方向把手牌传给下一位。' },
         { h: '提示', p: '尽量留着万能牌用于收尾。观察对手的颜色偏好，换到对方缺少的颜色。手牌只剩 2 张时别忘了提前喊 UNO。' },
       ]
     },
@@ -469,6 +470,17 @@
       { h: '房间设置', p: '房主可以设置初始骰子数（3/4/5 颗）、是否开启 1 点万能、每手限时（不限时/15/20/30 秒）以及电脑难度。开骰结果会展示 5 秒，点击「继续」可立即开始下一轮。' },
     ]
   };
+  TUTORIALS_ZH.guandan = {
+    sections: [
+      { h: '游戏目标与组队', p: '掼蛋是四人两对两的跑牌升级游戏（对家为队友）。使用两副牌加四张王共 108 张牌，每人 27 张。最先出完牌的玩家为「头游」，只要有一方两名队员都出完牌，本局立即结束。' },
+      { h: '级牌与逢人配', p: '双方从打 2 开始，每局由获胜方当前级牌决定本局「级牌」（首局打 2）。单张、对子、三张、三带二和炸弹中，级牌大于 A、小于小王；顺子/连对/钢板中级牌按自然点数排位。两张红桃级牌为「逢人配」（百搭牌），可替代除大小王以外的任意牌。' },
+      { h: '牌型与炸弹大小', p: '普通牌型：单张、对子、三张、三带二（5 张，按三张比大小）、顺子（5 张连续，A2345 最小，10JQKA 最大）、三连对（如 334455，含 AA2233 和 QQKKAA）、钢板（两组连续三张，如 333444，含 AAA222 和 KKKAAA）。炸弹顺序从小到大：4 张炸 < 5 张炸 < 同花顺（5 张同花色顺子） < 6 张炸 < 7 张炸 < 8 张炸 < 9 张炸 < 10 张炸 < 天王炸（四张王）。' },
+      { h: '出牌与接风', p: '首局由座位 1 先出。跟牌必须同牌型同张数且更大，或用炸弹压制。某位玩家出完手牌后，若场上其余未出完的玩家全部不要，则由他的对家获得领出权（接风）。' },
+      { h: '升级与过 A', p: '头游所在队伍赢得本局：搭档二游升 3 级，搭档三游升 2 级，搭档末游升 1 级（级数顺序 2～10、J、Q、K、A）。标准模式打到 A 时，若在 A 级再赢一局且搭档不是末游（+2 或 +3）即过 A 夺冠；若仅 +1 则继续打 A。' },
+      { h: '进贡、还贡与抗贡', p: '从第 2 局起：单下（仅末游属于输方）时，末游自动将自己最大的非逢人配牌进贡给头游；双下（输方包揽三游和末游）时，两人都进贡，较大的牌给头游（同大则三游给头游），较小的给二游。若进贡方合计持有两张大王，则抗贡成功免进贡，由头游先出。收到贡牌的玩家需还贡一张自然点数 10 及以下的牌，之后由给头游进贡的玩家领出。' },
+      { h: '房间设置', p: '房主可选择赛制（标准过 A、4 局或 8 局按结束时级数高低分胜负）、每手限时（不限时/20/30 秒）和电脑难度。' },
+    ]
+  };
 
   var TUTORIALS_EN = {
     tictactoe: {
@@ -484,7 +496,7 @@
       sections: [
         { h: 'Objective', p: 'On a 15x15 board, be first to line up five or more of your stones horizontally, vertically or diagonally.' },
         { h: 'Turns', p: 'Black (seat 1) moves first and players alternate placing a stone on an empty intersection. Stones never move and there are no captures or undo.' },
-        { h: 'Winning', p: 'There are no forbidden moves: overlines (six or more), double threes and double fours are all allowed. As soon as a move creates at least 5 in a row in any direction, that player wins. If all 225 points are filled with no five, the game is a draw.' },
+        { h: 'Winning', p: 'By default there are no forbidden moves: overlines (six or more), double threes and double fours are all allowed, and any line of 5 or more wins. If the host enables the Renju option, Black cannot play double three, double four or overlines (an exact five still wins), while White has no restrictions. If all 225 points are filled with no five, the game is a draw.' },
         { h: 'Terms', p: 'Open three: three stones that become an open four with one more move. Open four: both ends empty, the opponent cannot block both, so it wins. Four: only one end open, the opponent must block at once.' },
         { h: 'Match Settings', p: 'The room can use a best-of 1, 3 or 5 match. Between games the two seats swap, so who moves first alternates; the match is decided by games won.' },
         { h: 'Controls and Tips', p: 'Click an intersection to place a stone. Since there are no restrictions, going first is a strong advantage: as White, block open threes and fours first. As Black, build a four-three or double open three to overload the defense.' },
@@ -530,6 +542,7 @@
         { h: 'Wild draw four and challenges', p: 'After a wild draw four, the target chooses to accept (draw 4 and miss a turn) or challenge. A challenge checks whether the player held a card of the previous colour before playing it. If yes, the challenge succeeds: the player draws 4 and the challenger plays next. If not, the challenge fails: the challenger draws 6 and misses a turn.' },
         { h: 'Calling UNO', p: 'When you are about to play your second to last card and have one left, you must press UNO during your own turn. If you play your last card without having called UNO, you lose at once and the next player wins.' },
         { h: 'Running out of cards', p: 'When the draw pile runs out, the discard pile (keeping the top card) is reshuffled into a new draw pile.' },
+        { h: 'House Rules', p: 'The host can toggle two options: Stack +2/+4 (on by default; when off, a pending draw penalty cannot be stacked and must be drawn) and 7 Swap / 0 Pass (off by default; when on, playing a 7 with cards left swaps hands with a chosen opponent, and playing a 0 passes every hand one seat in the current direction).' },
         { h: 'Tips', p: 'Save wild cards for the finish. Watch which colours opponents lack and switch to those. Do not forget to call UNO before playing down to your last card.' },
       ]
     },
@@ -936,6 +949,17 @@
       { h: 'Ones Wild Rule', p: 'When Ones Wild is enabled, 1s count as any bid face during a challenge. However, if any player bids face 1 during a round, 1s stop being wild for the rest of that round.' },
       { h: 'Challenging and Reveal', p: 'If you doubt the current bid, press Challenge to reveal every die on the table. If the matching count meets or exceeds the bid quantity, the challenger loses one die; otherwise the bidder loses one die. The loser starts the next round, or the next clockwise active player if eliminated.' },
       { h: 'Room Settings', p: 'The host can configure starting dice (3, 4 or 5), Ones Wild on or off, turn timer (no limit, 15, 20 or 30 seconds) and bot difficulty. After a challenge, the reveal screen lasts 5 seconds or until any player taps Continue.' },
+    ]
+  };
+  TUTORIALS_EN.guandan = {
+    sections: [
+      { h: 'Teams and Goal', p: 'Guandan is a 4-player 2v2 partnership climbing game where opposite seats are teammates. Two decks plus four jokers (108 cards total) are dealt evenly (27 each). A round ends as soon as both players of one team finish their hands.' },
+      { h: 'Level Cards and Wild Hearts', p: 'Both teams start at level 2, and each round uses the previous round winners level. In singles, pairs, triples, full houses and bombs, level cards rank above A and below Small Joker; in sequences they sit at their natural rank. The two heart cards of the current level rank are wild and can represent any card except a joker.' },
+      { h: 'Patterns and Bombs', p: 'Non-bombs: single, pair, triple, full house (triple + pair, ranked by triple), straight (5 consecutive, A2345 lowest to 10JQKA highest), 3 consecutive pairs (including AA2233 and QQKKAA), and 2 consecutive triples (including AAA222 and KKKAAA). Bomb order: 4-of-a-kind < 5-of-a-kind < straight flush (5 suited in sequence) < 6 < 7 < 8 < 9 < 10 < joker bomb (all 4 jokers).' },
+      { h: 'Playing and Partner Inherit', p: 'Follow with the same pattern, same card count and higher rank, or beat any non-bomb with a bomb. If a player plays their last cards and every remaining active player passes, their partner inherits the lead.' },
+      { h: 'Leveling Up and Winning', p: 'The team with the 1st finisher wins the round and advances: +3 levels if partner is 2nd, +2 if 3rd, +1 if 4th (2 through 10, J, Q, K, A). In Pass A mode, winning a round at level A with partner 2nd or 3rd (+2 or +3) wins the match; +1 stays at A. In 4-round or 8-round mode, the higher level at the end wins.' },
+      { h: 'Tribute and Resist', p: 'From round 2: on single down (4th alone on losing team), 4th gives their highest non-wild card to 1st; on double down (losing team took 3rd and 4th), both pay and the higher card goes to 1st (ties: 3rd pays 1st). If the paying side holds both big jokers between them, tribute is resisted and 1st leads. Each receiver returns one card of rank 10 or lower, and the payer to 1st leads.' },
+      { h: 'Room Settings', p: 'The host can choose match length (Pass A, 4 rounds, or 8 rounds), turn timer (unlimited, 20 or 30 seconds), and bot difficulty.' },
     ]
   };
 

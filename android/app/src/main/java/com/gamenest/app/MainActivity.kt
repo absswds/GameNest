@@ -25,6 +25,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -51,17 +52,34 @@ class MainActivity : AppCompatActivity() {
     private var immersive = false
 
     // Android 16 + targetSdk 36 no longer calls onBackPressed(): back goes through this callback.
-    // Enabled only on the room/game page, where back acts like the page's own "back to lobby" button
-    // (seat kept 5 min, lobby shows the resume banner). In the lobby it is off, so back exits the
-    // app with the system's predictive back animation.
+    // Enabled only on the room/game page. Each back does one step (public/js/back-preview.js
+    // window.__gnBack): close an open bottom sheet, else leave fullscreen, else go back to the lobby
+    // like the page's own button (seat kept 5 min, lobby shows the resume banner). In the lobby it
+    // is off, so back exits the app with the system's predictive back-to-home animation.
+    // On Android 14+ the gesture's progress is forwarded to window.__gnBackPreview, which shrinks
+    // the page toward the swiped edge while the finger moves (predictive back preview).
     private val backToLobby = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) = sendBackPreview("start", backEvent)
+
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) = sendBackPreview("progress", backEvent)
+
+        override fun handleOnBackCancelled() {
+            binding.webview.evaluateJavascript("window.__gnBackPreview && window.__gnBackPreview('cancel', 0, 'left')", null)
+        }
+
         override fun handleOnBackPressed() {
             binding.webview.evaluateJavascript(
-                "(function(){ if (window.doLeaveRoom) { window.doLeaveRoom(); return 'left'; } return 'none'; })()"
+                "(function(){ if (window.__gnBack) return window.__gnBack(); if (window.doLeaveRoom) { window.doLeaveRoom(); return 'left'; } return 'none'; })()"
             ) { result ->
-                if (result?.trim('"') != "left") binding.webview.loadUrl(SERVER_URL)
+                if (result?.trim('"') == "none") binding.webview.loadUrl(SERVER_URL)
             }
         }
+    }
+
+    private fun sendBackPreview(phase: String, e: BackEventCompat) {
+        val edge = if (e.swipeEdge == BackEventCompat.EDGE_RIGHT) "right" else "left"
+        val p = String.format(java.util.Locale.US, "%.3f", e.progress)
+        binding.webview.evaluateJavascript("window.__gnBackPreview && window.__gnBackPreview('$phase', $p, '$edge')", null)
     }
 
     private fun updateBackCallback(url: String?) {

@@ -152,7 +152,7 @@
           '.nb-lives{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;min-height:36px;}' +
           '.nb-life-pill{padding:6px 14px;border-radius:20px;font-size:13px;font-weight:700;' +
             'background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-sm);' +
-            'display:flex;align-items:center;gap:4px;transition:all .25s;}' +
+            'display:flex;align-items:center;gap:4px;transition:background-color .25s,border-color .25s,opacity .25s,transform .25s;}' +
           '.nb-life-pill.dead{opacity:.35;background:var(--bg);}' +
           '.nb-life-pill.dead .nb-life-hearts{text-decoration:line-through;}' +
           '.nb-life-pill.self{border-color:var(--accent);box-shadow:0 0 0 2px rgba(200,164,92,.2);}' +

@@ -87,7 +87,8 @@
         if (!isAlive) {
           statusHtml = '<div style="font-size:11px;color:#e74c3c;font-weight:700;">' + _t('lb_died') + (isMe ? _t('lb_you_suffix') : '') + '</div>';
         } else if (isShooting) {
-          statusHtml = '<div style="font-size:11px;color:#e74c3c;font-weight:700;animation:pulse 0.8s ease infinite;">' + _t('lb_pulling_trigger') + '</div>';
+          var pulseAnim = (window.Motion && window.Motion.reduced && window.Motion.reduced()) ? '' : 'animation:pulse 0.8s ease infinite;';
+          statusHtml = '<div style="font-size:11px;color:#e74c3c;font-weight:700;' + pulseAnim + '">' + _t('lb_pulling_trigger') + '</div>';
         }
 
         // Show fired count as dots (just how many shots taken, NOT bullet position)
@@ -192,7 +193,7 @@
         var stateClass = i < firedCount ? 'fired' : (i === firedCount ? 'next' : 'empty');
         var bg = stateClass === 'fired' ? '#999' : (stateClass === 'next' ? '#e74c3c' : '#ddd');
         var glow = stateClass === 'next' ? 'box-shadow:0 0 10px rgba(212,105,90,0.6);' : '';
-        html += '<span style="display:inline-block;width:42px;height:42px;border-radius:50%;background:' + bg + ';' + glow + ';transition:all 0.2s;"></span>';
+        html += '<span style="display:inline-block;width:42px;height:42px;border-radius:50%;background:' + bg + ';' + glow + ';transition:background-color 0.2s,box-shadow 0.2s,transform 0.2s;"></span>';
       }
       html += '</div>';
 

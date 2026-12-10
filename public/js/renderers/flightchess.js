@@ -1,4 +1,4 @@
-// Flight Chess v11 — stacking + pickup/move animations
+// Flight Chess v12 — queued hop-by-hop, jump, flight, launch, capture, and dice roll animations
 (function() {
   window.gameRenderers = window.gameRenderers || new Map();
 
@@ -28,6 +28,83 @@
   var HOME_ARROW=['▶','▲','◀','▼'];
 
   var cvs,ctx,W,cnt;
+  var latestState = null;
+  var displayState = null;
+  var prevSnap = null;
+  var idleWaiters = [];
+  var idleTimer = null;
+
+  var anim = {
+    running: false,
+    rafId: null,
+    queue: [],
+    cur: null,
+    pickup: null,
+    pickupRaf: null,
+    dice: null,       // { player, face, final, rolling, scale, rot, lastRenderedStep }
+    mover: null,      // { player, plane, x, y, scaleX, scaleY, trail }
+    captures: []      // [{ player, plane, x, y, scale, rot }]
+  };
+
+  function isReduced() {
+    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+  }
+
+  function isBusy() {
+    return anim.running || !!anim.cur || anim.queue.length > 0;
+  }
+
+  function clearIdleTimer() {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function clearIdle() {
+    clearIdleTimer();
+    idleWaiters = [];
+  }
+
+  function flushIdleWaiters() {
+    idleTimer = null;
+    if (isBusy()) return;
+    var list = idleWaiters.slice();
+    idleWaiters = [];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](); } catch (e) {}
+    }
+  }
+
+  function scheduleIdleFlush() {
+    clearIdleTimer();
+    if (idleWaiters.length === 0) return;
+    idleTimer = setTimeout(flushIdleWaiters, 500);
+  }
+
+  function cloneState(s) {
+    if (!s) return null;
+    var c = Object.assign({}, s);
+    if (s.players) {
+      c.players = s.players.map(function(p) {
+        return p ? Object.assign({}, p, { planes: p.planes ? p.planes.slice() : [] }) : p;
+      });
+    }
+    return c;
+  }
+
+  function snapOf(s) {
+    if (!s) return null;
+    return {
+      rollCount: s.rollCount || 0,
+      moveCount: s.moveCount || 0,
+      lastMoveSeq: s.lastMove ? s.lastMove.seq : 0,
+      hasRolled: !!s.hasRolled,
+      dice: s.dice,
+      currentPlayer: s.currentPlayer,
+      planes: (s.players || []).map(function(p) { return p && p.planes ? p.planes.slice() : []; })
+    };
+  }
 
   function cellSize(){return W/SZ;}
   function gp(gx,gy){var cs=cellSize();return{x:gx*cs+cs/2,y:gy*cs+cs/2};}
@@ -35,82 +112,365 @@
   function tile(gx,gy,color,gap){var cs=cellSize(),g=gap!=null?gap:cs*.07;ctx.fillStyle=color;ctx.beginPath();rr(gx*cs+g,gy*cs+g,cs-2*g,cs-2*g,cs*.24);ctx.fill();}
   function homeTile(gx,gy,color){var cs=cellSize(),g=cs*.18;ctx.fillStyle=color;ctx.beginPath();rr(gx*cs+g,gy*cs+g,cs-2*g,cs-2*g,cs*.28);ctx.fill();ctx.strokeStyle='rgba(255,255,255,0.6)';ctx.lineWidth=cs*.04;ctx.beginPath();rr(gx*cs+g,gy*cs+g,cs-2*g,cs-2*g,cs*.28);ctx.stroke();}
 
-  // ---- Animation state ----
-  var animState = {
-    running: false,
-    rafId: null,
-    type: 'none',     // 'none' | 'pickup' | 'move'
-    startTime: 0,
-    // Pickup
-    pickupPli: -1, pickupPlane: -1,
-    pickupScale: 1.0,
-    pickupX: 0, pickupY: 0,
-    // Move
-    movePli: -1, movePlane: -1,
-    moveFromX: 0, moveFromY: 0,
-    moveToX: 0, moveToY: 0,
-    moveProgress: 0,
-  };
+  function stopPickup() {
+    anim.pickup = null;
+    if (anim.pickupRaf) {
+      cancelAnimationFrame(anim.pickupRaf);
+      anim.pickupRaf = null;
+    }
+  }
 
-  // Previous plane positions for opponent move detection
-  var prevPlanes = null; // [{planes: [4]}, ...]
+  function startPickup(pli, planeIdx) {
+    stopPickup();
+    anim.pickup = { pli: pli, plane: planeIdx, scale: 1.0, start: performance.now() };
+    function pTick(now) {
+      if (!anim.pickup) return;
+      var t = Math.min(Math.max(0, now - anim.pickup.start) / 140, 1);
+      t = 1 - Math.pow(1 - t, 3);
+      anim.pickup.scale = 1.0 + 0.2 * t;
+      var st = displayState || latestState;
+      if (st) doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+      if (t < 1 && anim.pickup) {
+        anim.pickupRaf = requestAnimationFrame(pTick);
+      } else {
+        anim.pickupRaf = null;
+      }
+    }
+    anim.pickupRaf = requestAnimationFrame(pTick);
+  }
 
-  function startAnimLoop() {
-    if (animState.running) return;
-    animState.running = true;
-    animState.startTime = performance.now();
+  function startAnim() {
+    clearIdleTimer();
+    if (anim.running) return;
+    anim.running = true;
     animTick();
   }
 
-  function stopAnimLoop() {
-    animState.running = false;
-    animState.type = 'none';
-    if (animState.rafId) {
-      cancelAnimationFrame(animState.rafId);
-      animState.rafId = null;
+  function stopAnim() {
+    anim.running = false;
+    anim.cur = null;
+    anim.dice = null;
+    anim.mover = null;
+    anim.captures = [];
+    if (anim.rafId) {
+      cancelAnimationFrame(anim.rafId);
+      anim.rafId = null;
+    }
+    stopPickup();
+  }
+
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+  function easeInOutQuad(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+  function beginEvent(ev) {
+    if (ev.type === 'dice') {
+      anim.dice = {
+        player: ev.player,
+        face: ev.final,
+        final: ev.final,
+        rolling: !isReduced(),
+        scale: 1,
+        rot: 0,
+        lastRenderedStep: -2
+      };
+      ev.step = -1;
+    } else if (ev.type === 'launch') {
+      var fromP = getPlanePos(ev.player, ev.plane, -1);
+      anim.mover = { player: ev.player, plane: ev.plane, x: fromP.x, y: fromP.y, scaleX: 0.9, scaleY: 0.9, trail: [] };
+    } else if (ev.type === 'walk') {
+      var startP = getPlanePos(ev.player, ev.plane, ev.path[0]);
+      anim.mover = { player: ev.player, plane: ev.plane, x: startP.x, y: startP.y, scaleX: 1, scaleY: 1, trail: [] };
+    } else if (ev.type === 'jump' || ev.type === 'flight') {
+      var fp = getPlanePos(ev.player, ev.plane, ev.from);
+      anim.mover = { player: ev.player, plane: ev.plane, x: fp.x, y: fp.y, scaleX: 1, scaleY: 1, trail: [] };
+    } else if (ev.type === 'squash') {
+      var sp = getPlanePos(ev.player, ev.plane, ev.pos);
+      anim.mover = { player: ev.player, plane: ev.plane, x: sp.x, y: sp.y, scaleX: 1, scaleY: 1, trail: [] };
+    } else if (ev.type === 'capture') {
+      anim.captures = ev.items.map(function(c) {
+        var cp = getPlanePos(c.player, c.plane, c.from);
+        return { player: c.player, plane: c.plane, from: c.from, x: cp.x, y: cp.y, scale: 1, rot: 0 };
+      });
+    }
+  }
+
+  function updateEvent(ev, p) {
+    var cs = cellSize();
+    if (ev.type === 'dice') {
+      if (isReduced()) {
+        anim.dice.face = ev.final;
+        anim.dice.rolling = false;
+        anim.dice.scale = 1;
+        anim.dice.rot = 0;
+        return;
+      }
+      // Slowing flicker schedule (~9 steps over 700ms)
+      var step = Math.floor((1 - Math.pow(1 - p, 2)) * 9);
+      if (step !== ev.step) {
+        ev.step = step;
+        if (p < 1) {
+          var nextFace = 1 + Math.floor(Math.random() * 6);
+          if (nextFace === anim.dice.face) nextFace = (nextFace % 6) + 1;
+          anim.dice.face = nextFace;
+        }
+      }
+      anim.dice.rolling = p < 1;
+      anim.dice.face = p < 1 ? anim.dice.face : ev.final;
+      anim.dice.scale = p < 1 ? (1 + 0.08 * Math.sin(p * Math.PI * 4)) : 1.06;
+      anim.dice.rot = p < 1 ? Math.sin(p * Math.PI * 6) * 8 : 0;
+    } else if (ev.type === 'launch') {
+      var a = getPlanePos(ev.player, ev.plane, -1);
+      var b = getPlanePos(ev.player, ev.plane, 0);
+      var t = easeOutCubic(p);
+      var popScale = 0.85 + 0.27 * Math.sin(t * Math.PI) + 0.15 * t;
+      anim.mover.x = a.x + (b.x - a.x) * t;
+      anim.mover.y = a.y + (b.y - a.y) * t - Math.sin(t * Math.PI) * cs * 0.32;
+      anim.mover.scaleX = popScale;
+      anim.mover.scaleY = popScale;
+    } else if (ev.type === 'walk') {
+      var hops = Math.max(1, ev.path.length - 1);
+      var fp = Math.max(0, Math.min(p, 1)) * hops;
+      var seg = Math.max(0, Math.min(Math.floor(fp), hops - 1));
+      var lt = Math.max(0, Math.min(fp - seg, 1));
+      var wa = getPlanePos(ev.player, ev.plane, ev.path[seg]);
+      var wb = getPlanePos(ev.player, ev.plane, ev.path[Math.min(seg + 1, ev.path.length - 1)]);
+      var arc = Math.sin(lt * Math.PI) * cs * 0.28;
+      var hopScale = 1.0 + 0.14 * Math.sin(lt * Math.PI);
+      anim.mover.x = wa.x + (wb.x - wa.x) * lt;
+      anim.mover.y = wa.y + (wb.y - wa.y) * lt - arc;
+      anim.mover.scaleX = hopScale;
+      anim.mover.scaleY = hopScale;
+    } else if (ev.type === 'jump') {
+      var ja = getPlanePos(ev.player, ev.plane, ev.from);
+      var jb = getPlanePos(ev.player, ev.plane, ev.to);
+      var jt = easeInOutQuad(p);
+      var jArc = Math.sin(jt * Math.PI) * cs * 0.68;
+      var jScale = 1.0 + 0.16 * Math.sin(jt * Math.PI);
+      anim.mover.x = ja.x + (jb.x - ja.x) * jt;
+      anim.mover.y = ja.y + (jb.y - ja.y) * jt - jArc;
+      anim.mover.scaleX = jScale;
+      anim.mover.scaleY = jScale;
+      anim.mover.trail = buildTrail(ja, jb, jt, cs * 0.68);
+    } else if (ev.type === 'flight') {
+      var fa = getPlanePos(ev.player, ev.plane, ev.from);
+      var fb = getPlanePos(ev.player, ev.plane, ev.to);
+      var ft = easeInOutQuad(p);
+      var fLift = Math.sin(ft * Math.PI) * cs * 0.08;
+      var fScale = 1.0 + 0.14 * Math.sin(ft * Math.PI);
+      anim.mover.x = fa.x + (fb.x - fa.x) * ft;
+      anim.mover.y = fa.y + (fb.y - fa.y) * ft - fLift;
+      anim.mover.scaleX = fScale;
+      anim.mover.scaleY = fScale;
+      anim.mover.trail = buildTrail(fa, fb, ft, cs * 0.08);
+    } else if (ev.type === 'squash') {
+      var sq = Math.sin(p * Math.PI);
+      anim.mover.scaleX = 1 + 0.15 * sq;
+      anim.mover.scaleY = 1 - 0.13 * sq;
+    } else if (ev.type === 'capture') {
+      var ct = easeInOutQuad(p);
+      for (var i = 0; i < anim.captures.length; i++) {
+        var c = anim.captures[i];
+        var ca = getPlanePos(c.player, c.plane, c.from);
+        var cb = getPlanePos(c.player, c.plane, -1);
+        c.x = ca.x + (cb.x - ca.x) * ct;
+        c.y = ca.y + (cb.y - ca.y) * ct - Math.sin(ct * Math.PI) * cs * 0.85;
+        c.scale = 1 + 0.12 * Math.sin(ct * Math.PI) - 0.08 * ct;
+        c.rot = ct * Math.PI * 2;
+      }
+    }
+  }
+
+  function buildTrail(a, b, t, arcHeight) {
+    if (t <= 0.08 || t >= 0.92) return [];
+    var pts = [];
+    for (var dot = 1; dot <= 3; dot++) {
+      var dt = Math.max(0, t - 0.055 * dot);
+      pts.push({
+        x: a.x + (b.x - a.x) * dt,
+        y: a.y + (b.y - a.y) * dt - Math.sin(dt * Math.PI) * arcHeight,
+        alpha: 0.36 - 0.09 * dot
+      });
+    }
+    return pts;
+  }
+
+  function finishEvent(ev) {
+    if (ev.type === 'dice') {
+      if (displayState) {
+        displayState.dice = ev.final;
+        displayState.hasRolled = true;
+        displayState.currentPlayer = ev.player;
+      }
+      anim.dice = null;
+    } else if (ev.type === 'launch') {
+      anim.mover = null;
+      if (displayState && displayState.players && displayState.players[ev.player]) {
+        displayState.players[ev.player].planes[ev.plane] = 0;
+      }
+    } else if (ev.type === 'walk') {
+      anim.mover = null;
+      if (displayState && displayState.players && displayState.players[ev.player]) {
+        displayState.players[ev.player].planes[ev.plane] = ev.path[ev.path.length - 1];
+      }
+    } else if (ev.type === 'jump' || ev.type === 'flight') {
+      anim.mover = null;
+      if (displayState && displayState.players && displayState.players[ev.player]) {
+        displayState.players[ev.player].planes[ev.plane] = ev.to;
+      }
+    } else if (ev.type === 'squash') {
+      anim.mover = null;
+      if (displayState && displayState.players && displayState.players[ev.player]) {
+        displayState.players[ev.player].planes[ev.plane] = ev.pos;
+        if (ev.pos === 58) {
+          displayState.players[ev.player].finished = displayState.players[ev.player].planes.filter(function(v) { return v >= 58; }).length;
+        }
+      }
+    } else if (ev.type === 'capture') {
+      if (displayState && displayState.players) {
+        for (var i = 0; i < ev.items.length; i++) {
+          var c = ev.items[i];
+          if (displayState.players[c.player]) displayState.players[c.player].planes[c.plane] = -1;
+        }
+      }
+      anim.captures = [];
+    } else if (ev.type === 'instantMove') {
+      var m = ev.move;
+      if (displayState && displayState.players && displayState.players[m.player]) {
+        displayState.players[m.player].planes[m.plane] = m.to;
+        if (m.to === 58) {
+          displayState.players[m.player].finished = displayState.players[m.player].planes.filter(function(v) { return v >= 58; }).length;
+        }
+        if (m.captured) {
+          for (var ci = 0; ci < m.captured.length; ci++) {
+            var cap = m.captured[ci];
+            if (displayState.players[cap.player]) displayState.players[cap.player].planes[cap.plane] = -1;
+          }
+        }
+      }
     }
   }
 
   function animTick(now) {
-    if (!animState.running) return;
+    if (!anim.running) return;
     now = now || performance.now();
-    var elapsed = now - animState.startTime;
 
-    if (animState.type === 'pickup') {
-      var t = Math.min(elapsed / 150, 1.0);
-      t = 1 - Math.pow(1 - t, 3); // ease-out cubic
-      animState.pickupScale = 1.0 + 0.2 * t;
-      if (t >= 1.0) {
-        animState.pickupScale = 1.2;
-        animState.running = false;
+    if (!anim.cur) {
+      if (anim.queue.length === 0) {
+        anim.running = false;
+        anim.rafId = null;
+        displayState = cloneState(latestState);
+        if (displayState) {
+          doRender(displayState, parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
+        }
+        scheduleIdleFlush();
+        return;
       }
-    } else if (animState.type === 'move') {
-      var t2 = Math.min(elapsed / 300, 1.0);
-      t2 = t2 < 0.5 ? 2 * t2 * t2 : 1 - Math.pow(-2 * t2 + 2, 2) / 2; // ease-in-out quad
-      animState.moveProgress = t2;
-      if (t2 >= 1.0) {
-        animState.moveProgress = 1.0;
-        animState.type = 'none';
-        animState.running = false;
+      anim.cur = anim.queue.shift();
+      anim.cur.startTime = now;
+      beginEvent(anim.cur);
+    }
+
+    try {
+      var ev = anim.cur;
+      var elapsed = Math.max(0, now - ev.startTime);
+      var p = ev.dur > 0 ? Math.max(0, Math.min(elapsed / ev.dur, 1)) : 1;
+      updateEvent(ev, p);
+
+      var st = displayState || latestState;
+      if (st) {
+        doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+      }
+
+      if (p >= 1) {
+        finishEvent(ev);
+        anim.cur = null;
+      }
+      anim.rafId = requestAnimationFrame(animTick);
+    } catch (err) {
+      stopAnim();
+      anim.queue = [];
+      displayState = cloneState(latestState);
+      if (displayState) {
+        doRender(displayState, parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
+      }
+      scheduleIdleFlush();
+    }
+  }
+
+  function buildEvents(s) {
+    var evs = [];
+    if (!prevSnap) return evs;
+
+    var rolled = (s.rollCount || 0) !== prevSnap.rollCount ||
+      (!s.rollCount && s.hasRolled && !prevSnap.hasRolled);
+    if (rolled && s.dice) {
+      var roller = s.hasRolled ? s.currentPlayer : prevSnap.currentPlayer;
+      evs.push({
+        type: 'dice',
+        player: roller,
+        final: s.dice,
+        dur: isReduced() ? 150 : 700,
+        step: -1,
+        face: s.dice
+      });
+    }
+
+    if (s.lastMove && s.lastMove.seq !== prevSnap.lastMoveSeq) {
+      var m = s.lastMove;
+      if (isReduced()) {
+        evs.push({ type: 'instantMove', move: m, dur: 120 });
+      } else {
+        if (m.launch) {
+          evs.push({ type: 'launch', player: m.player, plane: m.plane, from: -1, to: 0, dur: 280 });
+          evs.push({ type: 'squash', player: m.player, plane: m.plane, pos: 0, dur: 120 });
+        } else {
+          if (m.path && m.path.length > 1) {
+            evs.push({ type: 'walk', player: m.player, plane: m.plane, path: m.path.slice(), dur: (m.path.length - 1) * 140 });
+          }
+          if (m.jump) {
+            evs.push({ type: 'squash', player: m.player, plane: m.plane, pos: m.jump.from, dur: 100 });
+            evs.push({ type: 'jump', player: m.player, plane: m.plane, from: m.jump.from, to: m.jump.to, dur: 340 });
+          }
+          if (m.flight) {
+            evs.push({ type: 'squash', player: m.player, plane: m.plane, pos: m.flight.from, dur: 100 });
+            evs.push({ type: 'flight', player: m.player, plane: m.plane, from: m.flight.from, to: m.flight.to, dur: 440 });
+          }
+          evs.push({ type: 'squash', player: m.player, plane: m.plane, pos: m.to, dur: 130 });
+        }
+        if (m.captured && m.captured.length > 0) {
+          evs.push({
+            type: 'capture',
+            items: m.captured.map(function(c) { return { player: c.player, plane: c.plane, from: c.from }; }),
+            dur: 400
+          });
+        }
+      }
+    } else if (!s.lastMove && prevSnap.planes && s.players) {
+      // Fallback path if state lacks lastMove
+      for (var pli = 0; pli < s._playerCount; pli++) {
+        if (!s.players[pli] || !prevSnap.planes[pli]) continue;
+        for (var i = 0; i < PP; i++) {
+          var oldPos = prevSnap.planes[pli][i];
+          var newPos = s.players[pli].planes[i];
+          if (oldPos !== newPos && oldPos !== undefined && newPos !== undefined) {
+            if (oldPos === -1 && newPos === 0) {
+              evs.push({ type: 'launch', player: pli, plane: i, from: -1, to: 0, dur: isReduced() ? 100 : 280 });
+            } else if (newPos === -1) {
+              evs.push({ type: 'capture', items: [{ player: pli, plane: i, from: oldPos }], dur: isReduced() ? 100 : 400 });
+            } else {
+              evs.push({ type: 'jump', player: pli, plane: i, from: oldPos, to: newPos, dur: isReduced() ? 100 : 300 });
+            }
+          }
+        }
       }
     }
-
-    // Re-render during animation
-    var s = window._fcSt;
-    if (s) {
-      doRender(s, parseInt(sessionStorage.getItem('playerIndex')), s.winner);
-    }
-
-    if (animState.running) {
-      animState.rafId = requestAnimationFrame(animTick);
-    } else {
-      animState.rafId = null;
-    }
+    return evs;
   }
 
   // ---- Get pixel position for a plane ----
   function getPlanePos(pli, i, pos) {
     var cs = cellSize();
+    if (typeof pos !== 'number' || !isFinite(pos)) pos = -1;
     if (pos === -1) {
       var bc2 = BS[pli];
       return { x: bc2.c * cs + 6 * cs * (.22 + (i % 2) * .56),
@@ -124,10 +484,41 @@
       var hp2 = gp(hc2[0], hc2[1]);
       return { x: hp2.x, y: hp2.y };
     } else {
-      var ab = (pli * 13 + pos) % 52;
-      var tp = gp(TK[ab][0], TK[ab][1]);
+      var ab = ((pli * 13 + Math.floor(pos)) % 52 + 52) % 52;
+      var cell = TK[ab] || TK[0];
+      var tp = gp(cell[0], cell[1]);
       return { x: tp.x, y: tp.y };
     }
+  }
+
+  function drawPlaneDisc(x, y, r, colorMain, colorDark, opts) {
+    opts = opts || {};
+    var sx = opts.scaleX != null ? opts.scaleX : 1;
+    var sy = opts.scaleY != null ? opts.scaleY : 1;
+    var shadowOff = opts.shadowOff != null ? opts.shadowOff : 2.5;
+    var shadowAlpha = opts.shadowAlpha != null ? opts.shadowAlpha : 0.28;
+    var cs = cellSize();
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (opts.rot) ctx.rotate(opts.rot);
+    ctx.scale(sx, sy);
+
+    ctx.fillStyle = 'rgba(0,0,0,' + shadowAlpha + ')';
+    ctx.beginPath(); ctx.arc(shadowOff, shadowOff + 1, r, 0, 6.28); ctx.fill();
+
+    var gr = ctx.createRadialGradient(-r * .3, -r * .3, r * .05, 0, 0, r);
+    gr.addColorStop(0, '#ffffff');
+    gr.addColorStop(0.5, colorMain);
+    gr.addColorStop(1, colorDark);
+    ctx.fillStyle = gr; ctx.strokeStyle = '#fff'; ctx.lineWidth = cs * .05;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.28); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = '#fff';
+    ctx.font = (opts.bold ? 'bold ' : '') + (r * .95) + 'px system-ui';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('✈', 0, 0);
+    ctx.restore();
   }
 
   // ---- Main render (called from both render() and animTick) ----
@@ -152,7 +543,7 @@
     });
 
     // === Launch cells ===
-    LAUNCH.forEach(function(li, p) {
+    LAUNCH.forEach(function(li) {
       var pt = gp(TK[li][0], TK[li][1]);
       ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.font = (cs * .55) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -198,14 +589,10 @@
     });
 
     // === Center triangles + hub ===
-    // Keep reach small so the home-stretch arms stay clearly OUTSIDE the endpoint —
-    // otherwise the inner-most home cell (and its plane) overlaps the triangle.
     var ccx = 7.5 * cs, ccy = 7.5 * cs, reach = cs * 0.55;
     var corners = [{x: ccx + reach, y: ccy - reach}, {x: ccx + reach, y: ccy + reach}, {x: ccx - reach, y: ccy + reach}, {x: ccx - reach, y: ccy - reach}];
     var triEdges = [[0, 1], [1, 2], [2, 3], [3, 0]];
     for (var t = 0; t < 4; t++) {
-      // Center triangle must match the home-stretch arm pointing at it:
-      // t=0 right→green(P1), t=1 bottom→blue(P2), t=2 left→yellow(P3), t=3 top→red(P0)
       var tc = (t + 1) % 4;
       var e = triEdges[t]; ctx.fillStyle = rCO[tc];
       ctx.beginPath(); ctx.moveTo(ccx, ccy); ctx.lineTo(corners[e[0]].x, corners[e[0]].y); ctx.lineTo(corners[e[1]].x, corners[e[1]].y); ctx.closePath(); ctx.fill();
@@ -214,8 +601,7 @@
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ccx, ccy, cs * .34, 0, 6.28); ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(ccx, ccy, cs * .34, 0, 6.28); ctx.stroke();
 
-    // === Home stretch cells === (drawn ON TOP of center triangles so the inner-most
-    // home cell sits on a clear colored tile, not floating inside the endpoint triangle)
+    // === Home stretch cells ===
     for (var p2 = 0; p2 < 4; p2++) {
       for (var h = 0; h < 6; h++) {
         var hc = HM[p2 * 6 + h]; homeTile(hc[0], hc[1], rCO[p2]);
@@ -226,21 +612,27 @@
         }
       }
     }
-    // Re-draw center hub on top of home cells so the finish point stays clean
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ccx, ccy, cs * .34, 0, 6.28); ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(ccx, ccy, cs * .34, 0, 6.28); ctx.stroke();
 
     // === Build position occupancy map for stacking ===
     var pR = cs * .4;
-    var posMap = {}; // key: "x,y" → [{pli, idx, pos, x, y}]
+    var posMap = {};
+
+    function isCapturedAnimated(pli, idx) {
+      for (var ci = 0; ci < anim.captures.length; ci++) {
+        if (anim.captures[ci].player === pli && anim.captures[ci].plane === idx) return true;
+      }
+      return false;
+    }
 
     for (var pli = 0; pli < s._playerCount; pli++) {
       var pd = s.players[pli]; if (!pd) continue;
       for (var i = 0; i < PP; i++) {
         var pos = pd.planes[i];
-        // Skip the plane being animated (drawn in overlay)
-        if (animState.type === 'pickup' && pli === animState.pickupPli && i === animState.pickupPlane) continue;
-        if (animState.type === 'move' && pli === animState.movePli && i === animState.movePlane) continue;
+        if (anim.pickup && pli === anim.pickup.pli && i === anim.pickup.plane) continue;
+        if (anim.mover && pli === anim.mover.player && i === anim.mover.plane) continue;
+        if (isCapturedAnimated(pli, i)) continue;
 
         var pp = getPlanePos(pli, i, pos);
         var key = Math.round(pp.x) + ',' + Math.round(pp.y);
@@ -255,41 +647,29 @@
       var stack = posMap[key];
 
       for (var si = 0; si < stack.length; si++) {
-        var p = stack[si];
-        // Compute stacking offset: stagger diagonally for N>1
+        var pl = stack[si];
         var offX = 0, offY = 0;
         if (stack.length > 1) {
           offX = (si - (stack.length - 1) / 2) * pR * 0.55;
           offY = (si - (stack.length - 1) / 2) * pR * 0.55;
         }
-        var ppX = p.x + offX;
-        var ppY = p.y + offY;
+        var ppX = pl.x + offX;
+        var ppY = pl.y + offY;
 
-        // Plane shadow
-        ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.arc(ppX + 2.5, ppY + 3.5, pR, 0, 6.28); ctx.fill();
+        drawPlaneDisc(ppX, ppY, pR, rCO[pl.pli], rCOD[pl.pli]);
 
-        // Plane body radial gradient
-        var pgr = ctx.createRadialGradient(ppX - pR * .3, ppY - pR * .3, pR * .05, ppX, ppY, pR);
-        pgr.addColorStop(0, '#fff'); pgr.addColorStop(0.5, rCO[p.pli]); pgr.addColorStop(1, rCOD[p.pli]);
-        ctx.fillStyle = pgr; ctx.strokeStyle = '#fff'; ctx.lineWidth = cs * .05;
-        ctx.beginPath(); ctx.arc(ppX, ppY, pR, 0, 6.28); ctx.fill(); ctx.stroke();
-
-        // Plane emoji
-        ctx.fillStyle = '#fff'; ctx.font = (pR * .95) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('✈', ppX, ppY);
-
-        // Selection ring (for movable pieces) — base planes only glow when dice=6
-        if (p.pli === parseInt(sessionStorage.getItem('playerIndex')) &&
-            s.hasRolled && s.currentPlayer === p.pli && p.pos !== 58 &&
-            (s.dice === 6 || p.pos !== -1)) {
+        // Selection ring (for movable pieces) — only when not mid-animation
+        if (!isBusy() && pl.pli === pi &&
+            s.hasRolled && s.currentPlayer === pl.pli && pl.pos !== 58 &&
+            (s.dice === 6 || pl.pos !== -1)) {
           ctx.strokeStyle = '#ffe24d'; ctx.lineWidth = cs * .08; ctx.setLineDash([cs * .16, cs * .1]);
           ctx.beginPath(); ctx.arc(ppX, ppY, pR + cs * .14, 0, 6.28); ctx.stroke(); ctx.setLineDash([]);
-          window._fcHb.push({x: ppX, y: ppY, r: pR + cs * .14, pi: p.pli, idx: p.idx});
+          window._fcHb.push({x: ppX, y: ppY, r: pR + cs * .14, pi: pl.pli, idx: pl.idx});
         }
       }
     }
 
-    // === "已到家" badge: finished planes sit stacked in the base centre, label them ===
+    // === "已到家" badge ===
     for (var fp = 0; fp < s._playerCount; fp++) {
       var fpd = s.players[fp]; if (!fpd) continue;
       var fin = fpd.planes.filter(function(pp2) { return pp2 >= 58; }).length;
@@ -306,29 +686,16 @@
     }
 
     // === Animation overlay: picked-up plane ===
-    if (animState.type === 'pickup') {
-      var pickupPos = s.players[animState.pickupPli] && s.players[animState.pickupPli].planes[animState.pickupPlane];
+    if (anim.pickup) {
+      var pickupPos = s.players[anim.pickup.pli] && s.players[anim.pickup.pli].planes[anim.pickup.plane];
       if (typeof pickupPos === 'number') {
-        var ap = getPlanePos(animState.pickupPli, animState.pickupPlane, pickupPos);
-        var ascale = animState.pickupScale;
+        var ap = getPlanePos(anim.pickup.pli, anim.pickup.plane, pickupPos);
+        var ascale = anim.pickup.scale;
         var ar = pR * ascale;
         var ashadowOff = 2.5 + 6 * (ascale - 1);
-
-        // Enhanced shadow for lifted piece
-        ctx.fillStyle = 'rgba(0,0,0,' + (0.28 + (ascale - 1) * 0.8) + ')';
-        ctx.beginPath(); ctx.arc(ap.x + ashadowOff, ap.y + ashadowOff + 2, ar, 0, 6.28); ctx.fill();
-
-        // Lifted body
-        var agr = ctx.createRadialGradient(ap.x - ar * .3, ap.y - ar * .4, ar * .05, ap.x, ap.y, ar);
-        agr.addColorStop(0, '#ffffff'); agr.addColorStop(0.5, rCO[animState.pickupPli]); agr.addColorStop(1, rCOD[animState.pickupPli]);
-        ctx.fillStyle = agr; ctx.strokeStyle = '#fff'; ctx.lineWidth = cs * .05;
-        ctx.beginPath(); ctx.arc(ap.x, ap.y, ar, 0, 6.28); ctx.fill(); ctx.stroke();
-
-        // Lifted emoji (slightly larger)
-        ctx.fillStyle = '#fff'; ctx.font = 'bold ' + (ar * .95) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('✈', ap.x, ap.y);
-
-        // Golden glow ring for lifted piece
+        drawPlaneDisc(ap.x, ap.y, ar, rCO[anim.pickup.pli], rCOD[anim.pickup.pli], {
+          shadowOff: ashadowOff, shadowAlpha: 0.28 + (ascale - 1) * 0.8, bold: true
+        });
         var glowR = ar + cs * .14;
         var glow = ctx.createRadialGradient(ap.x, ap.y, ar * 0.7, ap.x, ap.y, glowR);
         glow.addColorStop(0, 'rgba(255,215,0,0.5)'); glow.addColorStop(1, 'rgba(255,215,0,0)');
@@ -338,54 +705,63 @@
       }
     }
 
+    // === Animation overlay: captured planes flying back to hangar ===
+    for (var ci2 = 0; ci2 < anim.captures.length; ci2++) {
+      var cap = anim.captures[ci2];
+      drawPlaneDisc(cap.x, cap.y, pR, rCO[cap.player], rCOD[cap.player], {
+        scaleX: cap.scale, scaleY: cap.scale, rot: cap.rot, shadowOff: 4, shadowAlpha: 0.34, bold: true
+      });
+    }
+
     // === Animation overlay: moving plane ===
-    if (animState.type === 'move') {
-      var progress = animState.moveProgress;
-      var mx = animState.moveFromX + (animState.moveToX - animState.moveFromX) * progress;
-      var my = animState.moveFromY + (animState.moveToY - animState.moveFromY) * progress;
-      // Slight arc
-      var arcOff = Math.sin(progress * Math.PI) * cs * 0.22;
-      my -= arcOff;
-      var mScale = 1.0 + 0.06 * Math.sin(progress * Math.PI);
-      var mr = pR * mScale;
-      var mShadowOff = 3 + 3 * Math.sin(progress * Math.PI);
-
-      ctx.fillStyle = 'rgba(0,0,0,' + (0.28 + 0.1 * Math.sin(progress * Math.PI)) + ')';
-      ctx.beginPath(); ctx.arc(mx + mShadowOff, my + mShadowOff + 2, mr, 0, 6.28); ctx.fill();
-
-      var mgr = ctx.createRadialGradient(mx - mr * .3, my - mr * .3, mr * .05, mx, my, mr);
-      mgr.addColorStop(0, '#ffffff'); mgr.addColorStop(0.5, rCO[animState.movePli]); mgr.addColorStop(1, rCOD[animState.movePli]);
-      ctx.fillStyle = mgr; ctx.strokeStyle = '#fff'; ctx.lineWidth = cs * .05;
-      ctx.beginPath(); ctx.arc(mx, my, mr, 0, 6.28); ctx.fill(); ctx.stroke();
-
-      ctx.fillStyle = '#fff'; ctx.font = 'bold ' + (mr * .95) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('✈', mx, my);
-
-      // Trail dots behind during move
-      if (progress > 0.1 && progress < 0.9) {
-        for (var dot = 1; dot <= 2; dot++) {
-          var dt = Math.max(0, progress - 0.06 * dot);
-          var dtx = animState.moveFromX + (animState.moveToX - animState.moveFromX) * dt;
-          var dty = animState.moveFromY + (animState.moveToY - animState.moveFromY) * dt;
-          dty -= Math.sin(dt * Math.PI) * cs * 0.22;
-          ctx.fillStyle = 'rgba(255,255,255,' + (0.3 - 0.1 * dot) + ')';
-          ctx.beginPath(); ctx.arc(dtx, dty, mr * 0.4, 0, 6.28); ctx.fill();
+    if (anim.mover) {
+      var mv = anim.mover;
+      if (mv.trail && mv.trail.length) {
+        for (var ti = 0; ti < mv.trail.length; ti++) {
+          var tr = mv.trail[ti];
+          ctx.fillStyle = 'rgba(255,255,255,' + tr.alpha + ')';
+          ctx.beginPath(); ctx.arc(tr.x, tr.y, pR * 0.38, 0, 6.28); ctx.fill();
         }
       }
+      var liftBonus = Math.max(0, (mv.scaleX || 1) - 1);
+      drawPlaneDisc(mv.x, mv.y, pR, rCO[mv.player], rCOD[mv.player], {
+        scaleX: mv.scaleX,
+        scaleY: mv.scaleY,
+        shadowOff: 2.5 + liftBonus * 20,
+        shadowAlpha: 0.28 + liftBonus * 0.6,
+        bold: true
+      });
     }
 
     // === DICE display ===
     var diceEl = document.getElementById('fcDice');
     if (diceEl) {
-      var dv = s.dice;
-      if (s.hasRolled && dv) {
-        var who = s.currentPlayer, wc = rCO[who] || '#333';
-        var wn = (window.gamePlayers && window.gamePlayers[who]) ? window.gamePlayers[who].name : _t('fc_player') + (who + 1);
-        diceEl.innerHTML = dieBox(dv, wc) + '<span style="font-size:18px;font-weight:800;color:' + wc + ';">' + _tf('fc_dice_roll', wn, dv) + '</span>';
-      } else if (dv) {
-        diceEl.innerHTML = dieBox(dv, '#888') + '<span style="font-size:16px;font-weight:700;color:#888;">' + _tf('fc_last_roll', dv) + '</span>';
+      if (anim.dice) {
+        var ad = anim.dice;
+        var awc = rCO[ad.player] || '#333';
+        var awn = (window.gamePlayers && window.gamePlayers[ad.player]) ? window.gamePlayers[ad.player].name : _t('fc_player') + (ad.player + 1);
+        var stepKey = ad.rolling ? ('r' + ad.face) : ('f' + ad.face);
+        if (ad.lastRenderedStep !== stepKey) {
+          ad.lastRenderedStep = stepKey;
+          diceEl.innerHTML = dieBox(ad.face, awc) +
+            '<span style="font-size:18px;font-weight:800;color:' + awc + ';">' +
+            (ad.rolling ? (awn + ' 🎲') : _tf('fc_dice_roll', awn, ad.face)) + '</span>';
+        }
+        var boxEl = diceEl.firstElementChild;
+        if (boxEl && !isReduced()) {
+          boxEl.style.transform = 'scale(' + ad.scale.toFixed(3) + ') rotate(' + ad.rot.toFixed(1) + 'deg)';
+        }
       } else {
-        diceEl.innerHTML = '<span style="font-size:40px;opacity:.25;">🎲</span>';
+        var dv = s.dice;
+        if (s.hasRolled && dv) {
+          var who = s.currentPlayer, wc = rCO[who] || '#333';
+          var wn = (window.gamePlayers && window.gamePlayers[who]) ? window.gamePlayers[who].name : _t('fc_player') + (who + 1);
+          diceEl.innerHTML = dieBox(dv, wc) + '<span style="font-size:18px;font-weight:800;color:' + wc + ';">' + _tf('fc_dice_roll', wn, dv) + '</span>';
+        } else if (dv) {
+          diceEl.innerHTML = dieBox(dv, '#888') + '<span style="font-size:16px;font-weight:700;color:#888;">' + _tf('fc_last_roll', dv) + '</span>';
+        } else {
+          diceEl.innerHTML = '<span style="font-size:40px;opacity:.25;">🎲</span>';
+        }
       }
     }
 
@@ -418,7 +794,12 @@
       var special = /飞到对面|跳|踩|flew across|jumped|caught/.test(lr || '');
       info.innerHTML = turnTxt + (special ? '<br><span style="color:#c8a45c;font-weight:800;">' + lr + '</span>' : '');
     }
-    if (btn) btn.style.display = (my && !s.hasRolled && s.winner == null) ? '' : 'none';
+    if (btn) {
+      var canRoll = !isBusy() && my && !s.hasRolled && s.winner == null;
+      btn.style.display = '';
+      btn.disabled = !canRoll;
+      btn.style.opacity = canRoll ? '' : '0.45';
+    }
   }
 
   // ---- Renderer registration ----
@@ -438,8 +819,13 @@
       cvs = document.getElementById('fcCanvas'); ctx = cvs.getContext('2d');
 
       // Reset animation state on init (e.g. game restart)
-      stopAnimLoop();
-      prevPlanes = null;
+      stopAnim();
+      anim.queue = [];
+      clearIdle();
+      latestState = null;
+      displayState = null;
+      prevSnap = null;
+      window._fcSt = null;
 
       var rs = function() {
         var sideways = window.innerHeight < 540 && window.innerWidth > window.innerHeight;
@@ -457,47 +843,38 @@
           sideEl.style.cssText = 'display:contents;';
           if (legEl.parentNode !== wrapEl) wrapEl.insertBefore(legEl, cvs);
           var avW = window.innerWidth - (window.innerWidth > 600 ? 80 : 28);
-          var avH = window.innerHeight - 260;
-          pw = Math.min(avW, avH, 920);
+          var avH = window.innerHeight - 315;
+          pw = Math.min(avW, avH, 520);
           pw = Math.max(pw, 260);
         }
         var dpr = window.devicePixelRatio || 1; W = pw;
         cvs.width = pw * dpr; cvs.height = pw * dpr;
         cvs.style.width = pw + 'px'; cvs.style.height = pw + 'px';
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.scale(dpr, dpr);
-        if (window._fcSt) {
-          doRender(window._fcSt, parseInt(sessionStorage.getItem('playerIndex')), window._fcSt.winner);
+        var st = displayState || latestState;
+        if (st) {
+          doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
         }
       };
       rs(); if (window._fcResize) window.removeEventListener('resize', window._fcResize); window._fcResize = rs; window.addEventListener('resize', rs);
 
       document.getElementById('fcRollBtn').addEventListener('click', function() {
-        var s = window._fcSt; if (!s) return;
+        var s = latestState; if (!s || isBusy()) return;
         var pi = parseInt(sessionStorage.getItem('playerIndex'));
         if (s.currentPlayer === pi && !s.hasRolled && s.winner == null) window.makeGameMove({ action: 'roll' });
       });
 
       cvs.addEventListener('click', function(e) {
-        var s = window._fcSt; if (!s || s.winner != null) return;
+        var s = latestState; if (!s || s.winner != null) return;
         var pi = parseInt(sessionStorage.getItem('playerIndex'));
         if (s.currentPlayer !== pi || !s.hasRolled) return;
-        // Don't allow clicking during animation
-        if (animState.running) return;
+        if (isBusy() || anim.pickup) return;
         var rect = cvs.getBoundingClientRect(), mx = (e.clientX - rect.left) * W / rect.width, my = (e.clientY - rect.top) * W / rect.height;
         var hits = window._fcHb || [];
         for (var i = hits.length - 1; i >= 0; i--) {
           var h = hits[i];
           if (Math.abs(mx - h.x) < h.r + 8 && Math.abs(my - h.y) < h.r + 8 && h.pi === pi) {
-            // Start pickup animation, then send move after a short delay
-            stopAnimLoop();
-            animState.type = 'pickup';
-            animState.pickupPli = h.pi;
-            animState.pickupPlane = h.idx;
-            animState.pickupScale = 1.0;
-            animState.pickupX = h.x;
-            animState.pickupY = h.y;
-            startAnimLoop();
-
+            startPickup(h.pi, h.idx);
             setTimeout(function() {
               window.makeGameMove({ action: 'move', planeIndex: h.idx });
             }, 120);
@@ -509,54 +886,56 @@
 
     render: function(s, container, pi, wr) {
       window._fcSt = s; window._fcCnt = container;
-      if (!cvs) return;
+      if (!cvs || !s) return;
 
-      // Detect plane movement for animation. Allow detection during a 'pickup'
-      // (so the player's OWN move chains pickup→slide); only skip while a 'move'
-      // animation is already playing.
-      if (animState.type !== 'move' && prevPlanes && s.players) {
-        for (var pli = 0; pli < s._playerCount; pli++) {
-          if (!s.players[pli] || !prevPlanes[pli]) continue;
-          for (var i = 0; i < PP; i++) {
-            var oldPos = prevPlanes[pli][i];
-            var newPos = s.players[pli].planes[i];
-            if (oldPos !== newPos && oldPos !== undefined && newPos !== undefined) {
-              var fromP = getPlanePos(pli, i, oldPos);
-              var toP = getPlanePos(pli, i, newPos);
-              stopAnimLoop();
-              animState.type = 'move';
-              animState.movePli = pli;
-              animState.movePlane = i;
-              animState.moveFromX = fromP.x; animState.moveFromY = fromP.y;
-              animState.moveToX = toP.x; animState.moveToY = toP.y;
-              animState.moveProgress = 0;
-              startAnimLoop();
-              break;
-            }
-          }
-          if (animState.running) break;
-        }
+      var firstOrNewGame = !displayState || !prevSnap;
+      latestState = s;
+
+      if (firstOrNewGame) {
+        displayState = cloneState(s);
+        prevSnap = snapOf(s);
+        doRender(displayState, pi, wr);
+        return;
       }
 
-      // Save current plane positions for next comparison
-      if (s.players) {
-        prevPlanes = [];
-        for (var pj = 0; pj < s._playerCount; pj++) {
-          prevPlanes[pj] = s.players[pj] ? s.players[pj].planes.slice() : [];
+      var evs = buildEvents(s);
+      prevSnap = snapOf(s);
+
+      if (evs.length > 0) {
+        if (anim.queue.length > 16) {
+          stopAnim();
+          anim.queue = [];
+          displayState = cloneState(s);
+          doRender(displayState, pi, wr);
+          scheduleIdleFlush();
+        } else {
+          stopPickup();
+          for (var i = 0; i < evs.length; i++) anim.queue.push(evs[i]);
+          startAnim();
         }
+      } else if (isBusy()) {
+        // Keep displayState intact while queued animations play so planes never teleport.
+        return;
+      } else {
+        displayState = cloneState(s);
+        doRender(displayState, pi, wr);
       }
+    },
 
-      // If animation is running, animTick handles the re-render
-      if (animState.running) return;
-
-      doRender(s, pi, wr);
+    whenIdle: function(cb) {
+      if (typeof cb !== 'function') return;
+      if (!isBusy() && !idleTimer) {
+        cb();
+        return;
+      }
+      idleWaiters.push(cb);
     }
   });
 
   // Die face box
   function dieBox(n, color) {
     return '<span style="display:inline-flex;width:54px;height:54px;border-radius:13px;background:#fff;' +
-      'border:3px solid ' + color + ';align-items:center;justify-content:center;' +
+      'border:3px solid ' + color + ';align-items:center;justify-content:center;transition:transform 80ms ease-out;' +
       'font-size:32px;font-weight:900;color:' + color + ';box-shadow:0 3px 10px rgba(0,0,0,.15);">' + n + '</span>';
   }
 })();

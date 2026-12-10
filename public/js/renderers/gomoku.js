@@ -12,9 +12,17 @@
   var _myTurn = false;
   var _myColor = 0;
 
+  function isForbiddenCell(state, row, col) {
+    if (!state || !_myTurn || _myColor !== 0 || !Array.isArray(state.forbidden)) return false;
+    for (var i = 0; i < state.forbidden.length; i++) {
+      if (state.forbidden[i][0] === row && state.forbidden[i][1] === col) return true;
+    }
+    return false;
+  }
+
   window.gameRenderers.set('gomoku', {
     init: function(container) {
-      container.innerHTML = '<div class="gomoku-wrap" id="gomokuWrap"><canvas id="gomokuCanvas"></canvas></div>';
+      container.innerHTML = '<div class="gomoku-wrap" id="gomokuWrap"><div id="gomokuRenjuBadge" style="display:none;text-align:center;font-size:12px;font-weight:700;color:#c0392b;margin-bottom:6px;"></div><canvas id="gomokuCanvas"></canvas></div>';
       canvas = document.getElementById('gomokuCanvas');
       _prevBoard = null; _lastMove = null; _hover = null;
       resize();
@@ -39,7 +47,7 @@
         // A tap fires a compatibility mousemove before click; it must not arm the preview.
         if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
         var cell = _myTurn ? cellAt(e) : null;
-        if (cell && _lastState && _lastState.board[cell.row][cell.col] !== null) cell = null;
+        if (cell && _lastState && (_lastState.board[cell.row][cell.col] !== null || isForbiddenCell(_lastState, cell.row, cell.col))) cell = null;
         var changed = (cell && (!_hover || _hover.row !== cell.row || _hover.col !== cell.col)) || (!cell && _hover);
         _hover = cell;
         if (changed && _lastState) draw(_lastState);
@@ -70,6 +78,12 @@
       _myTurn = state.winner === null && state.currentPlayer === playerIndex;
       _myColor = playerIndex;
       if (!_myTurn || boardChanged) _hover = null;
+      var rBadge = document.getElementById('gomokuRenjuBadge');
+      if (rBadge) {
+        var renjuOn = !!(state._options && (state._options.renju === true || state._options.renju === 'true'));
+        rBadge.style.display = renjuOn ? '' : 'none';
+        if (renjuOn) rBadge.textContent = typeof _t === 'function' ? _t('gk_renju_badge') : '禁手已开';
+      }
       _lastState = state;
       if (_anim && !(window.Motion && window.Motion.reduced())) animate(); else { _anim = null; draw(state); }
     }
@@ -221,8 +235,30 @@
       }
     }
 
-    if (_hover && state.board[_hover.row][_hover.col] === null) {
+    if (_hover && state.board[_hover.row][_hover.col] === null && !isForbiddenCell(state, _hover.row, _hover.col)) {
       stone(padding + _hover.col * cellSize, padding + _hover.row * cellSize, baseR, _myColor === 0, 0.35);
+    }
+
+    if (_myTurn && _myColor === 0 && Array.isArray(state.forbidden) && state.forbidden.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(214, 48, 49, 0.58)';
+      ctx.lineWidth = Math.max(1.5, cellSize * 0.08);
+      ctx.lineCap = 'round';
+      var half = cellSize * 0.2;
+      for (var fi = 0; fi < state.forbidden.length; fi++) {
+        var fp = state.forbidden[fi];
+        var fr = fp[0], fc = fp[1];
+        if (!state.board[fr] || state.board[fr][fc] !== null) continue;
+        var fx = padding + fc * cellSize;
+        var fy = padding + fr * cellSize;
+        ctx.beginPath();
+        ctx.moveTo(fx - half, fy - half);
+        ctx.lineTo(fx + half, fy + half);
+        ctx.moveTo(fx + half, fy - half);
+        ctx.lineTo(fx - half, fy + half);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     var line = state.winner !== null && state.winner !== undefined && state.winner >= 0 ? findWinLine(state.board, state.winner) : null;

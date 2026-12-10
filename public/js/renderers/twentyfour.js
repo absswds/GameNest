@@ -10,6 +10,7 @@
 
   window.gameRenderers = window.gameRenderers || new Map();
 
+  var _tokens = []; // [{ type: 'num', idx, val } | { type: 'op', ch }]
   var _expr = '';
   var _usedNums = [];
   var _lastState = null;
@@ -92,6 +93,7 @@
 
   window.gameRenderers.set('twentyfour', {
     init: function(container) {
+      _tokens = [];
       _expr = '';
       _usedNums = [];
       _container = container;
@@ -114,9 +116,9 @@
             '<button class="tf-op" onclick="window._tfPushOp(\')\')">)</button>' +
           '</div>' +
           '<div class="tf-actions">' +
-            '<button class="btn btn-outline btn-sm" onclick="window._tfUndo()">' + t('tf_undo') + '</button>' +
-            '<button class="btn btn-outline btn-sm" onclick="window._tfClear()">' + t('tf_clear') + '</button>' +
-            '<button class="btn btn-primary btn-sm" onclick="window._tfSubmit()">' + t('tf_submit') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="tfUndoBtn" onclick="window._tfUndo()">' + t('tf_undo') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="tfClearBtn" onclick="window._tfClear()">' + t('tf_clear') + '</button>' +
+            '<button class="btn btn-primary btn-sm" id="tfSubmitBtn" onclick="window._tfSubmit()">' + t('tf_submit') + '</button>' +
             '<button class="btn btn-outline btn-sm" id="tfHintBtn" onclick="window._tfHint()">' + t('tf_hint') + '</button>' +
           '</div>' +
           '<div class="tf-hint" id="tfHint"></div>' +
@@ -134,12 +136,37 @@
       window._gameErrorHandler = function(message) {
         var errEl = document.getElementById('tfError');
         if (!errEl) return;
-        errEl.textContent = '❌ ' + message;
+        var preview = evalTokens(_tokens);
+        var suffix = preview !== null ? ' (= ' + formatEvalNum(preview) + ')' : '';
+        errEl.textContent = '❌ ' + message + suffix;
         errEl.style.display = '';
         clearTimeout(errEl._timer);
         errEl._timer = setTimeout(function() { errEl.style.display = 'none'; }, 4000);
         return true; // shown in the board: no generic toast
       };
+
+      if (window._tfKeydown) document.removeEventListener('keydown', window._tfKeydown);
+      window._tfKeydown = function(e) {
+        if (!document.getElementById('tfNums')) return;
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
+        if (_lastState && _lastState.phase !== 'playing') return;
+        var k = e.key;
+        if (k === 'Backspace') { e.preventDefault(); window._tfUndo(); return; }
+        if (k === 'Escape') { e.preventDefault(); window._tfClear(); return; }
+        if (k === 'Enter') { e.preventDefault(); window._tfSubmit(); return; }
+        if ('+-*/()'.indexOf(k) >= 0) { e.preventDefault(); window._tfPushOp(k); return; }
+        if (/^[0-9]$/.test(k) && _lastState && Array.isArray(_lastState.numbers)) {
+          var nums = _lastState.numbers;
+          for (var i = 0; i < nums.length; i++) {
+            if (_usedNums.indexOf(i) < 0 && String(nums[i]) === k) {
+              e.preventDefault();
+              pushNumToken(i, nums[i]);
+              return;
+            }
+          }
+        }
+      };
+      document.addEventListener('keydown', window._tfKeydown);
     },
 
     render: function(state, container, playerIndex, winner) {
@@ -157,6 +184,7 @@
       var numsKey = JSON.stringify(state.numbers);
       if (numsDiv && numsDiv.dataset.rendered !== numsKey) {
         numsDiv.dataset.rendered = numsKey;
+        _tokens = [];
         _expr = '';
         _usedNums = [];
         var errClear = document.getElementById('tfError');
@@ -169,30 +197,33 @@
         numsDiv.innerHTML = '';
         for (var i = 0; i < state.numbers.length; i++) {
           (function(idx) {
-            var btn = document.createElement('div');
+            var btn = document.createElement('button');
+            btn.type = 'button';
             btn.className = 'tf-num ' + _numColors[idx];
             btn.textContent = state.numbers[idx];
             btn.addEventListener('click', function() {
-              _expr += state.numbers[idx];
-              _usedNums.push(idx);
-              updateDisplay();
+              pushNumToken(idx, state.numbers[idx]);
             });
             numsDiv.appendChild(btn);
           })(i);
         }
       }
 
-      // Mark numbers as used
+      var roundSolved = state.phase !== 'playing' || !!(state.playerSubmissions && state.playerSubmissions[playerIndex] && state.playerSubmissions[playerIndex].correct);
       if (numsDiv) {
         var children = numsDiv.children;
         for (var j = 0; j < children.length; j++) {
           var isUsed = _usedNums.indexOf(j) >= 0;
           children[j].className = 'tf-num ' + _numColors[j] + (isUsed ? ' used' : '');
+          children[j].disabled = isUsed || roundSolved;
         }
       }
+      var opBtns = container.querySelectorAll('.tf-op');
+      for (var oi = 0; oi < opBtns.length; oi++) opBtns[oi].disabled = roundSolved;
+      var hintBtnEl = document.getElementById('tfHintBtn');
+      if (hintBtnEl && roundSolved) hintBtnEl.disabled = true;
 
-      // Drop the previous round's leftover expression once the round is over
-      if (state.phase === 'round_end' || state.phase === 'over') { _expr = ''; _usedNums = []; }
+      if (state.phase === 'round_end' || state.phase === 'over') { _tokens = []; _expr = ''; _usedNums = []; }
       updateDisplay();
       fitSides(container);
 
@@ -368,37 +399,97 @@
         '<li>' + t('tf_side_tip_1') + '</li><li>' + t('tf_side_tip_2') + '</li><li>' + t('tf_side_tip_3') + '</li></ol></div>';
   }
 
+  function syncFromTokens() {
+    _expr = '';
+    _usedNums = [];
+    for (var i = 0; i < _tokens.length; i++) {
+      var tk = _tokens[i];
+      if (tk.type === 'num') {
+        _expr += String(tk.val);
+        _usedNums.push(tk.idx);
+      } else {
+        _expr += tk.ch === '*' ? '×' : tk.ch === '/' ? '÷' : tk.ch;
+      }
+    }
+  }
+
+  function formatEvalNum(v) {
+    if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+    return String(Math.round(v * 100) / 100);
+  }
+
+  function evalTokens(tokens) {
+    if (!tokens || tokens.length === 0) return null;
+    var raw = '';
+    for (var i = 0; i < tokens.length; i++) {
+      raw += tokens[i].type === 'num' ? String(tokens[i].val) : tokens[i].ch;
+    }
+    if (!/^[0-9+\-*/().\s]+$/.test(raw)) return null;
+    try {
+      var val = Function('"use strict"; return (' + raw + ');')();
+      return (typeof val === 'number' && isFinite(val)) ? val : null;
+    } catch (e) { return null; }
+  }
+
+  function pushNumToken(idx, val) {
+    if (_usedNums.indexOf(idx) >= 0) return;
+    if (_tokens.length > 0 && _tokens[_tokens.length - 1].type === 'num') return;
+    _tokens.push({ type: 'num', idx: idx, val: val });
+    syncFromTokens();
+    updateDisplay();
+  }
+
   function updateDisplay() {
     var el = document.getElementById('tfExpr');
-    if (el) el.textContent = _expr || t('tf_expr_placeholder');
+    if (el) {
+      if (_expr) {
+        var pv = evalTokens(_tokens);
+        el.textContent = _expr + (pv !== null ? ('  = ' + formatEvalNum(pv)) : '');
+      } else {
+        el.textContent = t('tf_expr_placeholder');
+      }
+    }
+    var numsDiv = document.getElementById('tfNums');
+    var roundSolved = !!(_lastState && (_lastState.phase !== 'playing' || (_lastState.playerSubmissions && _lastState.playerSubmissions[_playerIndex] && _lastState.playerSubmissions[_playerIndex].correct)));
+    if (numsDiv) {
+      var children = numsDiv.children;
+      for (var j = 0; j < children.length; j++) {
+        var isUsed = _usedNums.indexOf(j) >= 0;
+        children[j].className = 'tf-num ' + _numColors[j] + (isUsed ? ' used' : '');
+        children[j].disabled = isUsed || roundSolved;
+      }
+    }
+    var subBtn = document.getElementById('tfSubmitBtn');
+    if (subBtn) subBtn.disabled = roundSolved || _tokens.length === 0;
+    var undoBtn = document.getElementById('tfUndoBtn');
+    if (undoBtn) undoBtn.disabled = roundSolved || _tokens.length === 0;
+    var clrBtn = document.getElementById('tfClearBtn');
+    if (clrBtn) clrBtn.disabled = roundSolved || _tokens.length === 0;
   }
 
   window._tfPushOp = function(op) {
-    _expr += op === '*' ? '×' : op === '/' ? '÷' : op;
+    _tokens.push({ type: 'op', ch: op });
+    syncFromTokens();
     updateDisplay();
   };
 
   window._tfUndo = function() {
-    if (_expr.length > 0) {
-      var ch = _expr.charAt(_expr.length - 1);
-      _expr = _expr.slice(0, -1);
-      if (/\d/.test(ch) && _usedNums.length > 0) _usedNums.pop();
+    if (_tokens.length > 0) {
+      _tokens.pop();
+      syncFromTokens();
       updateDisplay();
     }
   };
 
   window._tfClear = function() {
-    _expr = '';
-    _usedNums = [];
+    _tokens = [];
+    syncFromTokens();
     updateDisplay();
   };
 
   window._tfSubmit = function() {
     if (!_expr.trim()) { showToast(t('tf_enter_expr')); return; }
     var realExpr = _expr.replace(/×/g, '*').replace(/÷/g, '/');
-    _expr = '';
-    _usedNums = [];
-    updateDisplay();
     window.makeGameMove({ expression: realExpr });
   };
 

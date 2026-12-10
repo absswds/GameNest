@@ -221,6 +221,7 @@ module.exports = {
   'gk_invalid_position': 'Invalid position',
   'gk_out_of_bounds': 'Out of board range',
   'gk_position_occupied': 'Position occupied',
+  'gk_forbidden': 'Forbidden move for Black (double three, double four or overline)',
 
   // Go 9x9 (go_)
   'go_out_of_bounds': 'Out of bounds',
@@ -288,6 +289,7 @@ module.exports = {
   'uno_must_draw_or_play': 'Must draw or play +2/+4 stack',
   'uno_cannot_play_card': 'Cannot play this card',
   'uno_invalid_color': 'Invalid color',
+  'uno_need_swap_target': 'Choose another player to swap hands with',
 
   // Tic Tac Toe (ttt_)
   'ttt_invalid_cell': 'Invalid cell position',
@@ -422,4 +424,15 @@ module.exports = {
   'pool_place_d': 'Cue ball must be placed inside the D semicircle',
   'pool_nominate_required': 'Please nominate a colour ball first',
   'pool_invalid_nominate': 'Invalid or unavailable nominated colour ball',
+
+  // Guandan (gd_)
+  'gd_click_next_round': 'Click Next Round to continue',
+  'gd_invalid_format': 'Invalid move format',
+  'gd_must_lead': 'You must lead this trick',
+  'gd_card_not_in_hand': 'Card not in hand',
+  'gd_invalid_play': 'Invalid card combination',
+  'gd_doesnt_beat': 'Does not beat the table play',
+  'gd_invalid_return': 'Please choose a card to return',
+  'gd_return_too_high': 'Returned card must be rank 10 or lower',
+  'gd_already_returned': 'You have already returned a tribute card',
 };

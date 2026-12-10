@@ -436,7 +436,7 @@ button, input { font-family: inherit; font-size: inherit; }
   flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 6px;
   padding: 10px 8px; border-radius: var(--radius-sm);
   font-size: 14px; font-weight: 600;
-  background: var(--bg); transition: all 0.25s;
+  background: var(--bg); transition: background-color 0.25s, border-color 0.25s, transform 0.25s, box-shadow 0.25s;
   border: 1px solid transparent;
   min-width: 0; /* 允许收缩，名字超长才能省略号，否则会换行竖排 */
   white-space: nowrap;
@@ -469,10 +469,17 @@ button, input { font-family: inherit; font-size: inherit; }
   border-radius: 50%;
 }
 
-.player-tag.p1 .dot { background: var(--text); }
-.player-tag.p2 .dot { background: var(--accent); }
-.player-tag.p3 .dot { background: #d4695a; }
-.player-tag.p4 .dot { background: #5a9e6f; }
+.player-tag.p0 .dot { background: var(--text); }
+.player-tag.p1 .dot { background: var(--accent); }
+.player-tag.p2 .dot { background: #d4695a; }
+.player-tag.p3 .dot { background: #5a9e6f; }
+.player-tag.p0.stone-black .dot { background: #1c1b19; border: 1px solid rgba(255,255,255,0.28); }
+.player-tag.p1.stone-white .dot { background: #f8f7f4; border: 1px solid #999; }
+.player-tag.team-a { border-color: rgba(58, 123, 213, 0.35); }
+.player-tag.team-b { border-color: rgba(212, 105, 90, 0.35); }
+.player-team-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 2px; }
+.player-team-badge.team-a { background: rgba(58, 123, 213, 0.14); color: #2b6cb0; }
+.player-team-badge.team-b { background: rgba(212, 105, 90, 0.14); color: #c0392b; }
 
 .vs-text {
   font-size: 13px; font-weight: 700;
@@ -485,7 +492,8 @@ button, input { font-family: inherit; font-size: inherit; }
   transition: color 0.3s;
 }
 
-.game-status.my-turn { color: var(--accent); animation: fadeIn 0.3s ease; }
+.game-status.my-turn { color: #9a6e1c; animation: fadeIn 0.3s ease; }
+[data-theme="dark"] .game-status.my-turn { color: var(--accent); }
 .game-status.winner { color: var(--success); }
 .game-status.draw { color: var(--text-muted); }
 
@@ -545,9 +553,37 @@ button, input { font-family: inherit; font-size: inherit; }
   width: 100%;
 }
 
-/* ====== Toast ====== */
+/* ====== Toast & Notify Bar ====== */
+.notify-bar {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translate(-50%, -12px);
+  max-width: min(460px, calc(100vw - 24px));
+  background: var(--surface, #fff);
+  color: var(--text, #1c1b19);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 10px 20px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  z-index: 105;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  box-shadow: var(--shadow-lg);
+}
+.notify-bar.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+body.gn-fs .notify-bar {
+  top: 14px;
+}
+
 .toast {
-  position: fixed; top: 20px; left: 50%; transform: translateX(-50%) translateY(-8px);
+  position: fixed; top: 66px; left: 50%; transform: translateX(-50%) translateY(-8px);
   background: var(--text); color: #fff;
   padding: 12px 24px; border-radius: 30px;
   font-size: 14px; font-weight: 600;
@@ -555,6 +591,7 @@ button, input { font-family: inherit; font-size: inherit; }
   opacity: 0; transition: opacity 0.25s, transform 0.25s;
   box-shadow: var(--shadow-lg);
 }
+body.gn-fs .toast { top: 16px; }
 
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -1890,8 +1927,12 @@ button.ui-opt-summary:focus-visible {
 
 .mono-trade-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.mono-trade-grid > div {
+  min-width: 0;
+  overflow: hidden;
 }
 @media (max-width: 480px) {
   .mono-trade-grid { grid-template-columns: 1fr; }
@@ -3205,6 +3246,7 @@ body.lobby-page .quick-create-btn:active {
 }
 
 body.lobby-page .toast {
+  top: auto;
   bottom: calc(78px + var(--safe-bottom));
   background: var(--lb-text);
   color: var(--lb-bg);
@@ -3371,6 +3413,45 @@ body.lobby-page .toast {
   .lb-card-img.is-loaded {
     transform: none;
   }
+
+  .btn-primary:hover::after,
+  .waiting-slot.empty,
+  .overlay-card .result.win-text,
+  .uno-opponent.active-turn,
+  .ek-opp.active,
+  .sg-hp.low i.on,
+  .sg-seat.turn,
+  .sg-lines .hit,
+  .sg-lines .aim,
+  .ww.night::after,
+  .ww-timer.urgent i,
+  .ww-seat.pickable .ww-av,
+  .ww-seat.sel .ww-av::before,
+  .ww-seat.speaking .ww-av::after,
+  .ww-live i,
+  .ddz-fs-alarm,
+  .qr-timer-fill.is-urgent,
+  .qr-timer-text.is-urgent {
+    animation: none !important;
+  }
+}
+
+/* Tabular numerals for live counters, chips, cash, and scores */
+.game-status,
+#mono-legend,
+#mono-panel,
+.tx-fs-chips,
+.bj-chips,
+.qr-score,
+.tf-expr,
+.pdk-score-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.btn.is-copied {
+  background: var(--success, #2f855a) !important;
+  border-color: var(--success, #2f855a) !important;
+  color: #fff !important;
 }
 
 /* ====== Fullscreen Landscape Mode (pool, mahjong) ====== */

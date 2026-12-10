@@ -157,19 +157,84 @@ exports.handleMove = function (data, state, playerIndex) {
   }
 
   if (action === 'reveal') {
-    if (state.revealed[playerIndex][row][col]) return 'ms_already_revealed';
     if (state.flagged[playerIndex][row][col]) return 'ms_flagged';
 
-    // Standard rule: each player's very first reveal is never a mine.
     const mines = state.mines[playerIndex];
-    if (mines[row][col] && !state.revealed[playerIndex].some(rw => rw.some(Boolean))) {
-      mines[row][col] = false;
-      const free = [];
-      for (let r = 0; r < state.rows; r++) for (let c = 0; c < state.cols; c++) {
-        if (!mines[r][c] && !(r === row && c === col)) free.push([r, c]);
+
+    // Chording: clicking an already-revealed number cell whose adjacent flag count matches
+    // its number reveals all unflagged neighbors; otherwise silently ignore (no toast spam).
+    if (state.revealed[playerIndex][row][col]) {
+      const adj = countAdjacent(mines, row, col, state.rows, state.cols);
+      if (adj <= 0) return null;
+      let flagCount = 0;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = row + dr, nc = col + dc;
+          if (nr >= 0 && nr < state.rows && nc >= 0 && nc < state.cols && state.flagged[playerIndex][nr][nc]) {
+            flagCount++;
+          }
+        }
       }
-      const [mr, mc] = free[Math.floor(Math.random() * free.length)];
-      mines[mr][mc] = true;
+      if (flagCount !== adj) return null;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = row + dr, nc = col + dc;
+          if (nr < 0 || nr >= state.rows || nc < 0 || nc >= state.cols) continue;
+          if (state.revealed[playerIndex][nr][nc] || state.flagged[playerIndex][nr][nc]) continue;
+          if (mines[nr][nc]) {
+            state.revealed[playerIndex][nr][nc] = true;
+            state.deadByCell[playerIndex] = { r: nr, c: nc };
+            state.alive[playerIndex] = false;
+            const aliveCount = state.alive.filter(Boolean).length;
+            if (aliveCount === 1) {
+              state.winner = state.alive.indexOf(true);
+            } else if (aliveCount === 0) {
+              if (state.alive.length === 1) {
+                state.winner = -2;
+              } else {
+                const best = Math.max(...state.cellsRevealed);
+                const top = [];
+                state.cellsRevealed.forEach((n, i) => { if (n === best) top.push(i); });
+                state.winner = top.length === 1 ? top[0] : -1;
+              }
+            }
+            return null;
+          }
+          state.cellsRevealed[playerIndex] += floodReveal(state.revealed[playerIndex], mines, nr, nc, state.rows, state.cols);
+        }
+      }
+      if (state.cellsRevealed[playerIndex] >= state.safeCells) {
+        state.winner = playerIndex;
+      }
+      return null;
+    }
+
+    // Standard rule: each player's very first reveal is safe (prefer a 0-cascade 3x3 safe zone).
+    if (!state.revealed[playerIndex].some(rw => rw.some(Boolean))) {
+      const canClear3x3 = (state.rows * state.cols - state.mineCount) >= 9;
+      const inSafeZone = (r, c) => canClear3x3
+        ? (Math.abs(r - row) <= 1 && Math.abs(c - col) <= 1)
+        : (r === row && c === col);
+      const toMove = [];
+      const free = [];
+      for (let r = 0; r < state.rows; r++) {
+        for (let c = 0; c < state.cols; c++) {
+          if (inSafeZone(r, c)) {
+            if (mines[r][c]) toMove.push([r, c]);
+          } else if (!mines[r][c]) {
+            free.push([r, c]);
+          }
+        }
+      }
+      for (const [mr, mc] of toMove) {
+        if (!free.length) break;
+        const pick = Math.floor(Math.random() * free.length);
+        const [fr, fc] = free.splice(pick, 1)[0];
+        mines[mr][mc] = false;
+        mines[fr][fc] = true;
+      }
     }
 
     if (mines[row][col]) {
