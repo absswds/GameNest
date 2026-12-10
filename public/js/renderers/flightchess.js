@@ -125,7 +125,7 @@
     anim.pickup = { pli: pli, plane: planeIdx, scale: 1.0, start: performance.now() };
     function pTick(now) {
       if (!anim.pickup) return;
-      var t = Math.min((now - anim.pickup.start) / 140, 1);
+      var t = Math.min(Math.max(0, now - anim.pickup.start) / 140, 1);
       t = 1 - Math.pow(1 - t, 3);
       anim.pickup.scale = 1.0 + 0.2 * t;
       var st = displayState || latestState;
@@ -228,12 +228,12 @@
       anim.mover.scaleX = popScale;
       anim.mover.scaleY = popScale;
     } else if (ev.type === 'walk') {
-      var hops = ev.path.length - 1;
-      var fp = p * hops;
-      var seg = Math.min(Math.floor(fp), hops - 1);
-      var lt = fp - seg;
+      var hops = Math.max(1, ev.path.length - 1);
+      var fp = Math.max(0, Math.min(p, 1)) * hops;
+      var seg = Math.max(0, Math.min(Math.floor(fp), hops - 1));
+      var lt = Math.max(0, Math.min(fp - seg, 1));
       var wa = getPlanePos(ev.player, ev.plane, ev.path[seg]);
-      var wb = getPlanePos(ev.player, ev.plane, ev.path[seg + 1]);
+      var wb = getPlanePos(ev.player, ev.plane, ev.path[Math.min(seg + 1, ev.path.length - 1)]);
       var arc = Math.sin(lt * Math.PI) * cs * 0.28;
       var hopScale = 1.0 + 0.14 * Math.sin(lt * Math.PI);
       anim.mover.x = wa.x + (wb.x - wa.x) * lt;
@@ -370,21 +370,31 @@
       beginEvent(anim.cur);
     }
 
-    var ev = anim.cur;
-    var elapsed = now - ev.startTime;
-    var p = ev.dur > 0 ? Math.min(elapsed / ev.dur, 1) : 1;
-    updateEvent(ev, p);
+    try {
+      var ev = anim.cur;
+      var elapsed = Math.max(0, now - ev.startTime);
+      var p = ev.dur > 0 ? Math.max(0, Math.min(elapsed / ev.dur, 1)) : 1;
+      updateEvent(ev, p);
 
-    var st = displayState || latestState;
-    if (st) {
-      doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
-    }
+      var st = displayState || latestState;
+      if (st) {
+        doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+      }
 
-    if (p >= 1) {
-      finishEvent(ev);
-      anim.cur = null;
+      if (p >= 1) {
+        finishEvent(ev);
+        anim.cur = null;
+      }
+      anim.rafId = requestAnimationFrame(animTick);
+    } catch (err) {
+      stopAnim();
+      anim.queue = [];
+      displayState = cloneState(latestState);
+      if (displayState) {
+        doRender(displayState, parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
+      }
+      scheduleIdleFlush();
     }
-    anim.rafId = requestAnimationFrame(animTick);
   }
 
   function buildEvents(s) {
@@ -460,6 +470,7 @@
   // ---- Get pixel position for a plane ----
   function getPlanePos(pli, i, pos) {
     var cs = cellSize();
+    if (typeof pos !== 'number' || !isFinite(pos)) pos = -1;
     if (pos === -1) {
       var bc2 = BS[pli];
       return { x: bc2.c * cs + 6 * cs * (.22 + (i % 2) * .56),
@@ -473,8 +484,9 @@
       var hp2 = gp(hc2[0], hc2[1]);
       return { x: hp2.x, y: hp2.y };
     } else {
-      var ab = (pli * 13 + pos) % 52;
-      var tp = gp(TK[ab][0], TK[ab][1]);
+      var ab = ((pli * 13 + Math.floor(pos)) % 52 + 52) % 52;
+      var cell = TK[ab] || TK[0];
+      var tp = gp(cell[0], cell[1]);
       return { x: tp.x, y: tp.y };
     }
   }
@@ -782,7 +794,12 @@
       var special = /飞到对面|跳|踩|flew across|jumped|caught/.test(lr || '');
       info.innerHTML = turnTxt + (special ? '<br><span style="color:#c8a45c;font-weight:800;">' + lr + '</span>' : '');
     }
-    if (btn) btn.style.display = (!isBusy() && my && !s.hasRolled && s.winner == null) ? '' : 'none';
+    if (btn) {
+      var canRoll = !isBusy() && my && !s.hasRolled && s.winner == null;
+      btn.style.display = '';
+      btn.disabled = !canRoll;
+      btn.style.opacity = canRoll ? '' : '0.45';
+    }
   }
 
   // ---- Renderer registration ----
@@ -826,8 +843,8 @@
           sideEl.style.cssText = 'display:contents;';
           if (legEl.parentNode !== wrapEl) wrapEl.insertBefore(legEl, cvs);
           var avW = window.innerWidth - (window.innerWidth > 600 ? 80 : 28);
-          var avH = window.innerHeight - 260;
-          pw = Math.min(avW, avH, 920);
+          var avH = window.innerHeight - 315;
+          pw = Math.min(avW, avH, 520);
           pw = Math.max(pw, 260);
         }
         var dpr = window.devicePixelRatio || 1; W = pw;

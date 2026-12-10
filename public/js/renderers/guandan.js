@@ -373,7 +373,7 @@
           '<span>' + escHtml(_t('gd_you')) + ' · ' + escHtml(_tf('gd_cards_n', hand.length)) + '</span>' +
           statusParts.join('') +
         '</div>' +
-        '<button type="button" class="btn btn-xs btn-outline" style="padding:3px 10px;font-size:11px;min-height:26px;" onclick="window._gdToggleSort()">' + escHtml(sortLabel) + '</button>';
+        '<button type="button" class="btn btn-xs btn-outline" style="padding:4px 10px;font-size:11px;min-height:32px;" onclick="window._gdToggleSort()">' + escHtml(sortLabel) + '</button>';
     },
 
     renderHand: function (s, selfIdx, winner) {
@@ -446,7 +446,9 @@
         }
       } else if (s.phase === 'playing' && s.currentPlayer === selfIdx && winner == null) {
         var isFree = !s.lastPlay || s.lastPlay.player === selfIdx;
-        html += '<button class="btn btn-sm btn-primary" onclick="window._gdPlay()">' + escHtml(_t('gd_play')) + '</button>';
+        var selCards = getSelectedCards(s, selfIdx);
+        var canPlay = selCards.length > 0 && getCandidateInterpretations(s, selCards).length > 0;
+        html += '<button id="gdPlayBtn" class="btn btn-sm btn-primary" ' + (canPlay ? '' : 'disabled style="opacity:0.45;" ') + 'onclick="window._gdPlay()">' + escHtml(_t('gd_play')) + '</button>';
         html += '<button class="btn btn-sm btn-outline" onclick="window._gdHint()">💡 ' + escHtml(_t('gd_hint')) + '</button>';
         if (!isFree) {
           html += '<button class="btn btn-sm btn-outline" onclick="window._gdPass()">' + escHtml(_t('gd_pass')) + '</button>';
@@ -584,12 +586,14 @@
 
   function updateHintBanner(state, selfIdx) {
     var hintEl = document.getElementById('gdHint');
+    var playBtn = document.getElementById('gdPlayBtn');
     if (!hintEl || !P || !state || !state.hands) return;
     var cards = getSelectedCards(state, selfIdx);
     if (!cards.length || (state.phase !== 'playing' && state.phase !== 'returnTribute')) {
       hintEl.style.visibility = 'hidden';
       _asIndex = 0;
       _asKey = '';
+      if (playBtn) { playBtn.disabled = true; playBtn.style.opacity = '0.45'; }
       return;
     }
 
@@ -617,6 +621,10 @@
     var isFree = !state.lastPlay || state.lastPlay.player === selfIdx;
     var cands = getCandidateInterpretations(state, cards);
     hintEl.style.visibility = 'visible';
+    if (playBtn) {
+      playBtn.disabled = !cands.length;
+      playBtn.style.opacity = cands.length ? '' : '0.45';
+    }
     if (!cands.length) {
       var anyAll = !isFree && P.detectAll(cards, lv);
       if (anyAll && anyAll.length) {

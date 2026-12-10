@@ -74,7 +74,7 @@
       var fit = window.boardFit && _cont ? window.boardFit(_cont) : { h: window.innerHeight - 110 };
       W = Math.max(200, Math.min(fit.h - 8, 680));
     } else {
-      W = Math.max(300, Math.min(window.innerWidth - 12, window.innerHeight - 200, 680));
+      W = Math.max(280, Math.min(window.innerWidth - 12, window.innerHeight - 310, 510));
     }
     if (wrapEl) {
       // phone held sideways: board on the left, controls in a narrow column on the right
@@ -658,7 +658,7 @@
         { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }
       ], { duration: reduced ? 160 : 250, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
     }
-    holdTimer = setTimeout(closeOut, reduced ? 850 : 950);
+    holdTimer = setTimeout(closeOut, reduced ? 550 : 650);
   }
 
   // ---------- 动画运行 ----------
@@ -704,7 +704,7 @@
     }
 
     var ev = anim.cur;
-    var elapsed = now - ev.startTime;
+    var elapsed = Math.max(0, now - ev.startTime);
     var p;
     if (ev.manualDone) {
       p = (ev.done || (ev.maxDur && elapsed >= ev.maxDur)) ? 1 : 0;
@@ -842,7 +842,7 @@
     if (rolled && st.dice && st.dice[0]) {
       evs.push({ type: 'dice', dur: isReduced() ? 150 : 1100, final: [st.dice[0], st.dice[1]] });
       // Hold on the result so the total can be read before the token starts walking.
-      evs.push({ type: 'wait', dur: isReduced() ? 120 : 650 });
+      evs.push({ type: 'wait', dur: isReduced() ? 80 : 260 });
     }
 
     var movesChanged = moves.length > 0 && curMovesSig !== (prevSnap && prevSnap.movesSig);
@@ -856,7 +856,7 @@
     }
 
     function pushMoveEv(mv) {
-      evs.push({ type: 'move', player: mv.player, from: mv.from, to: mv.to, steps: mv.steps, kind: mv.kind, passedGo: mv.passedGo, dur: 600 });
+      evs.push({ type: 'move', player: mv.player, from: mv.from, to: mv.to, steps: mv.steps, kind: mv.kind, passedGo: mv.passedGo, dur: 380 });
     }
     function pushCardEv() {
       var cText = cardTextOf(st.lastCard);
@@ -870,8 +870,8 @@
       evs.push({
         type: 'card',
         manualDone: true,
-        maxDur: 2800,
-        dur: 2350,
+        maxDur: 1650,
+        dur: 1400,
         who: who,
         cardText: cText,
         effBadge: effBadge,
@@ -885,8 +885,8 @@
       evs.push({
         type: 'popcard',
         manualDone: true,
-        maxDur: 1800,
-        dur: 1400,
+        maxDur: 1100,
+        dur: 900,
         icon: '🚔',
         title: txt,
         tone: 'warn',
@@ -1071,6 +1071,9 @@
     var pi = playerIndex;
     var board = st.board || [];
     var isMyTurn = st.currentPlayer === pi && (winnerIdx === null || winnerIdx === undefined);
+    if (isMyTurn && anim.queue.length === 0 && !anim.cur && anim.running) {
+      anim.running = false;
+    }
     var animating = anim.running;
     var cash = (st.cash && st.cash[pi] !== undefined) ? st.cash[pi] : 0;
     var effectBanner = buildCardEffectBanner(st, pi);
@@ -1207,7 +1210,11 @@
     var closeCross = document.createElement('span');
     closeCross.style.cssText = 'cursor:pointer;font-size:18px;color:#888;';
     closeCross.textContent = '✕';
-    closeCross.onclick = function() { modal.remove(); };
+    function closeTradeModal() {
+      if (window.Motion && Motion.hideModal) Motion.hideModal(modal, function() { modal.remove(); });
+      else modal.remove();
+    }
+    closeCross.onclick = closeTradeModal;
     header.appendChild(closeCross);
     box.appendChild(header);
 
@@ -1340,7 +1347,7 @@
     renderTradeColumns();
 
     var footer = document.createElement('div');
-    footer.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:8px;';
+    footer.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:nowrap;';
     addBtn(footer, _t('mp_trade_send'), 'btn-primary', function() {
       var targetIdx = parseInt(select.value, 10);
       var offerCash = offerSlider ? offerSlider.getValue() : 0;
@@ -1367,9 +1374,9 @@
         requestCash: requestCash,
         requestProps: requestProps,
       });
-      modal.remove();
+      closeTradeModal();
     });
-    addBtn(footer, _t('mp_trade_close'), '', function() { modal.remove(); });
+    addBtn(footer, _t('mp_trade_close'), '', closeTradeModal);
     box.appendChild(footer);
 
     modal.appendChild(box);
@@ -1398,6 +1405,8 @@
     var b = document.createElement('button');
     b.className = 'btn ' + (cls || '');
     b.textContent = text;
+    b.style.whiteSpace = 'nowrap';
+    b.style.flexShrink = '0';
     if (fontSize) b.style.fontSize = fontSize;
     b.onclick = onclick;
     panel.appendChild(b);

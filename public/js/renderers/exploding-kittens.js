@@ -27,6 +27,7 @@
     '.ek-hand-wrap::-webkit-scrollbar-thumb{background:#ddd;border-radius:4px;}' +
     '.ek-hand{display:flex;gap:6px;min-height:90px;padding:2px 4px;}' +
     '.ek-card{width:64px;height:90px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.15);cursor:pointer;transition:transform .12s;flex-shrink:0;position:relative;color:#fff;}' +
+    '.ek-card.is-dim{cursor:default;opacity:0.68;}' +
     '.ek-card:active{transform:scale(.94);}' +
     '.ek-card .ekv{font-size:22px;line-height:1;}' +
     '.ek-card .ekl{font-size:10px;font-weight:700;opacity:.85;margin-top:2px;line-height:1.2;word-break:keep-all;overflow:hidden;max-width:60px;text-align:center;}' +
@@ -99,13 +100,31 @@
     steal: '#3d4a5c', nope: '#8a2c4f'
   };
 
+  var CARD_TIPS_ZH = {
+    explode: '抽到即爆炸，需用拆除保命', defuse: '拆弹并将炸弹插回牌堆任意位置',
+    attack: '跳过抽牌并让下家连摸2张', skip: '跳过本回合不抽牌',
+    future: '偷看牌堆顶3张牌', shuffle: '随机洗混牌堆',
+    favor: '向一名玩家索要1张牌', steal: '从一名玩家手牌中随机偷1张',
+    nope: '否定打出的功能牌'
+  };
+  var CARD_TIPS_EN = {
+    explode: 'Explodes when drawn unless defused', defuse: 'Defuse and re-insert Exploding Kitten',
+    attack: 'End turn without drawing; next draws 2', skip: 'End turn without drawing',
+    future: 'Peek at the top 3 cards', shuffle: 'Shuffle the draw pile',
+    favor: 'Force a player to give you 1 card', steal: 'Steal 1 random card from a player',
+    nope: 'Cancel an action card'
+  };
+
   // Paper card with coloured header band (name) and a line icon in the centre
   function cardHtml(c, cls, extraAttrs) {
     var color = CARD_COLORS[c.type] || '#555';
     var name = _t(CARD_NAME_KEYS[c.type]) || c.type;
-    return '<div class="' + cls + ' ek-t-' + c.type + '" style="--ek:' + color + '"' + (extraAttrs || '') + '>' +
+    var tip = (window.__ACTIVE_LANG === 'en' ? CARD_TIPS_EN[c.type] : CARD_TIPS_ZH[c.type]) || '';
+    var titleAttr = tip ? (' title="' + tip.replace(/"/g, '&quot;') + '"') : '';
+    return '<div class="' + cls + ' ek-t-' + c.type + '" style="--ek:' + color + '"' + titleAttr + (extraAttrs || '') + '>' +
       '<div class="ek-band">' + name + '</div>' +
       '<div class="ek-ico">' + cardIcon(c.type) + '</div>' +
+      (tip && cls.indexOf('ek-card') >= 0 ? '<div style="font-size:8px;line-height:1.1;opacity:0.72;padding:0 3px 2px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;">' + tip.slice(0, 8) + '</div>' : '') +
     '</div>';
   }
 
@@ -304,7 +323,17 @@
 
   function renderCenter(state) {
     document.getElementById('ekDrawCount').textContent = state.deck ? state.deck.length : 0;
-    document.getElementById('ekDiscardCount').textContent = state.discard ? state.discard.length : 0;
+    var disc = state.discard || [];
+    var discEl = document.getElementById('ekDiscard');
+    if (discEl) {
+      if (disc.length > 0) {
+        var top = disc[disc.length - 1];
+        var topName = _t(CARD_NAME_KEYS[top.type]) || top.type;
+        discEl.innerHTML = '<span style="font-size:16px;">' + cardIcon(top.type) + '</span><div class="label" style="font-size:11px;font-weight:700;">' + topName + '</div><div style="font-size:10px;opacity:0.7;">' + disc.length + ' ' + _t('ek_discard') + '</div>';
+      } else {
+        discEl.innerHTML = '<span id="ekDiscardCount">0</span><div class="label">' + _t('ek_discard') + '</div>';
+      }
+    }
   }
 
   function renderFuture(state, selfIdx) {
@@ -334,7 +363,7 @@
     var html = '';
     for (var i = 0; i < hand.length; i++) {
       var c = hand[i];
-      html += cardHtml(c, 'ek-card', ' data-id="' + c.id + '" data-mo-key="ek:' + c.id + '"');
+      html += cardHtml(c, 'ek-card' + (inPlay ? '' : ' is-dim'), ' data-id="' + c.id + '" data-mo-key="ek:' + c.id + '"');
     }
     el.innerHTML = html;
 
@@ -362,11 +391,12 @@
       })(cards[j], hand[j]);
     }
 
-    // Scroll hint when hand > 5 cards
+    // Scroll hint only when cards actually overflow horizontally
     var hintEl = document.getElementById('ekScrollHint');
     var handWrap = document.getElementById('ekHandWrap');
     if (hintEl && handWrap) {
-      if (hand.length > 5 && isMyTurn) {
+      var overflows = handWrap.scrollWidth > handWrap.clientWidth + 4;
+      if (overflows && isMyTurn) {
         hintEl.style.display = '';
         if (!handWrap.dataset.scrollWatched) {
           handWrap.dataset.scrollWatched = '1';
@@ -446,15 +476,19 @@
     html += '</div><button class="btn btn-outline btn-sm ek-picker-cancel">' + _t('ek_cancel') + '</button></div>';
     el.innerHTML = html;
     el.style.display = 'flex';
+    function closePicker() {
+      if (window.Motion && Motion.hideModal) Motion.hideModal(el, function() { el.style.display = 'none'; });
+      else el.style.display = 'none';
+    }
     el.querySelectorAll('[data-target]').forEach(function(b) {
       b.addEventListener('click', function() {
-        el.style.display = 'none';
+        closePicker();
         window.makeGameMove({ cardId: card.id, targetPlayer: parseInt(b.dataset.target, 10) });
       });
     });
     var cancel = el.querySelector('.ek-picker-cancel');
-    if (cancel) cancel.addEventListener('click', function() { el.style.display = 'none'; });
-    el.onclick = function(e) { if (e.target === el) el.style.display = 'none'; };
+    if (cancel) cancel.addEventListener('click', closePicker);
+    el.onclick = function(e) { if (e.target === el) closePicker(); };
   }
 
   function showToast(msg) {

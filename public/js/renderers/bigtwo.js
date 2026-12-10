@@ -112,8 +112,8 @@
         cardOpts: function(c) {
           return {
             selected: !!selected[c.id],
-            className: myTurn ? 'pc-selectable bt-card' : 'bt-card',
-            attrs: myTurn ? 'onclick="window._btToggleCard(\'' + c.id + '\')"' : ''
+            className: 'pc-selectable bt-card',
+            attrs: 'onclick="window._btToggleCard(\'' + c.id + '\')"'
           };
         }
       });
@@ -124,14 +124,16 @@
       var el = document.getElementById('btActions');
       if (!el) return;
       var myTurn = s.currentPlayer === selfIdx && winner == null;
+      var hasSel = Object.keys(selected).length > 0;
+      var canPlay = myTurn && isSelectionPlayable(s, selfIdx);
+      var canPass = myTurn && !!(s.lastPlay && s.lastPlayPlayer !== selfIdx);
       var html = '';
 
-      if (myTurn) {
-        html += '<button class="btn btn-sm btn-primary" onclick="window._btPlay()" style="min-width:80px;">' + _t('bt_play') + '</button>';
-        if (s.lastPlay && s.lastPlayPlayer !== selfIdx) {
-          html += '<button class="btn btn-sm btn-outline" onclick="window._btPass()" style="min-width:80px;">' + _t('bt_pass') + '</button>';
-        }
+      html += '<button id="btPlayBtn" class="btn btn-sm btn-primary" ' + (canPlay ? '' : 'disabled style="min-width:80px;opacity:0.45;" ') + 'onclick="window._btPlay()" style="min-width:80px;">' + _t('bt_play') + '</button>';
+      if (hasSel) {
+        html += '<button id="btClearBtn" class="btn btn-sm btn-outline" onclick="window._btClearSel()" style="min-width:68px;">' + (_t('bt_clear') || '重选') + '</button>';
       }
+      html += '<button id="btPassBtn" class="btn btn-sm btn-outline" ' + (canPass ? '' : 'disabled style="min-width:80px;opacity:0.45;" ') + 'onclick="window._btPass()" style="min-width:80px;">' + _t('bt_pass') + '</button>';
 
       el.innerHTML = html;
     }
@@ -247,6 +249,39 @@
     return null;
   }
 
+  function isSelectionPlayable(state, selfIdx) {
+    if (!state || !state.hands) return false;
+    var hand = state.hands[selfIdx] || [];
+    var selectedIds = Object.keys(selected);
+    if (selectedIds.length === 0) return false;
+    var cards = [];
+    for (var i = 0; i < selectedIds.length; i++) {
+      var c = _getCardById(hand, selectedIds[i]);
+      if (c) cards.push(c);
+    }
+    var playType = _detectType(cards);
+    if (!playType) return false;
+    var lastPlay = state.lastPlay;
+    var isFree = !lastPlay || lastPlay.player === selfIdx;
+    var canBeat = isFree || (cards.length === lastPlay.cards.length && _canBeat(playType, lastPlay.play));
+    var next = state.hands[(selfIdx + 1) % state.hands.length] || [];
+    var mustBeHighest = state.oneCardRule && playType.type === 'single' && next.length === 1 &&
+      hand.some(function(h) { return _cardVal(h) > _cardVal(cards[0]); });
+    return canBeat && !mustBeHighest;
+  }
+
+  window._btClearSel = function() {
+    selected = {};
+    var els = document.querySelectorAll('#btHand .is-selected');
+    for (var i = 0; i < els.length; i++) els[i].classList.remove('is-selected');
+    var state = window._btState;
+    if (state) {
+      var pi = parseInt(sessionStorage.getItem('playerIndex'));
+      updateHint(state, pi);
+      window.gameRenderers.get('bigtwo').renderActions(state, pi, state.winner);
+    }
+  };
+
   window._btToggleCard = function(id) {
     if (selected[id]) { delete selected[id]; }
     else { selected[id] = true; }
@@ -256,6 +291,7 @@
     if (state) {
       var playerIndex = parseInt(sessionStorage.getItem('playerIndex'));
       updateHint(state, playerIndex);
+      window.gameRenderers.get('bigtwo').renderActions(state, playerIndex, state.winner);
     }
   };
 

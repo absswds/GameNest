@@ -705,7 +705,8 @@
     if (canRaise) {
       html += '<button type="button" class="tx-fs-btn is-raise" onclick="window._txShowRaise()">' + escHtml(_t('tx_raise')) + '</button>';
     } else if (canAllIn) {
-      html += '<button type="button" class="tx-fs-btn is-allin" onclick="window._txAllIn()">' + escHtml(_t('tx_all_in')) + '</button>';
+      var allInLabel = _t('tx_all_in') + (chips > 0 ? (' ($' + chips + ')') : '');
+      html += '<button type="button" class="tx-fs-btn is-allin" onclick="window._txAllIn()">' + escHtml(allInLabel) + '</button>';
     }
     if (canCheck) {
       html += '<button type="button" class="tx-fs-btn is-call" onclick="window._txCheck()">' + escHtml(_t('tx_check')) + '</button>';
@@ -1350,13 +1351,13 @@
       if (canCheck) {
         html += '<button class="btn btn-sm btn-primary" onclick="window._txCheck()">' + _t('tx_check') + '</button>';
         if (canRaise) html += '<button class="btn btn-sm btn-accent" onclick="window._txShowRaise()">' + _t('tx_raise') + '</button>';
-        if (chips > 0) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + '</button>';
+        if (chips > 0) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + ' ($' + chips + ')</button>';
       } else {
         if (chips > toCall) {
           html += '<button class="btn btn-sm btn-primary" onclick="window._txCall()">' + _t('tx_call') + toCall + '</button>';
           if (canRaise) html += '<button class="btn btn-sm btn-accent" onclick="window._txShowRaise()">' + _t('tx_raise') + '</button>';
         }
-        if (!s.raiseClosed || chips <= toCall) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + '</button>';
+        if (!s.raiseClosed || chips <= toCall) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + (chips > 0 ? (' ($' + chips + ')') : '') + '</button>';
       }
 
       el.innerHTML = html;

@@ -18,6 +18,7 @@
   var VH = 0;               // 桌面区高度（对手、弃牌、椭圆在这块里居中）；非竖屏 = H
   var _playerIndex = 0;
   var _hoverIdx = -1;       // hovered own-hand tile index
+  var _selectedIdx = -1;    // selected own-hand tile index (2-step discard)
   var _layout = [];         // hit-test rects for own hand
   var _state = null;
 var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，resize 只能挂一次
@@ -40,6 +41,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   var _wildcardCardVisible = false;
   var _wildcardShownKey = null;
   var _countdownTimer = null;     // 全屏罗盘倒计时刷新定时器
+  var TURN_LIMIT_SEC = 20;
+  var _localTurnKey = null;
+  var _localTurnDeadline = 0;
+  var _localTurnFiredKey = null;
   var _fsMetrics = null;          // 全屏布局几何缓存
   var _fsTableCache = null;       // { key, canvas } static trapezoid table + rim cache
   var _scoreFloats = [];          // [{ seat, delta, text, birth, duration }]
@@ -202,9 +207,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       wallCount: getWallCount(),
       turnSecondsLeft: getTurnSecondsLeft(),
       wildcard: getWildcardTile(_state),
+      voidSuit: (!isCantonese() && _state && _state.voidSuit) ? _state.voidSuit[_playerIndex] : null,
       lastDiscardId: (_state && _state.lastDiscard && _state.lastDiscard.id) || null,
       drawnId: drawnId,
-      hoverIdx: _hoverIdx,
+      hoverIdx: _hoverIdx >= 0 ? _hoverIdx : _selectedIdx,
       swapSelectedIds: (_state && _state.phase === 'swap' && _swapSelected) ? _swapSelected.slice() : [],
       skipAnim: !!_mj3dPendingSkipAnim,
       seats: seats
@@ -213,6 +219,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
 
   function sync3DScene() {
     if (!is3DActive() || !_state || !_state.hands) return;
+    syncLocalTurnDeadline();
     _last3dCountdownSec = getTurnSecondsLeft();
     _mj3d.update(build3DViewModel());
     _mj3dPendingSkipAnim = false;
@@ -420,6 +427,44 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     return null;
   }
 
+  function syncLocalTurnDeadline() {
+    if (!_state || _state.phase !== 'play' || _state.currentPlayer !== _playerIndex) {
+      _localTurnKey = null;
+      _localTurnDeadline = 0;
+      return;
+    }
+    var discLen = (_state.discards && _state.discards[_playerIndex]) ? _state.discards[_playerIndex].length : 0;
+    var handLen = (_state.hands && _state.hands[_playerIndex]) ? _state.hands[_playerIndex].length : 0;
+    var key = (_state.roundNumber || 1) + ':' + _state.currentPlayer + ':' + (_state.drawn || '') + ':' + discLen + ':' + handLen;
+    if (key !== _localTurnKey) {
+      _localTurnKey = key;
+      _localTurnDeadline = Date.now() + TURN_LIMIT_SEC * 1000;
+      _localTurnFiredKey = null;
+    }
+  }
+
+  function pickAutoDiscardTile() {
+    var hand = (_state && Array.isArray(_state.hands[_playerIndex])) ? _state.hands[_playerIndex] : [];
+    if (!hand.length) return null;
+    var vs = _state.voidSuit && _state.voidSuit[_playerIndex];
+    var hasVoid = !!(vs && hand.some(function(t) { return t.k === vs; }));
+    if (_selectedIdx >= 0 && _selectedIdx < hand.length) {
+      var sel = hand[_selectedIdx];
+      if (!hasVoid || sel.k === vs) return sel;
+    }
+    if (hasVoid) {
+      for (var vi = 0; vi < hand.length; vi++) {
+        if (hand[vi].k === vs) return hand[vi];
+      }
+    }
+    if (_state.drawn) {
+      for (var di = 0; di < hand.length; di++) {
+        if (hand[di].id === _state.drawn) return hand[di];
+      }
+    }
+    return hand[hand.length - 1];
+  }
+
   function getTurnSecondsLeft() {
     if (!_state || _state.phase === 'over') return null;
     var dl = _state.turnDeadline || _state.deadline || _state.turnEndsAt || _state.actionDeadline;
@@ -429,6 +474,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
     if (typeof _state.turnTimeLeft === 'number' && isFinite(_state.turnTimeLeft)) {
       return Math.max(0, Math.ceil(_state.turnTimeLeft));
+    }
+    if (_localTurnDeadline > 0 && _state.phase === 'play' && _state.currentPlayer === _playerIndex) {
+      return Math.max(0, Math.ceil((_localTurnDeadline - Date.now()) / 1000));
     }
     return null;
   }
@@ -705,6 +753,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         _autoDiscardKey = null;
         clearTileCache();
         if (_wildcardTimer) { clearTimeout(_wildcardTimer); _wildcardTimer = null; }
+        _localTurnKey = null;
+        _localTurnDeadline = 0;
+        _localTurnFiredKey = null;
         if (_countdownTimer) { clearInterval(_countdownTimer); _countdownTimer = null; }
         if (_autoDiscardTimer) { clearTimeout(_autoDiscardTimer); _autoDiscardTimer = null; }
       } catch (e) {
@@ -4303,7 +4354,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       var pos = seatPos(e.player);
       var ex, ey;
       if (isFs() && _fsMetrics) {
-        if (pos === 'bottom') { ex = _fsMetrics.tableCx; ey = _fsMetrics.handTopY - 38 - riseY; }
+        if (pos === 'bottom') { ex = _fsMetrics.tableCx; ey = _fsMetrics.handTopY - 76 - riseY; }
         else if (pos === 'top') { var pT = project(0.5, 0.14); ex = pT.x; ey = pT.y + riseY; }
         else if (pos === 'left') { var pL = project(0.22, 0.50); ex = pL.x; ey = pL.y - riseY; }
         else { var pR = project(0.78, 0.50); ex = pR.x; ey = pR.y - riseY; }
@@ -4745,7 +4796,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       }
       if (claims.length > 0) {
         if (fs && status) {
-          status.textContent = t('mj_choose_action', '请选择吃碰杠或过');
+          status.textContent = isCantonese()
+            ? t('mj_choose_action', '请选择吃碰杠或过')
+            : t('mj_choose_action_sc', '请选择碰杠或过');
           status.classList.add('mj-status-mine');
         }
         // 有可执行操作：显示对应按钮 + 过（全屏时使用大圆按钮，过在最右侧，胡发光）
@@ -5252,16 +5305,26 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   }
 
   function syncCountdownTimer() {
-    var needsTick = isFs() && getTurnSecondsLeft() !== null && _state && _state.phase !== 'over';
+    syncLocalTurnDeadline();
+    var needsTick = getTurnSecondsLeft() !== null && _state && _state.phase !== 'over';
     if (needsTick && !_countdownTimer) {
       _countdownTimer = setInterval(function() {
-        if (!canvas || !canvas.isConnected || !isFs() || getTurnSecondsLeft() === null || !_state || _state.phase === 'over') {
+        if (!canvas || !canvas.isConnected || getTurnSecondsLeft() === null || !_state || _state.phase === 'over') {
           clearInterval(_countdownTimer);
           _countdownTimer = null;
           return;
         }
+        var sec = getTurnSecondsLeft();
+        if (sec === 0 && _state && _state.phase === 'play' && _state.currentPlayer === _playerIndex && _localTurnKey && _localTurnFiredKey !== _localTurnKey) {
+          _localTurnFiredKey = _localTurnKey;
+          var tile = pickAutoDiscardTile();
+          _selectedIdx = -1;
+          _hoverIdx = -1;
+          if (tile && window.makeGameMove) {
+            window.makeGameMove({ type: 'discard', tileId: tile.id });
+          }
+        }
         if (is3DActive()) {
-          var sec = getTurnSecondsLeft();
           if (sec !== _last3dCountdownSec) sync3DScene();
         } else {
           draw();
@@ -5571,10 +5634,27 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
 
     // 只有自己的出牌回合才能点牌出牌，其它时候误点不发请求
-    if (!_state || _state.phase !== 'play' || _state.currentPlayer !== me) return;
+    if (!_state || _state.phase !== 'play' || _state.currentPlayer !== me) {
+      _selectedIdx = -1;
+      return;
+    }
     if (!use3d && !_layout.length) return;
     var idx = use3d ? _mj3d.pick(e.clientX, e.clientY) : hitTile(x, y);
-    if (idx < 0) return;
+    if (idx < 0) {
+      if (_selectedIdx >= 0) {
+        _selectedIdx = -1;
+        _hoverIdx = -1;
+        if (use3d) _mj3d.setHover(-1); else draw();
+      }
+      return;
+    }
+    if (_selectedIdx !== idx) {
+      _selectedIdx = idx;
+      _hoverIdx = idx;
+      if (use3d) _mj3d.setHover(idx); else draw();
+      return;
+    }
+    _selectedIdx = -1;
     window._mjDiscard(idx);
   }
 
@@ -5586,9 +5666,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     if (use3d) {
       idx = _mj3d.pick(e.clientX, e.clientY);
       canvas.style.cursor = idx >= 0 ? 'pointer' : '';
-      if (idx !== _hoverIdx) {
-        _hoverIdx = idx;
-        _mj3d.setHover(idx);
+      var targetIdx = idx >= 0 ? idx : (_selectedIdx >= 0 ? _selectedIdx : -1);
+      if (targetIdx !== _hoverIdx) {
+        _hoverIdx = targetIdx;
+        _mj3d.setHover(targetIdx);
       }
       return;
     }

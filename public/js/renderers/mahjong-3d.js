@@ -375,7 +375,7 @@
       ctx.closePath();
 
       if (isAct) {
-        var g = ctx.createLinearGradient(cx, seg.p1[1], cx, seg.p2[1]);
+        var g = ctx.createLinearGradient(cx, cy, seg.wx, seg.wy);
         g.addColorStop(0, '#f7d568');
         g.addColorStop(1, '#d89b26');
         ctx.fillStyle = g;
@@ -679,7 +679,8 @@
       hlMats = {
         hover: regMat(new three.MeshBasicMaterial({ color: '#e6b845', side: three.DoubleSide })),
         drawn: regMat(new three.MeshBasicMaterial({ color: '#06b6d4', side: three.DoubleSide })),
-        last: regMat(new three.MeshBasicMaterial({ color: '#ef7d22', side: three.DoubleSide }))
+        last: regMat(new three.MeshBasicMaterial({ color: '#ef7d22', side: three.DoubleSide })),
+        void: regMat(new three.MeshBasicMaterial({ color: '#e5534b', side: three.DoubleSide }))
       };
 
       wildTintGeo = regGeo(new three.PlaneGeometry(0.94, 1.34));
@@ -1164,7 +1165,8 @@
             curSnap.handPosById[tid] = { pos: new three.Vector3(curX + (unitW * hs) * 0.5, tileY, tileZ), quat: handBaseQuat.clone() };
           }
 
-          var hl = (isSwap || isHover) ? 'hover' : (isDrawn ? 'drawn' : null);
+          var isVoid = !!(vm.voidSuit && tile && tile.k === vm.voidSuit);
+          var hl = (isSwap || isHover) ? 'hover' : (isDrawn ? 'drawn' : (isVoid ? 'void' : null));
           var hObj = acquireTileObj(three);
           placeTileObj(hObj, tile, {
             faceUp: true,
@@ -1179,7 +1181,7 @@
             quat: handBaseQuat
           });
           myHandHitMeshes.push(hObj.blockMesh);
-          myHandMeshesByIdx[idx] = { obj: hObj, tileId: tid, baseY: handBaseY, baseZ: handZ, tiltX: handTiltX, hs: hs };
+          myHandMeshesByIdx[idx] = { obj: hObj, tileId: tid, isVoid: isVoid, baseY: handBaseY, baseZ: handZ, tiltX: handTiltX, hs: hs };
 
           curX += unitW * hs + span.gap;
         }
@@ -1496,15 +1498,15 @@
         curSnap.meldCounts.right = 0;
       }
 
-      // 4. Rivers (discards): 4 sides around compass forming a 回 shape, 6 per row, rows grow outward (~1.4x larger)
-      var rivS = 0.50;
+      // 4. Rivers (discards): 4 sides around compass forming a 回 shape, 8 per row, rows grow outward
+      var rivS = 0.39;
       var rivThick = baseD * rivS * 0.72;
       var rivW = tileInfo.width * rivS;
       var rivH = tileInfo.height * rivS;
-      var rivGap = 0.025;
+      var rivGap = 0.02;
       var rivStepX = rivW + rivGap;
       var rivStepZ = rivH + rivGap;
-      var COLS = 6;
+      var COLS = 8;
       var compassClear = 1.08 + 0.14;
       // Pinwheel layout (as on a real table): each river starts at its owner's
       // left corner of the compass and runs past the other corner, so a row
@@ -1512,7 +1514,7 @@
       var rivEdge = compassClear;
       // At most 3 rows: deeper rows ran into the melds and walls near the rim, so a
       // long river grows its rows instead (the pinwheel keeps longer rows apart).
-      var RIV_MAX_ROWS = 3, RIV_MAX_COLS = 10;
+      var RIV_MAX_ROWS = 3, RIV_MAX_COLS = 12;
       function riverCols(n) {
         if (n <= COLS * RIV_MAX_ROWS) return COLS;
         return Math.min(RIV_MAX_COLS, Math.ceil(n / RIV_MAX_ROWS));
@@ -1567,7 +1569,7 @@
 
         if (isLast && !flying) {
           lastMarkerMesh.visible = true;
-          lastMarkerMesh.position.set(targetPos.x, rivThick + 0.24, targetPos.z);
+          lastMarkerMesh.position.set(targetPos.x, rivThick + 0.20, targetPos.z);
         }
       }
 
@@ -1739,7 +1741,7 @@
           var isSwap = Array.isArray(lastViewModel.swapSelectedIds) && entry.tileId && lastViewModel.swapSelectedIds.indexOf(entry.tileId) >= 0;
           var isDrawn = entry.tileId && entry.tileId === lastViewModel.drawnId;
           var isHov = iNum === hoverIdx;
-          var hl = (isSwap || isHov) ? 'hover' : (isDrawn ? 'drawn' : null);
+          var hl = (isSwap || isHov) ? 'hover' : (isDrawn ? 'drawn' : (entry.isVoid ? 'void' : null));
           if (hl && hlMats[hl]) {
             entry.obj.hlMesh.material = hlMats[hl];
             entry.obj.hlMesh.visible = true;

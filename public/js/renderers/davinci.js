@@ -44,12 +44,12 @@
 '.dv-guess-grid-tile.hidden{background:#555;color:#fff;}' +
 '.dv-guess-grid-tile.revealed{opacity:.3;cursor:default;}' +
 '.dv-color-row{display:flex;gap:8px;justify-content:center;margin-bottom:10px;}' +
-'.dv-color-btn{padding:8px 20px;border-radius:12px;border:2px solid var(--border);font-size:14px;font-weight:600;cursor:pointer;transition:all .15s;flex:1;max-width:120px;}' +
+'.dv-color-btn{padding:8px 20px;border-radius:12px;border:2px solid var(--border);font-size:14px;font-weight:600;cursor:pointer;transition:background-color .15s,border-color .15s,transform .15s;flex:1;max-width:120px;}' +
 '.dv-color-btn.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);}' +
 '.dv-color-white{background:#f5f5f5;color:#333;}' +
 '.dv-color-black{background:#333;color:#fff;}' +
 '.dv-num-row{display:flex;gap:4px;justify-content:center;flex-wrap:wrap;margin-bottom:10px;}' +
-'.dv-num-btn{min-width:40px;height:40px;border-radius:6px;border:1px solid var(--border);background:var(--bg);font-size:14px;font-weight:600;cursor:pointer;transition:all .12s;display:flex;align-items:center;justify-content:center;}' +
+'.dv-num-btn{min-width:40px;height:40px;border-radius:6px;border:1px solid var(--border);background:var(--bg);font-size:14px;font-weight:600;cursor:pointer;transition:background-color .12s,border-color .12s,transform .12s;display:flex;align-items:center;justify-content:center;}' +
 '.dv-num-btn:active{transform:scale(.9);}' +
 '.dv-num-btn.selected{border-color:var(--accent);background:var(--accent-dim);box-shadow:0 0 0 1px var(--accent);}' +
 '.dv-guess-actions{display:flex;gap:8px;}' +
@@ -298,6 +298,17 @@
     } else {
       guessDiv.style.display = 'none';
     }
+    var gBtn = document.getElementById('dvGuessBtn');
+    var gjBtn = document.getElementById('dvGuessJokerBtn');
+    var pBtn = document.getElementById('dvPassBtn');
+    var canTarget = shouldShow && _selTarget >= 0 && _selTileIdx >= 0;
+    if (gBtn) { gBtn.disabled = !canTarget; gBtn.style.opacity = canTarget ? '' : '0.45'; }
+    if (gjBtn) { gjBtn.disabled = !canTarget; gjBtn.style.opacity = canTarget ? '' : '0.45'; }
+    if (pBtn) {
+      var canPass = shouldShow && !!state.guessedThisTurn;
+      pBtn.disabled = !canPass;
+      pBtn.style.opacity = canPass ? '' : '0.45';
+    }
   }
 
   function buildDrawButton(state, playerIndex) {
@@ -393,7 +404,7 @@
   function selectTarget(state) {
     var targetInfo = document.getElementById('dvTargetInfo');
     if (targetInfo) {
-      targetInfo.textContent = _t('dv_guess_prefix') + _t('dv_player_fallback') + (_selTarget + 1) + _t('dv_position') + (_selTileIdx + 1);
+      targetInfo.textContent = _t('dv_guess_prefix') + (window.getPlayerName ? window.getPlayerName(_selTarget) : (_t('dv_player_fallback') + (_selTarget + 1))) + _t('dv_position') + (_selTileIdx + 1);
     }
     if (state && state.tiles && _selTarget >= 0) {
       var tileGrid = document.getElementById('dvGuessGrid');
@@ -543,6 +554,8 @@
       if (!state) return;
       if (!state.tiles || state.tiles.length === 0) return;
 
+      var placeDiv = document.getElementById('dvPlace');
+      if (placeDiv) placeDiv.style.display = 'none';
       buildPenaltyMsg(state, playerIndex);
       buildPlayersUI(state, playerIndex);
       buildDrawnTile(state, playerIndex);

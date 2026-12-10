@@ -49,7 +49,7 @@
     '.ms-players{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;}' +
     '.ms-player{padding:6px 14px;border-radius:20px;font-size:13px;font-weight:700;' +
       'background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow-sm);' +
-      'display:flex;align-items:center;gap:6px;transition:all .3s;}' +
+      'display:flex;align-items:center;gap:6px;transition:background-color .3s,border-color .3s,opacity .3s,transform .3s;}' +
     '.ms-player.dead{opacity:.35;text-decoration:line-through;background:var(--bg);}' +
     '.ms-player.self{border-color:var(--accent);box-shadow:0 0 0 2px rgba(200,164,92,.2);}' +
     '.ms-player .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}' +
@@ -287,7 +287,7 @@
           '<div class="ms-players" id="msPlayers"></div>' +
           '<div class="ms-status" id="msStatus"></div>' +
           '<div class="ms-grid-wrap" id="msGridWrap"></div>' +
-          '<button class="ms-flagbtn" id="msFlagBtn" type="button">🚩 ' + _t('ms_flag_mode') + '</button>' +
+          '<button class="ms-flagbtn" id="msFlagBtn" type="button">' + _t('ms_flag_mode') + '</button>' +
           '<div class="ms-legend" id="msLegend">' +
             '<span>' + _t('ms_click_reveal') + '</span><span>' + _t('ms_right_click_flag') + '</span>' +
             '<span>' + _t('ms_tap_reveal') + '</span><span>' + _t('ms_longpress_flag') + '</span>' +

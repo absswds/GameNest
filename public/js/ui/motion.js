@@ -191,6 +191,110 @@
     announce(title, { faces: facesHtml, sub: sub, ms: 1400, onClose: function () { markNew(keys); } });
   }
 
+  // Floating +N / -N score text badge; animates transform/opacity only and removes itself.
+  function floatText(container, text, opts) {
+    if (!container || !text) return;
+    opts = opts || {};
+    var el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = 'position:absolute;left:' + (opts.x || '50%') + ';top:' + (opts.y || '40%') + ';'
+      + 'transform:translate(-50%,-50%);pointer-events:none;z-index:920;font-weight:800;'
+      + 'font-size:' + (opts.fontSize || '18px') + ';color:' + (opts.color || '#2ecc71') + ';'
+      + 'text-shadow:0 2px 6px rgba(0,0,0,0.35);font-variant-numeric:tabular-nums;white-space:nowrap;';
+    container.appendChild(el);
+    var done = function () { if (el.parentNode) el.remove(); };
+    if (!canAnimate(el)) { setTimeout(done, 450); return; }
+    var anim = reduced()
+      ? el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, easing: EASE, fill: 'forwards' })
+      : el.animate([
+          { opacity: 0, transform: 'translate(-50%,-30%) scale(0.92)' },
+          { opacity: 1, transform: 'translate(-50%,-60%) scale(1.06)', offset: 0.25 },
+          { opacity: 0, transform: 'translate(-50%,-110%) scale(1)' }
+        ], { duration: opts.duration || 850, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' });
+    anim.onfinish = done;
+  }
+
+  // One-shot celebratory confetti burst (~1.2s); skipped when reduced motion is active.
+  function confetti(duration) {
+    if (reduced() || !document.body || typeof document.createElement !== 'function') return;
+    var c = document.createElement('canvas');
+    c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:950;';
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = window.innerWidth, h = window.innerHeight;
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+    var ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    document.body.appendChild(c);
+    var colors = ['#c8a45c', '#3f9b68', '#e07a5f', '#f4cc62', '#5dade2'];
+    var parts = [];
+    for (var i = 0; i < 36; i++) {
+      var ang = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
+      var spd = 280 + Math.random() * 340;
+      parts.push({
+        x: w * (0.25 + Math.random() * 0.5),
+        y: h * 0.42,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 60,
+        size: 5 + Math.random() * 5,
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 8,
+        col: colors[i % colors.length]
+      });
+    }
+    var dur = duration || 1200;
+    var start = performance.now();
+    var last = start;
+    function frame(now) {
+      var dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      var p = (now - start) / dur;
+      if (p >= 1 || !c.isConnected) { c.remove(); return; }
+      ctx.clearRect(0, 0, w, h);
+      ctx.globalAlpha = p > 0.7 ? Math.max(0, 1 - (p - 0.7) / 0.3) : 1;
+      for (var i = 0; i < parts.length; i++) {
+        var q = parts[i];
+        q.vy += 680 * dt;
+        q.x += q.vx * dt;
+        q.y += q.vy * dt;
+        q.rot += q.vr * dt;
+        ctx.save();
+        ctx.translate(q.x, q.y);
+        ctx.rotate(q.rot);
+        ctx.fillStyle = q.col;
+        ctx.fillRect(-q.size / 2, -q.size * 0.32, q.size, q.size * 0.64);
+        ctx.restore();
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // Smooth modal/overlay exit (150ms scale 0.95 + fade; 100ms fade under reduced motion).
+  function hideModal(el, onDone) {
+    if (!el) { if (onDone) onDone(); return; }
+    if (el._moClosing) return;
+    el._moClosing = true;
+    var finish = function () {
+      el._moClosing = false;
+      if (onDone) onDone();
+    };
+    if (!canAnimate(el)) { finish(); return; }
+    var card = el.firstElementChild || el;
+    var dur = reduced() ? 100 : 150;
+    var anim = card.animate(
+      reduced()
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(0.95)' }],
+      { duration: dur, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+    );
+    if (card !== el) {
+      el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: dur, easing: 'linear' });
+    }
+    anim.onfinish = finish;
+    anim.oncancel = finish;
+  }
+
   window.Motion = { flyFrom: flyFrom, fade: fade, pop: pop, countTo: countTo, announce: announce, clearAnnouncements: clearAnnouncements,
-    markNew: markNew, refreshGlow: refreshGlow, handTracker: handTracker, showDrawn: showDrawn, reduced: reduced, EASE: EASE };
+    markNew: markNew, refreshGlow: refreshGlow, handTracker: handTracker, showDrawn: showDrawn, floatText: floatText, confetti: confetti, hideModal: hideModal, reduced: reduced, EASE: EASE };
 })();

@@ -314,6 +314,8 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
       }
     }
 
+    var handWrap = document.getElementById('rkHandWrap');
+    if (handWrap) handWrap.style.display = 'none';
     var handEl = document.getElementById('rkHand');
     if (handEl) handEl.innerHTML = '';
 
@@ -486,6 +488,8 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
 
   function renderActions(state, selfIdx) {
     ensureActionButtons();
+    var handWrap = document.getElementById('rkHandWrap');
+    if (handWrap) handWrap.style.display = '';
     var playBtn = document.getElementById('rkPlayBtn');
     var manipBtn = document.getElementById('rkManipBtn');
     var endBtn = document.getElementById('rkEndTurnBtn');
@@ -495,7 +499,17 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
     var hasPlayed = state.playedThisTurn && state.playedThisTurn[selfIdx];
     var hasTable = state.table && state.table.length > 0;
 
-    if (playBtn) playBtn.style.display = isMyTurn ? '' : 'none';
+    if (playBtn) {
+      playBtn.style.display = isMyTurn ? '' : 'none';
+      var selCount = Object.keys(selectedTiles).length;
+      playBtn.disabled = !isMyTurn || selCount === 0;
+      playBtn.style.opacity = (isMyTurn && selCount > 0) ? '' : '0.45';
+    }
+    var sortBtn = document.getElementById('rkSortBtn');
+    if (sortBtn) {
+      var en = window.__ACTIVE_LANG === 'en';
+      sortBtn.textContent = _t('rk_sort') + ' (' + (_sortByNum ? (en ? 'Num' : '数字') : (en ? 'Color' : '颜色')) + ')';
+    }
     if (manipBtn) manipBtn.style.display = (isMyTurn && hasTable) ? '' : 'none';
     if (endBtn) endBtn.style.display = (isMyTurn && hasPlayed) ? '' : 'none';
     if (drawBtn) drawBtn.style.display = (isMyTurn && !hasPlayed) ? '' : 'none';
@@ -514,11 +528,16 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
       el.textContent = state.winner === selfIdx ? _t('rk_you_win') :
         (window.getPlayerName ? window.getPlayerName(state.winner) : (_t('rk_player_prefix') + ' ' + (state.winner + 1))) + ' ' + _t('rk_rummikub');
     } else if (state.currentPlayer === selfIdx) {
-      if (state.requireBreak && state.hasBroken && !state.hasBroken[selfIdx]) {
-        el.textContent = _t('rk_break_requirement');
-      } else {
-        el.textContent = _t('rk_turn_prompt');
+      var selIds = Object.keys(selectedTiles);
+      var pts = 0;
+      var myHand = (state.hands && state.hands[selfIdx]) || [];
+      for (var si = 0; si < myHand.length; si++) {
+        if (selectedTiles[myHand[si].id]) pts += (myHand[si].joker ? 30 : (myHand[si].num || 0));
       }
+      var baseTxt = (state.requireBreak && state.hasBroken && !state.hasBroken[selfIdx])
+        ? _t('rk_break_requirement')
+        : _t('rk_turn_prompt');
+      el.textContent = selIds.length > 0 ? (baseTxt + ' · ' + (window.__ACTIVE_LANG === 'en' ? ('Selected ' + selIds.length + ' (' + pts + ' pts)') : ('已选 ' + selIds.length + ' 张 · ' + pts + ' 分'))) : baseTxt;
     } else {
       el.textContent = _t('rk_waiting');
     }

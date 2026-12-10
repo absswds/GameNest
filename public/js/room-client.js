@@ -63,10 +63,10 @@
     const bar = el.notifyBar;
     if (!bar) return;
     bar.textContent = msg;
-    bar.style.transform = 'translateY(0)';
+    bar.classList.add('show');
     clearTimeout(bar._timer);
     bar._timer = setTimeout(function() {
-      bar.style.transform = 'translateY(-100%)';
+      bar.classList.remove('show');
       bar._timer = null;
     }, 2500);
   }
@@ -476,7 +476,7 @@
       if (msg.type !== 'error') {
         var bar = el.notifyBar;
         if (bar && bar._timer === 0) {
-          bar.style.transform = 'translateY(-100%)';
+          bar.classList.remove('show');
           bar._timer = null;
         }
       }
@@ -490,7 +490,7 @@
         var bar = el.notifyBar;
         if (bar) {
           bar.textContent = _t('reconnecting') || 'Disconnected. Reconnecting…';
-          bar.style.transform = 'translateY(0)';
+          bar.classList.add('show');
           clearTimeout(bar._timer);
           bar._timer = 0;
         }
@@ -701,7 +701,19 @@
     el.shareLinkBtn.addEventListener('click', function() {
       if (!shareUrl) { prefetchShareUrl(); return; }
       var url = shareUrl;
-      var done = function(ok) { if (ok) showToast(_t('link_copied')); };
+      var done = function(ok) {
+        if (!ok) return;
+        var btn = el.shareLinkBtn;
+        btn.style.minWidth = btn.offsetWidth + 'px';
+        btn.classList.add('is-copied');
+        btn.textContent = '✓ ' + _t('link_copied');
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(function() {
+          btn.classList.remove('is-copied');
+          btn.textContent = _t('share_room_link');
+          btn.style.minWidth = '';
+        }, 1600);
+      };
       if (navigator.share) {
         navigator.share({ url: url }).catch(function(err) {
           if (err && err.name === 'AbortError') return; // user cancelled
@@ -1418,8 +1430,8 @@
       );
       builders.push(function(target) {
         target.appendChild(optSegRow(_t('uno_opt_stack'), 'unoStack', [
-          { value: true, label: _t('uno_opt_on') },
-          { value: false, label: _t('uno_opt_off') }
+          { value: false, label: _t('uno_opt_off') },
+          { value: true, label: _t('uno_opt_on') }
         ], unoStack));
         target.appendChild(optSegRow(_t('uno_opt_seven_zero'), 'unoSevenZero', [
           { value: false, label: _t('uno_opt_off') },
@@ -1919,10 +1931,23 @@
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       const tag = document.createElement('div');
-      tag.className = 'player-tag p' + p.index;
+      var extraCls = '';
+      if (game === 'gomoku' || game === 'go9') {
+        extraCls = p.index === 0 ? ' stone-black' : ' stone-white';
+      } else if (game === 'guandan') {
+        extraCls = (p.index % 2 === playerIndex % 2) ? ' team-a' : ' team-b';
+      }
+      tag.className = 'player-tag p' + p.index + extraCls;
       if (state && state.currentPlayer === p.index) tag.classList.add('active');
       const avatar = p.avatar || (p.isBot ? '\u{1F916}' : '\u{1F60A}');
-      tag.innerHTML = '<span class="dot"></span><span class="player-tag-avatar">' + escapeHtml(avatar) + '</span><span class="player-tag-name">' + escapeHtml(p.name) + (p.isBot ? ' \u{1F916}' : '') + '</span>';
+      const botSuffix = (p.isBot && avatar !== '\u{1F916}') ? ' \u{1F916}' : '';
+      let teamBadge = '';
+      if (game === 'guandan') {
+        var sameTeam = (p.index % 2 === playerIndex % 2);
+        var teamText = p.index === (playerIndex + 2) % 4 ? _t('gd_partner_badge') : _t(sameTeam ? 'gd_our_team' : 'gd_opp_team');
+        teamBadge = '<span class="player-team-badge ' + (sameTeam ? 'team-a' : 'team-b') + '">' + escapeHtml(teamText) + '</span>';
+      }
+      tag.innerHTML = '<span class="dot"></span><span class="player-tag-avatar">' + escapeHtml(avatar) + '</span><span class="player-tag-name">' + escapeHtml(p.name) + botSuffix + '</span>' + teamBadge;
       // Tap to show name tooltip (works on touch + mouse)
       tag.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -1931,7 +1956,7 @@
       bar.appendChild(tag);
       if (i < players.length - 1) {
         const vs = document.createElement('span');
-        vs.className = 'vs-text'; vs.textContent = 'VS'; bar.appendChild(vs);
+        vs.className = 'vs-text'; vs.textContent = game === 'guandan' ? '·' : 'VS'; bar.appendChild(vs);
       }
     }
     // Overflowing bar (many players): bring whoever is acting into view
@@ -2221,7 +2246,7 @@
 
   function showResult(winner) {
     if (game === 'mahjong-sichuan' || game === 'mahjong-cantonese') return;
-    exitFullscreen();
+    if (game !== 'texas') exitFullscreen();
     const overlay = el.overlay;
     const resultEl = el.resultText;
     let txt, sub, isWin = false, subHtml = '';
@@ -2327,6 +2352,31 @@
     }
     if (subHtml) el.resultSub.innerHTML = subHtml; else el.resultSub.textContent = sub;
     overlay.style.display = 'flex';
+    if (window.Motion) {
+      var resCard = overlay.querySelector('.overlay-card');
+      if (resCard && typeof resCard.animate === 'function') {
+        resCard.animate(
+          Motion.reduced()
+            ? [{ opacity: 0 }, { opacity: 1 }]
+            : [{ opacity: 0, transform: 'scale(0.95) translateY(8px)' }, { opacity: 1, transform: 'scale(1) translateY(0)' }],
+          { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+        );
+      }
+      if (!Motion.reduced() && subHtml) {
+        var rows = el.resultSub.querySelectorAll('tbody tr');
+        for (var ri = 0; ri < Math.min(rows.length, 6); ri++) {
+          if (typeof rows[ri].animate === 'function') {
+            rows[ri].animate(
+              [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+              { duration: 200, delay: ri * 45, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' }
+            );
+          }
+        }
+      }
+      if (isWin && typeof Motion.confetti === 'function') {
+        Motion.confetti(1200);
+      }
+    }
     var st = el.status;
     st.classList.remove('my-turn');
     // The overlay already says win / draw: keep the top line from repeating it
@@ -2344,7 +2394,16 @@
         accentBtn.onclick = function() { window.doNextRound(); };
       }
     }
-    if (game === 'texas' && state && state.chips && accentBtn) accentBtn.textContent = _t(state.sessionOver ? 'tx_new_session' : 'tx_next_hand');
+    if (game === 'texas' && state && state.chips && accentBtn) {
+      accentBtn.textContent = _t(state.sessionOver ? 'tx_new_session' : 'tx_next_hand');
+      if (!state.sessionOver && (state.chips[playerIndex] || 0) <= 0) {
+        accentBtn.style.display = 'none';
+      } else {
+        accentBtn.style.display = '';
+      }
+    } else if (accentBtn) {
+      accentBtn.style.display = '';
+    }
     pendingRestart = false;
 
     // Stays open until the player dismisses it, so the final board and score can be read.
