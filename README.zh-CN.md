@@ -4,14 +4,14 @@
 
 # GameNest
 
-**41 款断网也能玩的局域网棋牌、麻将、聚会与实时对战游戏——一台手机或电脑开服，其他人扫码用浏览器即刻开玩。**
+**47 款断网也能玩的局域网棋牌、麻将、聚会、运动与实时对战游戏——一台手机或电脑开服，其他人扫码用浏览器即刻开玩。**
 
-🚀 **[在线试玩](https://gamenest-4kww.onrender.com)** · 📦 **[下载安卓 APK / Windows 独立版](https://github.com/absswds/GameNest/releases/latest)** · 📖 **[English](README.md)**
+🚀 **[在线试玩](https://play.jntmkun.cv)** · 📦 **[下载安卓 APK / Windows 独立版](https://github.com/absswds/GameNest/releases/latest)** · 📖 **[English](README.md)**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/absswds/GameNest/actions/workflows/ci.yml/badge.svg)](https://github.com/absswds/GameNest/actions/workflows/ci.yml)
 [![Android APK](https://github.com/absswds/GameNest/actions/workflows/android-apk.yml/badge.svg)](https://github.com/absswds/GameNest/actions/workflows/android-apk.yml)
-[![Games](https://img.shields.io/badge/Games-41-blue.svg)](#游戏列表)
+[![Games](https://img.shields.io/badge/Games-47-blue.svg)](#游戏列表)
 [![Offline](https://img.shields.io/badge/Network-LAN%20%2F%20Offline-orange.svg)](#核心亮点)
 
 </div>
@@ -21,10 +21,10 @@
 ## 核心亮点
 
 - **全程断网可用**：飞机、高铁、露营、地下室都行。一台手机开热点或连同一 WiFi 即可，无账号、无广告、不收集数据。
-- **只需一台设备装服务端**：支持 Android APK、Windows 独立 `.exe` 或 Node.js 启动。其他人扫码、输房间号或点大厅局域网列表，用浏览器直接进。
-- **41 款游戏 + 三档 AI**：覆盖棋盘、扑克、麻将、派对、推理、脑力竞速和实时对战；支持简单 / 普通 / 困难 AI 补位与多款单人练习。
+- **只需一台设备装服务端**：支持 Android APK、Windows 独立 `.exe` 或 Node.js 启动。其他人扫码、输房间号或点大厅局域网列表，用浏览器直接进。安卓主机切到别的 App 或锁屏，房间照样在线，通知里能看到轮到谁。
+- **47 款游戏 + 独立 AI 难度**：覆盖棋盘、扑克、麻将、派对、推理、脑力竞速、运动竞技和实时对战；每个 AI 座位可单独设简单 / 普通 / 困难难度（20 款棋牌另有「噩梦」档），支持多款单人练习，内置 20 个动物插画头像。
 - **真隐藏信息 + 断线秒回**：手牌、身份等私密信息只发给本人，抓包也看不到；锁屏或误关页面后，大厅返回卡片一键回到原座位。
-- **中英双语 & 轻量技术栈**：界面与规则教程均支持中英切换，基于 Express 4 + `ws` + 原生 JS（无需构建），扩展新游戏很轻松。
+- **中英双语、深浅色 & 轻量技术栈**：界面、动画教学卡与规则教程均支持中英切换，基于 Express 4 + `ws` + 原生 JS（无需构建），扩展新游戏很轻松。
 - **AI 也能入座打牌**：可选 MCP 服务（`mcp/`），支持 Claude、Cursor、Codex 等 AI 作为普通玩家加入对局，见 [mcp/README.zh-CN.md](mcp/README.zh-CN.md)。
 
 ## 界面预览
@@ -67,7 +67,7 @@
 ### 方式一：直接下载开玩（免配环境）
 
 - **Android / Windows**：前往 [GitHub Releases](https://github.com/absswds/GameNest/releases/latest) 下载最新安卓 APK 或 `GameNest-Windows.exe`。
-- **在线试玩**：直接在浏览器打开 **[在线试玩](https://gamenest-4kww.onrender.com)**。
+- **在线试玩**：直接在浏览器打开 **[在线试玩](https://play.jntmkun.cv)**。
 
 ### 方式二：源码运行（需 Node.js 18+）
 
@@ -86,10 +86,10 @@ npm start
 | --- | :---: | --- |
 | **棋盘对弈** | 9 | 井字棋、五子棋、中国象棋、国际象棋、西洋跳棋、四子棋、黑白棋、围棋 9路、战舰 |
 | **牌桌竞技** | 12 | 德州扑克、斗地主、跑得快、掼蛋、麻将（四川 / 广东）、大老二、红心大战、二十一点、达芬奇密码、魔力桥、骗子酒馆、三国身份局 |
-| **派对同乐** | 12 | 大富翁、飞行棋、UNO、爆炸猫、狼人杀、谁是卧底、你画我猜、快问快答、大话骰、抽鬼牌、数字炸弹、真心话大冒险 |
+| **派对同乐** | 15 | 大富翁、飞行棋、UNO、爆炸猫、狼人杀、谁是卧底、你画我猜、快问快答、大话骰、抽鬼牌、数字炸弹、真心话大冒险、手速大比拼、你比我猜、海龟汤 |
 | **脑力闯关** | 5 | 羊了个羊、24点、数独、2048、扫雷竞速 |
-| **实时对战** | 2 | 合成大西瓜、贪吃蛇大乱斗 |
-| **运动竞技** | 1 | 台球（中式八球 / 斯诺克） |
+| **实时对战** | 3 | 合成大西瓜、贪吃蛇大乱斗、泡泡吞吞 |
+| **运动竞技** | 3 | 台球（中式八球 / 斯诺克）、桌上冰球、迷你高尔夫 |
 
 ## 常用命令
 

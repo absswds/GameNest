@@ -45,11 +45,11 @@
       sections: [
         { h: '游戏目标', p: '2–3 人局每人开局 4 张牌，4 人局每人 3 张。猜出对手牌上的数字，把它翻开；一名玩家所有牌的数字都被翻开（被猜中或罚翻）即被淘汰，最后存活的玩家获胜。' },
         { h: '牌组', p: '26张牌：黑色 0-11、白色 0-11，外加 2 张万能牌（★）。万能牌可放在任意位置。' },
-        { h: '排序规则', p: '数字从小到大排列，相同数字黑色在左、白色在右。万能牌停留在你放置的位置，不会被自动排序移动。' },
+        { h: '排序规则', p: '数字从小到大排列，相同数字黑色在左、白色在右。万能牌停留在你放置的位置，不会被自动排序移动；新插入的牌如果正好落在万能牌旁边，会放在它右侧。' },
         { h: '公开信息', p: '所有牌的颜色（黑/白）对所有人公开，只有数字是隐藏的。你需要猜对手牌的数字。' },
         { h: '回合流程', p: '①抽牌：从牌堆抽一张牌（只有自己能看）。②猜牌：点击对手的一张暗牌，选择数字猜测，或按"猜★"猜万能牌。③猜对：该牌翻开，可继续猜，或按"过"结束回合。④猜错：抽到的牌面朝下插入你的牌列，然后你必须翻开自己的一张暗牌。⑤过：不猜，将抽到的牌面朝下插入自己的牌列，轮到下家；猜对后结束回合同样如此。' },
         { h: '惩罚阶段', p: '猜错后需翻开自己一张未翻的牌。点击自己的暗牌选择翻开哪张。翻开后轮到下家。' },
-        { h: '万能牌', p: '抽到万能牌时（包括开局抽到的第一张），需要自己选择把它插在牌列的哪个位置。放好之后整局都不会再移动。猜万能牌时按"猜★"按钮。' },
+        { h: '万能牌', p: '抽到万能牌时（包括开局抽到的第一张），需要自己选择把它插在牌列的哪个位置。放好之后整局都不会再移动，左边的邻居也不会变。猜万能牌时按"猜★"按钮。' },
       ]
     },
     uno: {
@@ -70,10 +70,10 @@
         { h: '游戏目标', p: '地主需先出完所有牌，农民方任意一人先出完则农民胜。' },
         { h: '发牌', p: '每人17张，底牌3张。确定地主后，地主获得底牌。' },
         { h: '叫地主', p: '房主可选两种方式，默认「叫抢」：轮流选择叫地主或不叫，有人叫后，没放弃叫牌的其他人可依次选择抢，最后叫或抢的人成为地主（叫地主 ×3，每抢一次再 ×2）。「叫分」：轮流叫 0–3 分，叫 3 分立刻成为地主，否则最高分者当地主。无人叫则重新发牌。' },
-        { h: '牌型', p: '单张、对子、三条、三带一、三带二、顺子（≥5张连续）、连对（≥3对连续）、飞机（连续三条，可各带一张单牌或各带一对）、四带二（四张带两张单牌或两对）、炸弹（四张相同）、火箭（大王+小王）。顺子、连对、飞机都不能包含 2 和王。' },
+        { h: '牌型', p: '单张、对子、三条、三带一、三带二、顺子（≥5张连续）、连对（≥3对连续）、飞机（连续三条，可各带一张单牌或各带一对；带的单牌可以点数相同，如 333444555 带 777）、四带二（四张带两张单牌或两对）、炸弹（四张相同）、火箭（大王+小王）。顺子、连对、飞机都不能包含 2 和王。' },
         { h: '出牌规则', p: '地主先出，可出任意牌型。后面的人必须出相同牌型、相同张数且更大的牌（或炸弹/火箭），也可以选择「过」；连续两人过牌后，最后出牌的人重新自由出牌。房主可设每手限时（10/20/60/300 秒），跟牌时超时会自动「过」。' },
         { h: '大小', p: '火箭 > 炸弹 > 普通牌。普通牌按 3<4<5<6<7<8<9<10<J<Q<K<A<2<小王<大王。' },
-        { h: '计分与局数', p: '每局基础 100 分：地主赢则地主 +200、两名农民各 −100，农民赢则相反。「叫抢」模式中叫地主 ×3、每次抢再 ×2；每打出一个炸弹或火箭，分数再 ×2。房主可选 3/6/9/12 局，积分累计；进入最后一局前，全员同意可再加 3 局。' },
+        { h: '计分与局数', p: '每局基础 100 分：地主赢则地主 +200、两名农民各 −100，农民赢则相反。「叫抢」模式中叫地主 ×3、每次抢再 ×2；每打出一个炸弹或火箭，分数再 ×2。房主可选 3/6/9/12 局，积分累计，全部打完后累计积分最高的人获胜，并列最高则共享胜利。进入最后一局前，全员同意可再加 3 局。' },
       ]
     },
     'exploding-kittens': {
@@ -81,7 +81,7 @@
         { h: '目标', p: '爆炸猫是 2-6 人的淘汰游戏：抽到爆炸猫又没有拆除牌就出局，最后活下来的人获胜。本版本没有「拒绝」牌，也没有组合猫牌。' },
         { h: '牌堆与发牌', p: '牌堆包含爆炸猫 6 张、拆除 4 张，以及攻击、跳过、洗牌、偷牌、索取各 4 张、预知 5 张，人数越多这些功能牌按 ceil(人数/2) 倍增加。每人先发 4 张牌，再各补 1 张拆除。人数 - 1 张爆炸猫放入牌堆，剩余的拆除牌也洗进牌堆。5-6 人时有人没有拆除牌。' },
         { h: '回合流程', p: '你的回合可以先打出任意张功能牌，然后必须抽一张牌结束回合。点「抽牌」直接结束出牌阶段并抽牌。' },
-        { h: '功能牌', p: '跳过：结束本回合且不抽牌；若你欠着额外回合，只消耗其中一个。攻击：结束回合不抽牌，指定一名玩家（不指定默认下家），该玩家要多打一个回合，多次攻击会叠加。预知：偷看牌堆顶 3 张，只有你自己能看到。洗牌：打乱牌堆。偷牌与索取：效果相同，从你指定的活着的玩家手中随机抽走一张牌，之后直接进入抽牌阶段，不能再出牌。' },
+        { h: '功能牌', p: '跳过：结束本回合且不抽牌；若你欠着额外回合，只消耗其中一个。攻击：结束回合不抽牌，指定一名玩家（不指定默认下家）连打 2 个回合。被攻击的人如果还欠着额外回合就再打出攻击，没打完的回合全部转给新目标，再加 2 个（2 变 4，再变 6）。预知：偷看牌堆顶 3 张，只有你自己能看到。洗牌：打乱牌堆。偷牌与索取：效果相同，从你指定的活着的玩家手中随机抽走一张牌，之后仍可继续出牌，想好了再抽牌结束回合。' },
         { h: '爆炸与拆除', p: '抽到爆炸猫时，若手中有拆除牌则自动使用，然后由你决定把爆炸猫放回牌堆哪里：最上面（下一张就是它）、第 2 张、第 3 张、牌底或随机，别人看不到你的选择。没有拆除牌就淘汰，手牌弃掉。单独打出拆除牌没有任何效果。' },
         { h: '胜负', p: '场上只剩一名玩家时，该玩家获胜。牌堆被抽空时会提示牌堆为空。' },
         { h: '提示', p: '用预知牌判断下一张是否爆炸，再决定抽牌还是跳过或攻击。拆除牌留给自己，不要浪费。人数多时留意谁手里有拆除，可以用偷牌削弱对手。' },
@@ -116,7 +116,7 @@
         { h: '同时进行', p: '没有回合，大家同时操作，每人有自己独立的棋盘，互相看得到进度但互不影响。每人的雷区是各自独立的一份，开局布局相同，但会因各自的第一下而不同，别人踩到的位置不一定对你有参考价值。' },
         { h: '翻格与数字', p: '翻开一格会显示周围 8 格的雷数。数字为 0 的格子会自动向四周连锁展开。每位玩家自己的第一次翻格一定不是雷，若本来是雷会在你的棋盘上被挪到别处。' },
         { h: '插旗', p: '对可疑的格子插旗做标记，再点一次取消。旗子数量不限，只是个人记号，不会判断对错；插了旗的格子不能翻开，要先取消旗。已翻开的格子不能插旗。' },
-        { h: '淘汰与胜负', p: '踩到雷的人立即出局，棋盘保留供旁观。只剩 1 名存活者时，该玩家立即获胜；所有人同时出局则平局；单人游玩时踩雷即失败。第一个翻完 85 个安全格的人立刻获胜，游戏结束。' },
+        { h: '淘汰与胜负', p: '踩到雷的人立即出局，棋盘保留供旁观。只剩 1 名存活者时，该玩家立即获胜；最后几人同时出局时，翻开安全格最多的人赢，一样多才算平局；单人游玩时踩雷即失败。第一个翻完 85 个安全格的人立刻获胜，游戏结束。' },
         { h: '操作', p: '电脑上左键翻开、右键插旗；手机上轻点翻开，长按约 0.5 秒插旗。1 人也可以开局，当作单人扫雷练习。' },
         { h: '提示', p: '速度和稳妥要平衡：多人时稳健的人可以等对手踩雷，但对手也可能抢先翻完。先找数字 1 的孤立角落，用旗标出确定的雷，再用数字互相推理。' },
       ]
@@ -136,7 +136,7 @@
       sections: [
         { h: '目标', p: '不要成为最后拿着鬼牌的人。使用 52 张牌加 1 张鬼牌（共 53 张）轮流发给 2～6 人，所以每人手牌数可能相差 1 张。' },
         { h: '配对弃牌', p: '开局和每次摸牌后，手上点数相同的两张会自动成对弃掉；鬼牌不能配对。手牌是对其他人隐藏的。' },
-        { h: '摸牌', p: '座位 1 先开始。轮到你时，从下一位还有手牌的玩家那里盲抽一张：先点选要抽谁，再点其中一张背面的牌。若抽到的牌能与你手中的牌配对，会自动弃掉。' },
+        { h: '摸牌', p: '座位 1 先开始。轮到你时，从下一位还有手牌的玩家那里盲抽一张：点其中一张背面的牌就行，抽谁由座位顺序决定。若抽到的牌能与你手中的牌配对，会自动弃掉。' },
         { h: '跳过', p: '手牌打光的玩家直接跳过，不再参与抽牌。' },
         { h: '胜负', p: '当只剩一名玩家手里还有牌时游戏结束，他手里的就是鬼牌，他输了，其余所有人都算赢。没有计时限制。' },
         { h: '技巧', p: '抽牌时可以观察对方抽牌的犹豫表情；手里有鬼牌时尽量让别人觉得它是别的牌。位置并无规律，运气成分较大，轻松玩就好。' },
@@ -146,7 +146,7 @@
       sections: [
         { h: '游戏目标', p: '出牌面朝下声称牌面，可以说谎也可以说真话。活到最后即是赢家！' },
         { h: '牌堆', p: 'J、Q、K（每花色各 2 张 = 24 张）+ 万能牌★（4 张）+ 鬼牌👻（1 张）。万能牌永远是"真话"，鬼牌被质疑时除出牌者外所有人开枪。' },
-        { h: '回合流程', p: '①系统抽一张主题牌（J/Q/K 之一）。②每人发 5 张手牌，轮流面朝下出 1–3 张牌，并声称它们都是该主题牌。③下家可以接着出牌，或质疑上家刚出的那一手。④质疑后翻开上家那一手：只要有一张不是主题牌（万能牌除外）就算撒谎，撒谎者开枪；全是真的，则质疑者开枪。然后重新洗牌发牌开始新一圈。没牌的人会被跳过；如果其他人都没牌了，轮到的人只能质疑。' },
+        { h: '回合流程', p: '①系统抽一张主题牌（J/Q/K 之一）。②每人发 5 张手牌，轮流面朝下出 1–3 张牌，并声称它们都是该主题牌。③下家可以接着出牌，或质疑上家刚出的那一手。④质疑后翻开上家那一手：只要有一张不是主题牌（万能牌除外）就算撒谎，撒谎者开枪；全是真的，则质疑者开枪。然后重新洗牌发牌开始新一圈，由被质疑那一手的出牌者的下家先出。没牌的人会被跳过；如果其他人都没牌了，轮到的人只能质疑。' },
         { h: '俄罗斯转盘', p: '每人一把 6 发弹仓的左轮手枪，只有 1 发子弹，位置在 1–6 中独立随机（不同人的位置可能相同）。轮到开枪时扣一次扳机：弹仓每次开火前进一格，第 N 枪恰好是子弹位置即阵亡，否则安全。弹仓不会重新装填，进度保留到游戏结束，所以越往后越危险。' },
         { h: '万能牌★', p: '万能牌可当作任何牌。如果被质疑的那一手里只有主题牌和万能牌，质疑者自己开枪。' },
         { h: '鬼牌👻', p: '打出鬼牌并声称是主题牌，如果被质疑 → 出牌者之外的所有人都要开一枪！俗称"一网打尽"。' },
@@ -173,7 +173,7 @@
       title: '四川麻将',
       sections: [
         { h: '游戏目标', p: '凑出胡牌牌型（4组面子+1对将），成为胡牌的玩家。四川麻将采用"血战到底"规则——一家胡了不结束，继续打到3家胡或流局。' },
-        { h: '定缺', p: '开局每人选一门花色（万/筒/条）作为“缺门”，胡牌时手牌里不能再有缺门花色的牌，所以要尽早打光，建议选手里最少的那门。四川麻将只有万、筒、条共 108 张牌，没有风牌、箭牌和花牌，也不能吃牌，只能碰和杠。' },
+        { h: '定缺', p: '开局每人选一门花色（万/筒/条）作为“缺门”，胡牌时手牌里不能再有缺门花色的牌；缺门花色也不能碰、不能杠，只能打掉。所以要尽早打光，建议选手里最少的那门。四川麻将只有万、筒、条共 108 张牌，没有风牌、箭牌和花牌，也不能吃牌，只能碰和杠。' },
         { h: '什么叫面子', p: '面子是胡牌的基本组合，有三种：①顺子——同花色连续3张（如2万3万4万、5筒6筒7筒）；②刻子——3张完全相同（如3筒3筒3筒、9条9条9条）；③杠——4张相同（算作一组面子，额外加分）。' },
         { h: '什么叫将', p: '将是一对完全相同的牌（如 5万5万）。普通胡牌必须有且仅有 1 对将。' },
         { h: '怎么碰牌', p: '别人打出的牌，你手里有 2 张相同 → 可以碰。碰后三张刻子亮在自己面前，然后你必须立即打出一张牌，不摸牌，这一回合不能自摸胡牌也不能杠。多人同时响应一张弃牌时，按出牌者之后的座次依次表态，优先级为胡 > 杠 > 碰。四川麻将不能吃牌。' },
@@ -200,7 +200,7 @@
         { h: '怎么胡牌', p: '自摸或点炮。胡牌公式：4组面子+1对将。七对也可胡。' },
         { h: '番种', p: '平胡 1 番起算。加番：自摸 +1、断幺九（无 1/9 和字牌）+1、杠上开花 +1、海底捞月（最后一张牌自摸）+1、对对和（碰/杠了 3 组以上且全是刻子）+2、混一色 +2、七对 +2、清一色 +8、大三元 +8、大四喜 +8、十三幺 +8。开启「红中百搭」且手里有红中时胡牌再 +1 番。' },
         { h: '起胡与封顶', p: '房主可设「起胡番数」（不限 / 1 番 / 3 番，番数不够不能胡）和「封顶番数」（不封顶 / 3 / 4 / 5 番）。' },
-        { h: '特殊番型', p: '大三元：中发白三组刻子。大四喜：东南西北四组刻子。十三幺：13种幺九字牌各1张+任1张成对。这些番型无需满足标准4面子+1对结构即可胡牌。' },
+        { h: '特殊番型', p: '大三元：中发白三组刻子。大四喜：东南西北四组刻子。这两种碰出来、杠出来的也算，整手仍要凑成 4 面子 + 1 对将。十三幺：13种幺九字牌各1张+任1张成对，不需要标准结构。' },
         { h: '买码', p: '胡牌后自动从牌尾翻 4 张牌，每翻到一张风牌（东南西北）或箭牌（中发白）额外 +1 番（牌组里没有花牌）。房主可在房间设置里关闭买码。' },
         { h: '多局积分', p: '每局得分累计到总分。胡牌者下局坐庄，荒庄则顺时针换庄。没有固定局数，可以一直开下一局。' },
         { h: '获胜策略', p: '鸡平胡节奏快，优先听牌；注意保留中张（4-6），边张（1/9）难组搭；观察对手吃碰判断其牌型；有胡就胡，不要贪大番。' },
@@ -225,7 +225,7 @@
         { h: '行进路线', p: '主路径共 52 格，每个座位的起点相差 13 格。走完一圈后进入 6 格终点通道，需要正好走到终点（第 58 步）。步数超过终点时会倒退弹回。从主路径进入终点通道时不会弹回。' },
         { h: '击落', p: '落到有对方飞机的格子上，会把该格上所有对方飞机送回机场。本版没有安全格。' },
         { h: '飞跃与同色跳', p: '第 8 步的飞行格：落在这里会直接飞到第 32 步并停下，落点上的敌机同样被击落。自己颜色的格子（步数能被 4 整除，但不含第 8 步）：落在这里会前跳 4 格并停下，只有跳后仍在主路径内（小于 52）才生效。' },
-        { h: '连续掷骰', p: '掷出 6 可以再掷一次。连续三次 6 则本回合作废。如果所有飞机都在机场或终点，连续 5 次没掷出 6，下一次必定为 6（保底）。' },
+        { h: '连续掷骰', p: '掷出 6 可以再掷一次。连续三次 6 则本回合作废。如果所有飞机都在机场或终点，保底生效：已经连续 4 次没掷出 6 时，第 5 次必定是 6。' },
         { h: '无法行动', p: '没有任何飞机可以移动时，系统自动跳过回合；若这次是 6 则仍可再掷。棋子颜色是随机分配的，仅为外观。' },
         { h: '提示', p: '尽量用 6 起飞增加场上飞机数，优先选择能击落对方或能飞跃的落点，终点前要算好点数，避免弹回。' },
       ]
@@ -308,7 +308,7 @@
     drawguess: {
       sections: [
         { h: '游戏目标', p: '和朋友一起画图、猜词与传递信息。房主可选择实时抢答的舞台猜词，或会逐步跑偏的悄悄话传画。' },
-        { h: '两种玩法', p: '🎤 舞台猜词：一名画家实时作画，其余玩家同时抢答（可无限次猜，忽略空格和大小写）。猜得越早分越高（最低 2 分，不限时固定 10 分），画家每有一人猜中得 1 分。全员猜中或时间到则本轮结束，每人轮流当一次画家，总分最高者获胜。🔇 悄悄话传画：第 1 人看到词后作画 → 第 2 人看画猜词 → 第 3 人根据这个猜测作画 → 交替到最后一人。结束后全员投票判断最终结果是否仍符合原词：符合则起点玩家得 3 分。每人轮流当一次起点，总分最高者获胜。' },
+        { h: '两种玩法', p: '🎤 舞台猜词：一名画家实时作画，其余玩家同时抢答（可无限次猜，忽略空格和大小写）。猜得越早分越高（最低 2 分，不限时固定 10 分），画家每有一人猜中得 1 分。全员猜中或时间到则本轮结束，每人轮流当画家，次数相同（不到 6 人时，默认会多轮几次），总分最高者获胜。🔇 悄悄话传画：第 1 人看到词后作画 → 第 2 人看画猜词 → 第 3 人根据这个猜测作画 → 交替到最后一人。结束后全员投票判断最终结果是否仍符合原词：符合则起点玩家得 3 分。每人轮流当一次起点，总分最高者获胜。' },
         { h: '选词', p: '第一位画家从几个候选词中选一个开画（候选词数量可在房间设置中调整）。超时会自动选第一个词。' },
         { h: '画画', p: '轮到你画时，根据词语（或上一位玩家猜的词）在画板上作画。可换颜色、笔宽，可用橡皮和清空。限时结束会自动提交。' },
         { h: '猜词', p: '轮到你猜时，看上一位玩家的画，输入你猜的词。你的答案会传给下一位画家。' },
@@ -320,7 +320,7 @@
       sections: [
         { h: '游戏目标', p: '通过买地、收租让对手破产，成为最后存活的玩家。每人起始 1500 元。' },
         { h: '掷骰移动', p: '轮到你点「掷骰子」，棋子按两枚骰子点数之和前进。经过或停在起点可领 200 元。掷出双骰（两枚点数相同）时，本次落地结算完后可以再掷一次；连续三次双骰则不移动，直接入狱。' },
-        { h: '买地与收租', p: '停在无主的地产/车站/电力公司可花钱购买（不买就保持无主，没有拍卖）。停在别人的地产要付租金：地产租金按卡面，随房子数增加；车站按对方拥有的车站数收 25/50/100/200 元；电力公司按本次骰子点数之和 ×10 收租。' },
+        { h: '买地与收租', p: '停在无主的地产/车站/电力公司可花钱购买（不买就保持无主，没有拍卖）。停在别人的地产要付租金：地产租金按卡面，随房子数增加；车站按对方拥有的车站数收 25/50/100/200 元；电力公司按本次骰子点数之和 ×10 收租。点棋盘上的格子可以看它的地契（各级租金、盖房价、主人），电脑上把鼠标停在格子上也行。' },
         { h: '垄断与建房', p: '集齐同色组的全部地产即垄断：空地租金翻倍，并且在自己的回合里可以花钱盖房（每级造价为地价的一半，最多 5 级 = 旅馆），租金大涨。' },
         { h: '机会卡', p: '停在「❓机会」格抽一张卡：可能得钱、罚款、向每位玩家收 50 元、前进/后退、回到起点、直接入狱，或获得免租卡（免一次租金，用掉即失效，地产、车站和电力公司都适用）。抽到前进/后退卡后，会在新位置继续结算（购买、付租金、交税）。' },
         { h: '税与其他格子', p: '「所得税」格要交 200 元；「探监」和「免费停车」格没有任何效果。' },
@@ -422,6 +422,15 @@
     },
   };
 
+  TUTORIALS_ZH.airhockey = {
+    sections: [
+      { h: '目标', p: '2 人实时对战。每人守住自己一端的球门，用球拍把冰球打进对方球门。先拿到目标分数的人获胜（房间设置可选 5、7 或 9 分，默认 7 分）。' },
+      { h: '操作', p: '你的球门永远在屏幕下方（手机横拿时在左侧）。按住球桌拖动，球拍会跟着手指移动；球拍只能在自己这半场活动，不能越过中线。' },
+      { h: '击球', p: '冰球碰到球拍时会按球拍的移动方向和速度弹出：迎着冰球快速推出去，球就更快。冰球碰到边库会反弹，可以借边库斜着射门绕过对方的球拍。冰球有最高速度，在桌面上会慢慢减速。' },
+      { h: '进球', p: '冰球的中心越过球门线就算进球。进球后暂停约 1 秒，冰球放回失球一方的半场，由失球一方先发球。' },
+      { h: '电脑与技巧', p: '可添加电脑并选择难度：简单反应慢、出手偏，困难几乎不放空门。守门时别离球门太远，站在冰球和球门之间；进攻时从冰球后方推出去，多用边库反弹。' },
+    ]
+  };
   TUTORIALS_ZH.undercover = {
     sections: [
       { h: '目标', p: '4–10 人词汇推理派对游戏。大多数玩家是平民（拿到同一个词），1–2 名玩家是卧底（拿到意思相近的另一个词），6 人以上还可开启 1 名白板（没有词语，属于卧底阵营）。活着的时候谁都不知道自己是平民还是卧底（白板知道自己没有词）。' },
@@ -445,7 +454,7 @@
   };
   TUTORIALS_ZH.quizrace = {
     sections: [
-      { h: '目标', p: '快问快答支持 1～8 人同时进行。每题给出四个选项，全员同时在倒计时内抢答，全部题目答完后按总积分高低决出胜负。' },
+      { h: '目标', p: '快问快答支持 1～8 人同时进行。每题给出四个选项，全员同时在倒计时内抢答，全部题目答完后总积分最高者获胜，最高分并列算平局。' },
       { h: '答题流程', p: '每道题每位玩家只能提交一次答案，锁定后不可更改。当所有玩家都作答完毕或倒计时结束时，进入 3 秒公布阶段，揭晓正确答案、所有人的选择与本题得分，随后自动进入下一题。' },
       { h: '计分与连对', p: '答错或超时得 0 分；答对得分为 500 + 四舍五入(500 × 剩余时间比例)，越快作答分数越高（最高 1000 分）。从连续第 3 题答对起，每题额外获得 +100 连对奖励；一旦答错或超时，连对清零。' },
       { h: '双倍积分', p: '每局的最后 3 道题为「双倍积分」回合，基础与时间分翻倍（连对奖励仍为 +100），是逆转局势的关键。' },
@@ -470,6 +479,16 @@
       { h: '房间设置', p: '房主可以设置初始骰子数（3/4/5 颗）、是否开启 1 点万能、每手限时（不限时/15/20/30 秒）以及电脑难度。开骰结果会展示 5 秒，点击「继续」可立即开始下一轮。' },
     ]
   };
+  TUTORIALS_ZH.minigolf = {
+    sections: [
+      { h: '目标', p: '1～6 人轮流推杆，打完 3、6 或 9 个原创球洞（房间设置，默认 9 洞）。每洞把球打进洞杯，全部球洞的总杆数最少者获胜；总杆数相同的玩家共享胜利。' },
+      { h: '击球', p: '轮到你时，在球场任意位置按住并向后拖动，像弹弓一样：箭头指向的方向就是出球方向，拖得越远力度越大（球周围的圆环和上方的力度条会显示力度），松手即击球。拖回起点附近再松手可以取消。竖屏时球场会转成竖向，发球台在下方。' },
+      { h: '轮流与进洞', p: '每洞由还没进洞的玩家按座位顺序轮流击球，每洞的首位击球者逐洞轮换。球与球之间不会相撞。球缓慢滚过洞杯就会落洞；速度太快会从洞口弹开继续滚动。' },
+      { h: '障碍', p: '木边和墙会反弹球，圆形缓冲柱反弹更强；沙坑会让球很快停下；坡道按箭头方向持续推球；落入水中罚 1 杆，球回到这一杆的击球位置。第 6 洞的红色挡板每打一杆（任何人）就移动一格，虚线框标出它接下来的位置；挡板移到停着的球上时，会把球从最近的一边推出来。' },
+      { h: '杆数上限', p: '每洞最多 6 杆：第 6 杆后仍未进洞（包括罚杆计满 6 杆），本洞直接记 7 杆并拿起球。中途离开的玩家，等其他人都打完这一洞后也记 7 杆。结算会显示每洞杆数和与标准杆的差值。' },
+      { h: '电脑', p: '可以加电脑并选择难度。电脑会用同样的物理计算大量候选击球，按到洞杯的路程和风险打分；难度越高，选择越稳、出手越准。' },
+    ]
+  };
   TUTORIALS_ZH.guandan = {
     sections: [
       { h: '游戏目标与组队', p: '掼蛋是四人两对两的跑牌升级游戏（对家为队友）。使用两副牌加四张王共 108 张牌，每人 27 张。最先出完牌的玩家为「头游」，只要有一方两名队员都出完牌，本局立即结束。' },
@@ -479,6 +498,41 @@
       { h: '升级与过 A', p: '头游所在队伍赢得本局：搭档二游升 3 级，搭档三游升 2 级，搭档末游升 1 级（级数顺序 2～10、J、Q、K、A）。标准模式打到 A 时，若在 A 级再赢一局且搭档不是末游（+2 或 +3）即过 A 夺冠；若仅 +1 则继续打 A。' },
       { h: '进贡、还贡与抗贡', p: '从第 2 局起：单下（仅末游属于输方）时，末游自动将自己最大的非逢人配牌进贡给头游；双下（输方包揽三游和末游）时，两人都进贡，较大的牌给头游（同大则三游给头游），较小的给二游。若进贡方合计持有两张大王，则抗贡成功免进贡，由头游先出。收到贡牌的玩家需还贡一张自然点数 10 及以下的牌，之后由给头游进贡的玩家领出。' },
       { h: '房间设置', p: '房主可选择赛制（标准过 A、4 局或 8 局按结束时级数高低分胜负）、每手限时（不限时/20/30 秒）和电脑难度。' },
+    ]
+  };
+  TUTORIALS_ZH.reflexparty = {
+    sections: [
+      { h: '目标', p: '手速大比拼适合 2～8 人同乐。每轮全员同时面对一个 5～7 秒的小挑战，共有 16 种小游戏，一局内不重复。最终总积分最高者获胜（同分并列获胜）。' },
+      { h: '16 种小挑战', p: '①狂点：5 秒内猛点大按钮（上限 60 次）；②变绿就点：等变绿后立刻点击，抢跑或小于 80 毫秒算失败；③记颜色：先看 2 秒颜色顺序（4～7 个）再按序点击；④找不同：在 4×4～6×6 矢量图案中找出唯一细节不同的一格；⑤数一数：图形闪现后选出目标图形个数；⑥心算：从 4 个选项选出算式答案；⑦按顺序：把 9 个数字从小到大点完；⑧箭头方向：红箭头点反方向，其余点同向；⑨看颜色别看字：按提示选字的颜色或字的意思；⑩掐秒表：计时 1 秒后隐藏，在目标时间附近 0.7 秒内点击；⑪谁最大：无视字号大小，点数值最大的卡片；⑫打地鼠：7 秒内打地鼠 +1 分，点炸弹 -2 分；⑬找双胞胎：找出唯一出现两次的图案；⑭少了谁：记住 5～7 个图案，隐藏后选出消失的那一个；⑮猜拳反着来：按要求选要赢、要输或要平手的手势；⑯哪边多：快速判断左右哪边圆点更多。' },
+      { h: '排名与计分', p: '每轮先有 2 秒说明，挑战后用 2.5 秒公布排名：第 1 名 10 分、第 2 名 8 分、第 3 名 6 分，第 4～8 名依次为 5、4、3、2、1 分；答错、抢跑或超时得 0 分。速度类按用时从快到慢排名；狂点与打地鼠按次数或得分从高到低排名（同分并列名次与得分）；掐秒表按与目标时间的误差从小到大排名（误差相同并列）。' },
+      { h: '难度与最后三局双倍', p: '房间难度（简单 / 普通 / 困难）不仅改变电脑速度和准度，也会提高题面难度：如找不同格子更大、细节更细，数一数混入干扰图形，记颜色与少了谁数量更多，按顺序变成 1～99 乱序数字，哪边多差值更小且 1.2 秒后隐藏，心算出现两步运算与未知数，且困难模式最后三局双倍积分必定抽自高难题目。' },
+      { h: '房间设置', p: '房主可设置回合数（5/10/15 轮，默认 10 轮）和难度（简单/普通/困难）。' },
+    ]
+  };
+  TUTORIALS_ZH.bubblegulp = {
+    sections: [
+      { h: '目标', p: '2～8 人实时对战。每位玩家在 2000×2000 的场地里控制 1～8 颗细胞移动，吃豆子和小泡变大，吞掉比自己小的对手。倒计时结束时所有细胞的总体积最大的玩家获胜（总体积相同则并列获胜）。' },
+      { h: '操作', p: '手机端在画面左侧按住拖动，会出现虚拟摇杆控制方向，右下角两个按钮分别是吐泡和分裂；电脑端可用方向键或按住鼠标左键朝指针方向移动，按空格键分裂，按 W 键吐泡。细胞越大移动越慢。' },
+      { h: '分裂与合并', p: '体积达到至少 800（初始体积的 2 倍）的细胞在分裂时会一分为二（上限 8 颗），新细胞朝当前移动方向向前冲刺约 3～4 个半径。分裂后的细胞在 10～20 秒冷却期内会互相推开不重叠；冷却结束后重叠即重新合并。' },
+      { h: '吐泡与吞噬', p: '体积达到 472 以上的细胞会消耗 36 体积朝移动方向吐出一颗约 29 体积的小泡，滑动停下后所有人（包括自己）都能吃。当对方细胞半径小于你的 85% 且圆心进入你的细胞内时即可吞掉对方。所有细胞都被吞掉后会在 2 秒后以初始大小重生，并获得 1.5 秒出生护盾。' },
+      { h: '体积衰减与设置', p: '玩家总体积超过软上限后会缓慢自然衰减，防止领先者无限滚雪球。房主可选择对局时长（2、3 或 5 分钟）和电脑难度。' },
+    ]
+  };
+  TUTORIALS_ZH.charades = {
+    sections: [
+      { h: '目标', p: '2～12 人聚会猜词游戏，大家轮流当表演者。每次猜中时表演者和猜中者各得 1 分，全部轮完后总分最高者获胜（同分可并列）。' },
+      { h: '一回合怎么玩', p: '小明看到「长颈鹿」（只有表演者看得到词，大家只看得到「3 个字」提示），伸长脖子走路；小红大声喊「长颈鹿！」，小明点小红的头像，两人各 +1 分，立刻出下一个词，也可以点「换一个词」跳过。' },
+      { h: '回顾改判', p: '倒计时结束后列出本轮所有词。表演者或房主可以点击词条改判归属给其他玩家，或改成「没人猜中」，确认后点「下一位」。' },
+      { h: '贴额头猜词与设置', p: '只传一台手机时可切到「贴额头猜词」：猜词人把手机举在额头、屏幕朝外，朋友比划提示，点右半边或低头算猜对，左半边或抬头跳过。房主可设每轮限时（60 / 90 / 120 秒，默认 90 秒）、轮数（1～3 轮）、词库分类和比划方式（可以说话 / 只能比划）。' },
+    ]
+  };
+  TUTORIALS_ZH.turtlesoup = {
+    sections: [
+      { h: '目标', p: '2～12 人聚会推理游戏。大家轮流当主持人，每人主持次数相同。每道题的汤底拆成 3～4 个关键点，其他玩家每猜中一个关键点得 1 分，主持人不计分，全部轮完后总分最高者获胜（同分可并列）。' },
+      { h: '流程', p: '主持人先从 3 道备选题中挑选一道（此时只看得到题目名和难度），确认后正式公布「汤面」并只有主持人看得到「汤底」（可随时点「遮住」防偷看）。' },
+      { h: '提问与回答', p: '其他玩家提问只能得到主持人「是 / 不是 / 无关 / 接近了」四种回答。当面说模式可直接口头提问，主持人点屏幕按钮广播回答；打字模式每人每次最多留一条未回答的问题（1–60 字），主持人逐条答复。' },
+      { h: '关键点与提示', p: '有人说中某个关键点时，主持人勾出它并选择是谁说中的，该玩家立刻 +1 分；点错可撤回退分。主持人还可按顺序放出最多 2 条提示，或放弃直接公布汤底。全部关键点勾完或倒计时结束即进入揭晓，展示完整汤底与得分；最后一个关键点点错时，主持人在揭晓页仍可撤回并改记给别人。主持人离线时，任何在座玩家都可以公布汤底并进入下一题。' },
+      { h: '房间设置', p: '房主可设置每题限时（5 / 10 / 15 分钟，默认 10 分钟）、主持轮数（每人 1 或 2 次）、提问方式（当面说 / 打字提问）和题目难度（由浅入深 / 简单 / 普通 / 困难）。由浅入深会先出简单题，越往后越难。' },
     ]
   };
 
@@ -526,11 +580,11 @@
       sections: [
         { h: 'Objective', p: 'Each player starts with 4 tiles (3 tiles in a 4-player game). Guess the numbers on opponents\' hidden tiles to reveal them. A player whose tiles are all revealed (guessed, or flipped as a penalty) is eliminated; the last player standing wins.' },
         { h: 'Tile Set', p: '26 tiles: Black 0-11, White 0-11, plus 2 wild tiles (★). Wild tiles can be placed anywhere in your sequence.' },
-        { h: 'Sorting Rule', p: 'Tiles are arranged smallest to largest; same number: black left, white right. Wild tiles stay where you place them — they won\'t be auto-sorted.' },
+        { h: 'Sorting Rule', p: 'Tiles are arranged smallest to largest; same number: black left, white right. Wild tiles stay where you place them — they won\'t be auto-sorted. A new tile that fits right next to a wild tile goes to its right.' },
         { h: 'Public Info', p: 'All tile colors (black/white) are public. Only the number is hidden. You guess the number of an opponent\'s tile.' },
         { h: 'Turn Flow', p: '① Draw: take a tile from the pile (only you can see it). ② Guess: click an opponent\'s hidden tile and guess its number, or press "Guess ★" for a wild tile. ③ Correct guess: the tile is revealed; you may keep guessing or press "Pass" to end your turn. ④ Wrong guess: your drawn tile is inserted face-down into your row, then you must flip one of your own hidden tiles. ⑤ Pass: insert the drawn tile face-down into your row without guessing; the same happens when you end your turn after a correct guess.' },
         { h: 'Penalty Phase', p: 'After a wrong guess, you must flip up one of your own unrevealed tiles. Click your own hidden tile to choose which one to reveal. Then the turn passes to the next player.' },
-        { h: 'Wild Tile', p: 'When you draw a wild tile (including your first tile of the game), choose where to insert it in your sequence. It stays in that position for the entire game. To guess a wild tile, press the "Guess ★" button.' },
+        { h: 'Wild Tile', p: 'When you draw a wild tile (including your first tile of the game), choose where to insert it in your sequence. It stays there for the entire game and keeps the same left neighbour. To guess a wild tile, press the "Guess ★" button.' },
       ]
     },
     uno: {
@@ -551,10 +605,10 @@
         { h: 'Objective', p: 'The Landlord must play all cards first. Either Peasant getting rid of all cards means the Peasants win.' },
         { h: 'Deal', p: '17 cards per player, 3 cards in the kitty. Once the Landlord is decided, they take the kitty.' },
         { h: 'Bidding', p: 'The host picks a mode; the default is Call and Rob: players take turns calling or passing; once someone calls, players who did not pass may rob in turn, and the last caller or robber becomes Landlord (a call multiplies the score by 3, each rob by a further 2). In Score mode players bid 0-3 points in turn; a bid of 3 wins at once, otherwise the highest bid becomes Landlord. If nobody bids, redeal.' },
-        { h: 'Combinations', p: 'Single, Pair, Triple, Triple+1, Triple+2 (a pair), Straight (5+ consecutive), Consecutive Pairs (3+ pairs), Airplane (consecutive triples, each optionally with a single or each with a pair), Four+2 (four of a kind with two singles or two pairs), Bomb (four of a kind), Rocket (Red Joker + Black Joker). Straights, consecutive pairs and airplanes cannot include 2s or Jokers.' },
+        { h: 'Combinations', p: 'Single, Pair, Triple, Triple+1, Triple+2 (a pair), Straight (5+ consecutive), Consecutive Pairs (3+ pairs), Airplane (consecutive triples, each optionally with a single or each with a pair; the singles may share a rank, such as 333444555 with 777), Four+2 (four of a kind with two singles or two pairs), Bomb (four of a kind), Rocket (Red Joker + Black Joker). Straights, consecutive pairs and airplanes cannot include 2s or Jokers.' },
         { h: 'Play Rule', p: 'The Landlord leads with any combination. Each next player must play the same type with the same number of cards but higher (or a Bomb/Rocket), or pass; after two players pass in a row, the last player to play leads freely again. The host can set a time limit per play (10/20/60/300 s); when it runs out while you are following, you automatically pass.' },
         { h: 'Ranking', p: 'Rocket > Bomb > Regular. Regular order: 3<4<5<6<7<8<9<10<J<Q<K<A<2<Black Joker<Red Joker.' },
-        { h: 'Scoring and Rounds', p: 'Each round is worth a base of 100 points: if the Landlord wins the Landlord gets +200 and each Peasant -100; if the Peasants win it is reversed. In Call and Rob mode a call is x3 and each rob a further x2; every Bomb or Rocket played doubles the score again. The host picks 3/6/9/12 rounds and scores accumulate; before the final round everyone can vote to add 3 more rounds.' },
+        { h: 'Scoring and Rounds', p: 'Each round is worth a base of 100 points: if the Landlord wins the Landlord gets +200 and each Peasant -100; if the Peasants win it is reversed. In Call and Rob mode a call is x3 and each rob a further x2; every Bomb or Rocket played doubles the score again. The host picks 3/6/9/12 rounds and scores accumulate; after the last round the highest total wins, and players tied on the highest total share the win. Before the final round everyone can vote to add 3 more rounds.' },
       ]
     },
     'exploding-kittens': {
@@ -562,7 +616,7 @@
         { h: 'Goal', p: 'Exploding Kittens is an elimination game for 2-6 players. If you draw an exploding kitten without a defuse you are out, and the last survivor wins. This version has no Nope card and no cat combos.' },
         { h: 'Deck and deal', p: 'The deck has 6 exploding kittens, 4 defuses, 4 each of attack, skip, shuffle, steal and favor, and 5 see-the-future. The action cards are multiplied by ceil(players / 2). Each player gets 4 cards plus 1 defuse. Players minus 1 kittens go into the deck, and any leftover defuses are shuffled in. With 5-6 players some players start without a defuse.' },
         { h: 'Turn flow', p: 'On your turn you may play any number of action cards, then you must draw a card to end the turn. The draw button skips straight to drawing.' },
-        { h: 'Action cards', p: 'Skip ends your turn without drawing, and if you owe extra turns it only uses up one of them. Attack ends your turn without drawing and sends an extra turn to a chosen player (the next player by default), and multiple attacks stack. See the Future shows the top 3 cards to you only. Shuffle shuffles the deck. Steal and Favor work identically: take a random card from a living player you choose, then you go straight to drawing and cannot play more cards.' },
+        { h: 'Action cards', p: 'Skip ends your turn without drawing, and if you owe extra turns it only uses up one of them. Attack ends your turn without drawing and makes a chosen player (the next player by default) take 2 turns. If you were attacked yourself and still owe an extra turn, attacking hands all your unfinished turns to the new target plus 2 more (2 becomes 4, then 6). See the Future shows the top 3 cards to you only. Shuffle shuffles the deck. Steal and Favor work identically: take a random card from a living player you choose. You may keep playing cards afterwards, and you draw when you are ready to end the turn.' },
         { h: 'Kittens and defuses', p: 'When you draw a kitten and hold a defuse, it is used automatically and you choose where the kitten goes back into the deck: on top (the next card drawn), 2nd, 3rd, at the bottom, or at random. Nobody else sees your choice. Without a defuse you are eliminated and your hand is discarded. Playing a defuse by itself does nothing.' },
         { h: 'Winning', p: 'When only one player remains alive, that player wins. If the deck runs out you will be told the deck is empty.' },
         { h: 'Tips', p: 'Use See the Future to check whether the next card is a kitten, then decide to draw, skip or attack. Keep your defuse for yourself. In bigger games steal from players who might hold a defuse.' },
@@ -597,7 +651,7 @@
         { h: 'Simultaneous Play', p: 'There are no turns. Everyone plays at the same time on their own independent board, and you can see each other progress. Each player has a private mine layout, so boards never affect each other.' },
         { h: 'Revealing', p: 'A revealed cell shows the number of mines among its 8 neighbors. A zero cell opens its neighbors automatically. Your own first reveal is never a mine; if it was one, the mine is moved on your board.' },
         { h: 'Flags', p: 'Flag suspicious cells and click again to remove. The number of flags is unlimited and they are only your own notes, never checked. A flagged cell cannot be revealed until unflagged, and a revealed cell cannot be flagged.' },
-        { h: 'Elimination and Winning', p: 'Hitting a mine puts you out; your board stays visible for spectating. If exactly one player is still alive, they win at once. If everyone is out at the same time it is a draw. In solo play, hitting a mine is a loss. The first to reveal all 85 safe cells wins immediately.' },
+        { h: 'Elimination and Winning', p: 'Hitting a mine puts you out; your board stays visible for spectating. If exactly one player is still alive, they win at once. If the last players go out together, whoever revealed more safe cells wins; equal counts are a draw. In solo play, hitting a mine is a loss. The first to reveal all 85 safe cells wins immediately.' },
         { h: 'Controls', p: 'On desktop, left click reveals and right click flags. On touch, tap to reveal and long-press for about half a second to flag. One player can start a game for solo practice.' },
         { h: 'Tips', p: 'Balance speed and safety: in a group the careful player can wait for others to blow up, but a fast opponent may finish first. Start from isolated 1s in corners, flag certain mines, then chain deductions.' },
       ]
@@ -617,7 +671,7 @@
       sections: [
         { h: 'Goal', p: 'Do not be the last one holding the Joker. The deck is 52 cards plus 1 Joker (53 in total), dealt around the table to 2 to 6 players, so hands may differ by one card.' },
         { h: 'Pairs', p: 'At the start and after every draw, pairs of the same rank are discarded automatically. The Joker never pairs. Hands are hidden from the others.' },
-        { h: 'Drawing', p: 'Seat 1 starts. On your turn you draw a face-down card from the next player who still has cards: first pick whom to draw from, then tap one of their card backs. If it pairs with a card in your hand, the pair is discarded automatically.' },
+        { h: 'Drawing', p: 'Seat 1 starts. On your turn you draw a face-down card from the next player who still has cards: tap one of their card backs. Seat order decides whom you draw from. If it pairs with a card in your hand, the pair is discarded automatically.' },
         { h: 'Skipping', p: 'Players with an empty hand are skipped and no longer take part in drawing.' },
         { h: 'Winning', p: 'The game ends when only one player still holds cards. That player has the Joker and loses; everyone else wins. There is no timer.' },
         { h: 'Tips', p: 'Watch your opponents for hesitation when they draw, and try not to give away the Joker. Luck dominates, so enjoy it.' },
@@ -627,7 +681,7 @@
       sections: [
         { h: 'Objective', p: 'Play cards face-down and declare their rank — truth or lie, your choice. Be the last one alive!' },
         { h: 'Deck', p: 'J, Q, K (2 of each suit = 24) + Wild ★ (4) + Joker 👻 (1). Wild cards are always "truth" when challenged. When the Joker is challenged, everyone except the player who played it takes a shot.' },
-        { h: 'Turn Flow', p: '① A target rank (J/Q/K) is drawn. ② Each player gets 5 cards. On your turn play 1-3 cards face-down and declare them all as the target rank. ③ The next player may either play their own cards or challenge the last play. ④ On a challenge the last play is flipped: if any card is not the target rank (Wild excepted) the player who played it shoots; if all were genuine, the challenger shoots. Then a new round begins with a fresh deal. Players with no cards are skipped; if nobody else holds cards, you must challenge.' },
+        { h: 'Turn Flow', p: '① A target rank (J/Q/K) is drawn. ② Each player gets 5 cards. On your turn play 1-3 cards face-down and declare them all as the target rank. ③ The next player may either play their own cards or challenge the last play. ④ On a challenge the last play is flipped: if any card is not the target rank (Wild excepted) the player who played it shoots; if all were genuine, the challenger shoots. Then a new round begins with a fresh deal, and the player after the one who was challenged leads. Players with no cards are skipped; if nobody else holds cards, you must challenge.' },
         { h: 'Russian Roulette', p: 'Each player has a 6-chamber revolver with 1 bullet at a random position (1-6), chosen independently per player (two players may share a position). When you must shoot you pull the trigger once: the chamber advances one slot per shot, and if the Nth shot lands on the bullet you are out; otherwise you are safe. Chambers are never reloaded, so every later shot is more dangerous.' },
         { h: 'Wild Card ★', p: 'A Wild counts as the target rank. If a challenged play contains only target-rank cards and Wilds, the challenger takes the shot.' },
         { h: 'Joker 👻', p: 'Play the Joker and claim it\'s the target rank. If challenged → everyone except the player who played it takes a shot! Called "wiping out the table."' },
@@ -654,7 +708,7 @@
       title: 'Sichuan Mahjong',
       sections: [
         { h: 'Objective', p: 'Form a winning hand (4 melds + 1 pair) to win. Sichuan "Blood Battle" — after one player wins, others keep playing until 3 win or the wall is empty.' },
-        { h: 'Void Suit', p: 'At the start everyone picks one suit (万/筒/条) as their "void" suit. You cannot win while any tile of that suit remains in your hand, so discard it early - pick the suit you hold the fewest of. Sichuan Mahjong uses only the 108 suit tiles (no winds, dragons or flowers) and has no chow: you can only pung or kong.' },
+        { h: 'Void Suit', p: 'At the start everyone picks one suit (万/筒/条) as their "void" suit. You cannot win while any tile of that suit remains in your hand, and you cannot pung or kong it either: it can only be discarded. Get rid of it early - pick the suit you hold the fewest of. Sichuan Mahjong uses only the 108 suit tiles (no winds, dragons or flowers) and has no chow: you can only pung or kong.' },
         { h: 'What is a Meld', p: 'Three types: ①Sequence (顺子) — 3 consecutive tiles of same suit (e.g. 2万3万4万); ②Triplet (刻子) — 3 identical tiles (e.g. 3筒3筒3筒); ③Kong (杠) — 4 identical tiles (counts as a meld, bonus points).' },
         { h: 'What is a Pair', p: 'The pair ("将") is 2 identical tiles (e.g. 5万 5万). A standard winning hand needs exactly 1 pair.' },
         { h: 'How to Pung', p: 'When another player discards a tile you hold 2 of, you may pung to make a triplet. After punging you must discard a tile immediately (no draw), and that turn you cannot win by self-draw or kong. When several players react to one discard they answer in seat order after the discarder, with priority Win > Kong > Pung. There is no chow in Sichuan Mahjong.' },
@@ -681,7 +735,7 @@
         { h: 'How to Win', p: 'Self-draw or claim discard. Formula: 4 melds + 1 pair. Seven Pairs also wins.' },
         { h: 'Fan Types', p: 'A plain win (平胡) is worth 1 fan. Bonuses: self-draw +1, all simples (no 1s, 9s or honours) +1, win on kong replacement (杠上花) +1, last-tile self-draw (海底捞) +1, all pungs (3+ melds laid down, all pungs/kongs) +2, half flush (混一色) +2, seven pairs +2, full flush (清一色) +8, big three dragons (大三元) +8, big four winds (大四喜) +8, thirteen orphans (十三幺) +8. With the optional Red Dragon Wild (红中百搭) rule, winning with a Red Dragon in hand gives +1 fan.' },
         { h: 'Minimum and Cap', p: 'The host can set a minimum fan to win (none / 1 / 3; a hand below the minimum cannot win) and a fan cap (none / 3 / 4 / 5).' },
-        { h: 'Special Hands', p: '大三元: three pungs of 中发白. 大四喜: four pungs of 东南西北. 十三幺: one of each terminal/honour tile (13 types) + one paired. These bypass the standard 4-meld+pair structure.' },
+        { h: 'Special Hands', p: '大三元: three pungs of 中发白. 大四喜: four pungs of 东南西北. Pungs and kongs you claimed count too, and the hand still needs 4 melds + 1 pair. 十三幺: one of each terminal/honour tile (13 types) + one paired, no standard structure needed.' },
         { h: 'Buy Tiles (买码)', p: 'After winning, 4 tiles are automatically turned over from the wall tail. Each wind (东南西北) or dragon (中发白) among them scores +1 fan. The deck has no flower tiles. The host can turn this off in room settings.' },
         { h: 'Multiple Rounds', p: 'Scores accumulate across rounds. The winner deals next; after a draw the deal rotates clockwise. There is no fixed number of rounds.' },
         { h: 'Winning Strategy', p: 'Fast-paced — prioritize reaching ready status; keep middle tiles (4-6), edge tiles (1/9) are hard to use; watch opponents\' chows/pungs to deduce their hands; don\'t greed for big fans — win when you can.' },
@@ -706,7 +760,7 @@
         { h: 'The route', p: 'The main path has 52 cells and each seat starts 13 cells apart. After the main path comes a home stretch of 6 cells, and you must land exactly on the final step (step 58). Overshooting makes you bounce back. Entering the home stretch from the main path does not bounce.' },
         { h: 'Capturing', p: 'Landing on a cell with enemy planes sends every enemy plane there back to base. There are no safe squares in this version.' },
         { h: 'Fly and jump cells', p: 'Step 8 is the fly cell: landing there flies you to step 32 and you stop, capturing anything on the landing cell. Cells of your own colour (steps divisible by 4, except step 8) jump you forward 4 cells and stop, but only if the jump ends before step 52.' },
-        { h: 'Rolling', p: 'Rolling a 6 gives another roll. Three 6s in a row forfeit the turn. If all your planes are in base or home, after 5 rolls in a row without a 6 the next roll is guaranteed to be a 6.' },
+        { h: 'Rolling', p: 'Rolling a 6 gives another roll. Three 6s in a row forfeit the turn. If all your planes are in base or home, bad luck is capped: after 4 rolls in a row without a 6, the 5th roll is always a 6.' },
         { h: 'No legal move', p: 'If no plane can move, the turn is skipped automatically, though a 6 still grants another roll. Plane colours are assigned randomly and are only cosmetic.' },
         { h: 'Tips', p: 'Use 6s to launch more planes. Prefer landings that capture or trigger a fly or jump. Count your steps near home to avoid bouncing back.' },
       ]
@@ -789,7 +843,7 @@
     drawguess: {
       sections: [
         { h: 'Objective', p: 'Draw, guess, and pass messages with friends. The host can choose between live drawing with real-time guessing (Stage Mode) or a telephone chain where messages drift hilariously off-course.' },
-        { h: 'Two Modes', p: '🎤 Stage Mode: one artist draws live while everyone races to guess (unlimited tries; spaces and case are ignored). Earlier guesses score more (minimum 2 points, 10 if untimed) and the artist gets 1 point per correct guesser. A round ends when everyone has guessed or time runs out; everyone is artist once and the highest total wins. 🔇 Telephone Chain: Player 1 sees a word and draws it → Player 2 guesses from the drawing → Player 3 draws from that guess → alternating until the last player. Then everyone votes on whether the end result still matches the original word; if so, the player who started the chain gets 3 points. Everyone starts one chain and the highest total wins.' },
+        { h: 'Two Modes', p: '🎤 Stage Mode: one artist draws live while everyone races to guess (unlimited tries; spaces and case are ignored). Earlier guesses score more (minimum 2 points, 10 if untimed) and the artist gets 1 point per correct guesser. A round ends when everyone has guessed or time runs out; everyone is artist equally often (more than once by default with fewer than 6 players) and the highest total wins. 🔇 Telephone Chain: Player 1 sees a word and draws it → Player 2 guesses from the drawing → Player 3 draws from that guess → alternating until the last player. Then everyone votes on whether the end result still matches the original word; if so, the player who started the chain gets 3 points. Everyone starts one chain and the highest total wins.' },
         { h: 'Word Selection', p: 'The first artist picks a word from several candidates (number adjustable in room settings). Timer auto-selects the first option if you run out of time.' },
         { h: 'Drawing', p: 'When it\'s your turn to draw, sketch based on the given word (or the previous guess). Change colors, brush width, use eraser and clear canvas. Auto-submits when time is up.' },
         { h: 'Guessing', p: 'When it\'s your turn to guess, look at the previous drawing and type your best guess. Your answer becomes the word for the next artist.' },
@@ -801,7 +855,7 @@
       sections: [
         { h: 'Objective', p: 'Bankrupt your opponents by buying properties and collecting rent. Be the last player standing. Everyone starts with $1500.' },
         { h: 'Movement', p: 'On your turn, click "Roll Dice" to advance by the total of both dice. Passing or landing on GO collects $200. Rolling doubles lets you roll again once your landing is settled; a third double in a row sends you straight to Jail without moving.' },
-        { h: 'Buying & Rent', p: 'Land on an unowned property/railroad/utility to buy it (decline and it stays unowned - no auctions). Landing on someone else’s property costs rent: property rent follows the printed card and grows with houses; railroads charge $25/$50/$100/$200 for 1/2/3/4 owned; utilities charge 10x the dice total.' },
+        { h: 'Buying & Rent', p: 'Land on an unowned property/railroad/utility to buy it (decline and it stays unowned - no auctions). Landing on someone else’s property costs rent: property rent follows the printed card and grows with houses; railroads charge $25/$50/$100/$200 for 1/2/3/4 owned; utilities charge 10x the dice total. Tap a space on the board (or rest the mouse on it) to see its deed: rent at every level, house cost and owner.' },
         { h: 'Monopoly & Building', p: 'Owning every property of a color group is a monopoly: unimproved rent doubles, and on your own turn you can buy houses (each costs half the property price, up to 5 = Hotel) to drastically raise rent.' },
         { h: 'Chance Cards', p: 'Landing on "❓ Chance" draws a card: gain or lose money, collect $50 from every player, advance or go back, return to GO, go directly to Jail, or keep a Free Rent card that waives one rent payment (properties, railroads and utilities) and is then used up. A card that moves you resolves the new space (buy, rent, tax).' },
         { h: 'Tax & Other Spaces', p: 'The "Income Tax" space costs $200. "Just Visiting" jail and "Free Parking" do nothing.' },
@@ -903,6 +957,15 @@
     },
   };
 
+  TUTORIALS_EN.airhockey = {
+    sections: [
+      { h: 'Goal', p: 'A real-time game for 2 players. Each player guards the goal at their end and uses a mallet to knock the puck into the other goal. The first to reach the target score wins (5, 7 or 9 in the room settings, 7 by default).' },
+      { h: 'Controls', p: 'Your goal is always at the bottom of the screen (on the left when a phone is held sideways). Press and drag on the table and your mallet follows your finger. The mallet stays in your own half and cannot cross the centre line.' },
+      { h: 'Hitting', p: 'When the puck meets your mallet it leaves in the direction and speed the mallet was moving, so a fast push makes a fast shot. The puck bounces off the rails, so you can bank a shot off the side to get around the other mallet. The puck has a top speed and slowly loses speed on the table.' },
+      { h: 'Scoring', p: 'A goal counts once the centre of the puck crosses the goal line. Play pauses for about 1 second and the puck is placed in the half of the player who conceded, who serves next.' },
+      { h: 'Bots and Tips', p: 'You can add a bot and choose its difficulty: Easy reacts slowly and aims loosely, Hard rarely leaves the goal open. When defending stay between the puck and your goal; when attacking push through the puck from behind and use the rails.' },
+    ]
+  };
   TUTORIALS_EN.undercover = {
     sections: [
       { h: 'Objective', p: 'A 4 to 10 player word deduction party game. Most players are Civilians with the same word, 1 or 2 are Undercovers with a close word, and with 6 or more players an optional Blank gets no word at all and plays on the undercover side. Nobody knows their own role while alive, except the Blank who sees no word.' },
@@ -926,10 +989,10 @@
   };
   TUTORIALS_EN.quizrace = {
     sections: [
-      { h: 'Goal', p: 'Quick Quiz is a simultaneous 4-choice trivia race for 1 to 8 players. Answer each question before the timer runs out; after the final question, the player with the highest total score wins.' },
+      { h: 'Goal', p: 'Quick Quiz is a simultaneous 4-choice trivia race for 1 to 8 players. Answer each question before the timer runs out; after the final question, the player with the highest total score wins, and a tie for first is a draw.' },
       { h: 'Question Flow', p: 'Everyone sees the same question and four options at once. Each player can lock in one answer per question. When all players have answered or the timer expires, a 3-second reveal shows the correct option, everyone choices and points earned before advancing automatically.' },
       { h: 'Scoring and Streaks', p: 'A wrong or missed answer scores 0. A correct answer scores 500 + round(500 x remaining time fraction), up to 1000 points for an instant answer. Starting from your 3rd consecutive correct answer, you also earn a +100 streak bonus on each correct answer until you miss.' },
-      { h: 'Double Points', p: 'The last 3 questions of every match award double base and speed points, giving trailing players a chance to make a comeback.' },
+      { h: 'Double Points', p: 'The last 3 questions of every match award double base and speed points (the streak bonus stays +100), giving trailing players a chance to make a comeback.' },
       { h: 'Room Settings', p: 'The host can choose the question count (10, 15 or 20), seconds per question (10, 15 or 20), trivia category (All, General, Geography, Science, History, Nature, Sports, Culture, Food, Idioms, Daily Life, Chinese Culture, Anime and Film or Mental Math), question level (Mixed, Easy, Normal or Hard; every question is rated, and a level only draws questions of that rating) and bot difficulty. Stronger bots answer correctly more often, answer faster when they know the answer, and cope with hard questions far better than weak bots.' },
     ]
   };
@@ -951,6 +1014,16 @@
       { h: 'Room Settings', p: 'The host can configure starting dice (3, 4 or 5), Ones Wild on or off, turn timer (no limit, 15, 20 or 30 seconds) and bot difficulty. After a challenge, the reveal screen lasts 5 seconds or until any player taps Continue.' },
     ]
   };
+  TUTORIALS_EN.minigolf = {
+    sections: [
+      { h: 'Goal', p: 'Take turns putting through 3, 6 or 9 original holes (room setting, 9 by default) with 1 to 6 players. Sink the ball on every hole; the lowest total number of strokes wins, and players tied on the lowest total share the win.' },
+      { h: 'Putting', p: 'On your turn press anywhere on the course and drag back like a slingshot: the arrow shows where the ball goes and a longer drag hits harder (the ring around the ball and the power bar show the power). Release to putt; drag back near the start and release to cancel. On a portrait screen the course turns so the tee is at the bottom.' },
+      { h: 'Turns and the Cup', p: 'On each hole the players still in play take turns in seat order, and the first player rotates from hole to hole. Balls never hit each other. A ball that rolls over the cup slowly drops in; a ball moving too fast lips out and keeps rolling.' },
+      { h: 'Hazards', p: 'Rails and walls bounce the ball and round bumpers bounce it harder. Sand stops the ball quickly, slopes keep pushing it the way the arrows point, and water costs 1 penalty stroke and puts the ball back where that stroke was played. On hole 6 the red gate moves one notch after every stroke by anyone; dashed boxes show where it goes next, and a resting ball in its way is pushed out on the nearest side.' },
+      { h: 'Stroke Limit', p: 'Each hole allows 6 strokes. If the ball is not in after the 6th stroke (penalty strokes count too) the ball is picked up and the hole scores 7. A player who left also scores 7 once everyone else has finished the hole. The result screen lists every hole and the total against par.' },
+      { h: 'Bots', p: 'Add bots and pick a difficulty. Bots try many strokes with the same physics and rate them by the path left to the cup and the risk of a hazard; harder bots choose safer strokes and hit them more accurately.' },
+    ]
+  };
   TUTORIALS_EN.guandan = {
     sections: [
       { h: 'Teams and Goal', p: 'Guandan is a 4-player 2v2 partnership climbing game where opposite seats are teammates. Two decks plus four jokers (108 cards total) are dealt evenly (27 each). A round ends as soon as both players of one team finish their hands.' },
@@ -962,52 +1035,411 @@
       { h: 'Room Settings', p: 'The host can choose match length (Pass A, 4 rounds, or 8 rounds), turn timer (unlimited, 20 or 30 seconds), and bot difficulty.' },
     ]
   };
+  TUTORIALS_EN.reflexparty = {
+    sections: [
+      { h: 'Goal', p: 'Reflex Party is a simultaneous mini-challenge race for 2 to 8 players across 16 distinct mini-games (never repeating in a match). Highest total score wins, and ties share the win.' },
+      { h: '16 Mini-Challenges', p: '1. Tap Frenzy: tap the big button up to 60 times in 5s. 2. Go Green: tap after green (under 80 ms or early fails). 3. Colour Memory: memorize 4-7 colours in 2s and repeat in order. 4. Odd One Out: spot the one SVG tile with a tiny detail change. 5. Quick Count: count only the target shape before it hides. 6. Mental Maths: solve the expression from 4 choices. 7. Number Order: tap 9 numbers in ascending order. 8. Arrow: blue = same, red = opposite. 9. Colour Trap: pick ink colour or word meaning as asked. 10. Blind Stopwatch: clock hides after 1s, tap within 700 ms of the target time. 11. Pick the Biggest: ignore misleading font sizes and tap the largest value. 12. Whack-a-Mole: moles +1, bombs -2 in 7s. 13. Find the Twins: tap the only matching icon pair. 14. What Vanished: memorize 5-7 icons in 1.8s, pick which vanished. 15. Reverse RPS: obey the Win, Lose, or Draw order. 16. More Dots: tap the field with more dots.' },
+      { h: 'Ranking and Scoring', p: 'Each round runs a 2s intro, 5s-7s play window, and 2.5s reveal, awarding 10, 8, 6, 5, 4, 3, 2, 1 points (doubled in the last 3 rounds). Speed rounds rank fastest ms first; Tap Frenzy and Whack-a-Mole rank highest count first (ties share rank); Blind Stopwatch ranks closest to the target time (smallest ms diff wins, ties share rank).' },
+      { h: 'Difficulty Scaling', p: 'Room difficulty (Easy, Normal, Hard) scales both bot speed/accuracy and puzzle difficulty: larger Odd One Out grids (4x4 to 6x6) with subtler changes, mixed distractor shapes in Quick Count, two-step expressions and missing operands in Mental Maths, random 1-99 numbers in Number Order, tighter dot counts hidden after 1.2s in More Dots, fractions and decimals in Pick the Biggest, and Hard picks the final 3 double-point rounds from the toughest challenges.' },
+      { h: 'Room Settings', p: 'The host can set rounds (5, 10 or 15, default 10) and difficulty (Easy, Normal or Hard).' },
+    ]
+  };
+  TUTORIALS_EN.bubblegulp = {
+    sections: [
+      { h: 'Goal', p: 'A real-time arena battle for 2 to 8 players. Control 1 to 8 cells across a 2000x2000 arena, eat food dots and pellets to grow, and engulf smaller rival cells. When the timer runs out, the highest total mass wins (ties share the win).' },
+      { h: 'Controls', p: 'On touch screens, drag on the left side to steer with the floating joystick and use the two bottom-right buttons to eject or split. On desktop, use arrow keys or hold the mouse button to steer, press Space to split, and press W to eject. Larger cells move more slowly.' },
+      { h: 'Splitting and Merging', p: 'Every cell with mass at least 800 (twice start mass) splits in half up to an 8-cell limit, launching the new half forward by about 3 to 4 radii. Own cells push apart for 10 to 20 seconds, then merge back together when they overlap.' },
+      { h: 'Ejecting and Eating', p: 'Every cell with mass at least 472 loses 36 mass and shoots a pellet worth about 29 mass in your movement direction that anyone can eat. A cell engulfs a rival cell whose radius is below 85 percent of its own with its centre inside. Losing your last cell respawns you after 2 seconds with a 1.5-second spawn shield.' },
+      { h: 'Decay and Settings', p: 'Above a soft total-mass cap, area shrinks slowly so the leader cannot snowball forever. The host can set match duration (2, 3 or 5 minutes) and bot difficulty.' },
+    ]
+  };
+  TUTORIALS_EN.charades = {
+    sections: [
+      { h: 'Goal', p: 'A party word-acting game for 2 to 12 players. Players take turns performing; when someone guesses right, both the performer and the guesser get +1 point. Highest total score wins (ties share).' },
+      { h: 'Example Round', p: 'Bob sees Giraffe secretly while others only see a 7-letter hint. Bob stretches his neck and walks; Sue shouts Giraffe, Bob taps Sue on screen, both score +1, and the next word appears (or tap New Word to skip).' },
+      { h: 'Review and Adjustments', p: 'When time runs out, the review list shows every word. The performer or host can tap any entry to reassign who guessed it or mark Nobody, then the performer taps Next Player.' },
+      { h: 'Forehead Mode and Settings', p: 'For passing one phone around, switch to Forehead mode: hold the phone facing outward while others give clues, tapping right or nodding down for Got it and left or tilting up for Skip. Options: turn time (60, 90 or 120 s, default 90), rounds (1-3), word pack, and clue style (Can Speak or Mime Only).' },
+    ]
+  };
+  TUTORIALS_EN.turtlesoup = {
+    sections: [
+      { h: 'Goal', p: 'A lateral-thinking deduction party game for 2 to 12 players. Everyone takes turns hosting the same number of rounds. Each truth is split into 3 or 4 key clues worth 1 point each to whichever non-host guesses them (hosts score 0). Highest total score wins, and ties share the win.' },
+      { h: 'Flow', p: 'The host picks 1 of 3 puzzle titles (only title and difficulty are shown), then everyone sees the surface story while only the host sees the hidden truth (with a Cover button to prevent peeking).' },
+      { h: 'Questions and Answers', p: 'Players ask questions that the host can only answer with Yes, No, Irrelevant, or Close. In In-person mode, players ask aloud and the host broadcasts answers on screen; in Text Chat mode, each player can have at most one unanswered question (1-60 chars) at a time.' },
+      { h: 'Key Clues and Hints', p: 'When someone hits a key clue, the host checks it off and selects who guessed it for +1 point (with Undo if tapped by mistake). The host can also release up to 2 hints in order or reveal the truth early. Finding all key clues or running out of time moves to Reveal, where the host can still undo the last clue and credit someone else. While the host is offline, any seated player can reveal the truth and move on.' },
+      { h: 'Room Settings', p: 'The host can set time per soup (5, 10 or 15 minutes, default 10), host turns (1 or 2 each), question mode (In-person or Text Chat), and difficulty (Getting harder, Easy, Normal or Hard). Getting harder starts with easy soups and works its way up.' },
+    ]
+  };
 
   function getTutorials() {
     return (window.__ACTIVE_LANG === 'en' && window.__LANG && window.__LANG.en) ? TUTORIALS_EN : TUTORIALS_ZH;
   }
 
   // ---- Tutorial overlay ----
+  var TUT_STYLE_ID = 'rd-tutorial-styles';
+  var TUT_CSS = [
+    '.rd-overlay {',
+    '  position: fixed;',
+    '  inset: 0;',
+    '  background: rgba(0, 0, 0, 0.5);',
+    '  z-index: 100;',
+    '  display: flex;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '  padding: 12px;',
+    '}',
+    '.rd-dialog {',
+    '  background: var(--surface, #ffffff);',
+    '  color: var(--text, #1a1a1a);',
+    '  border-radius: var(--radius, 24px);',
+    '  max-width: 460px;',
+    '  width: 92%;',
+    '  max-height: 86vh;',
+    '  overflow-y: auto;',
+    '  position: relative;',
+    '  padding: 0 20px 20px;',
+    '  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);',
+    '  outline: none;',
+    '}',
+    '.rd-dialog-head {',
+    '  position: sticky;',
+    '  top: 0;',
+    '  z-index: 6;',
+    '  background: var(--surface, #ffffff);',
+    '  display: flex;',
+    '  align-items: center;',
+    '  justify-content: space-between;',
+    '  gap: 12px;',
+    '  padding: 16px 0 12px;',
+    '  margin-bottom: 14px;',
+    '  border-bottom: 1px solid var(--border, #eeeeee);',
+    '}',
+    '.rd-dialog-title {',
+    '  font-size: 20px;',
+    '  font-weight: 700;',
+    '  line-height: 1.3;',
+    '  margin: 0;',
+    '  color: var(--text, #1a1a1a);',
+    '}',
+    '.rd-close {',
+    '  width: 40px;',
+    '  height: 40px;',
+    '  min-width: 40px;',
+    '  min-height: 40px;',
+    '  border-radius: 50%;',
+    '  border: 1px solid var(--border, #eeeeee);',
+    '  background: var(--bg, #f8f9fa);',
+    '  color: var(--text, #1a1a1a);',
+    '  display: inline-flex;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '  cursor: pointer;',
+    '  font-size: 16px;',
+    '  font-weight: 700;',
+    '  line-height: 1;',
+    '  flex-shrink: 0;',
+    '  -webkit-tap-highlight-color: transparent;',
+    '}',
+    '.rd-close:focus-visible { outline: 2px solid var(--accent, #c8a45c); outline-offset: 2px; }',
+    '.rd-demo-slot { margin-bottom: 14px; }',
+    '.rd-sections {',
+    '  display: flex;',
+    '  flex-direction: column;',
+    '  gap: 8px;',
+    '}',
+    '.rd-sec {',
+    '  border: 1px solid var(--border, #eeeeee);',
+    '  border-radius: 12px;',
+    '  background: var(--surface, #ffffff);',
+    '}',
+    '.rd-sec-summary {',
+    '  min-height: 44px;',
+    '  padding: 10px 12px;',
+    '  display: flex;',
+    '  align-items: center;',
+    '  gap: 10px;',
+    '  cursor: pointer;',
+    '  list-style: none;',
+    '  font-size: 15px;',
+    '  font-weight: 700;',
+    '  color: var(--text, #1a1a1a);',
+    '  -webkit-tap-highlight-color: transparent;',
+    '}',
+    '.rd-sec-summary::-webkit-details-marker { display: none; }',
+    '.rd-sec-summary::marker { content: ""; }',
+    '.rd-sec-summary:focus-visible { outline: 2px solid var(--accent, #c8a45c); outline-offset: 2px; border-radius: 10px; }',
+    '.rd-sec-icon {',
+    '  width: 18px;',
+    '  height: 18px;',
+    '  flex-shrink: 0;',
+    '  color: var(--accent, #c8a45c);',
+    '  display: inline-flex;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '}',
+    '.rd-sec-title {',
+    '  flex: 1 1 auto;',
+    '  min-width: 0;',
+    '}',
+    '.rd-sec-arrow {',
+    '  width: 16px;',
+    '  height: 16px;',
+    '  flex-shrink: 0;',
+    '  color: var(--text-muted, #888888);',
+    '  display: inline-flex;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '  transition: transform 180ms ease;',
+    '}',
+    '.rd-sec[open] .rd-sec-arrow { transform: rotate(90deg); }',
+    '.rd-sec-body {',
+    '  padding: 0 12px 12px 40px;',
+    '  font-size: 14px;',
+    '  color: var(--text, #1a1a1a);',
+    '  line-height: 1.65;',
+    '}',
+    '.rd-got-it {',
+    '  margin-top: 16px;',
+    '  width: 100%;',
+    '  min-height: 44px;',
+    '}',
+    ':root[data-theme="dark"] .rd-dialog,',
+    ':root[data-theme="dark"] .rd-dialog-head {',
+    '  background: var(--lb-surface, #181a1f);',
+    '  color: var(--lb-text, #f5f5f7);',
+    '  border-color: var(--lb-border, rgba(255, 255, 255, 0.1));',
+    '}',
+    ':root[data-theme="dark"] .rd-dialog-title,',
+    ':root[data-theme="dark"] .rd-sec-summary {',
+    '  color: var(--lb-text, #f5f5f7);',
+    '}',
+    ':root[data-theme="dark"] .rd-close {',
+    '  background: var(--lb-surface-2, #22252c);',
+    '  border-color: var(--lb-border, rgba(255, 255, 255, 0.1));',
+    '  color: var(--lb-text, #f5f5f7);',
+    '}',
+    ':root[data-theme="dark"] .rd-sec {',
+    '  background: var(--lb-surface, #181a1f);',
+    '  border-color: var(--lb-border, rgba(255, 255, 255, 0.1));',
+    '}',
+    ':root[data-theme="dark"] .rd-sec-icon { color: var(--lb-accent, #ff7838); }',
+    ':root[data-theme="dark"] .rd-sec-body,',
+    ':root[data-theme="dark"] .rd-sec-arrow {',
+    '  color: var(--lb-text-2, #a0a4ad);',
+    '}',
+    '@media (prefers-reduced-motion: reduce) {',
+    '  .rd-sec-arrow { transition: none; }',
+    '}'
+  ].join('\n');
+
+  function ensureTutorialStyles() {
+    if (typeof window.injectStylesOnce === 'function') {
+      window.injectStylesOnce(TUT_STYLE_ID, TUT_CSS);
+      return;
+    }
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById(TUT_STYLE_ID)) return;
+    var st = document.createElement('style');
+    st.id = TUT_STYLE_ID;
+    st.textContent = TUT_CSS;
+    document.head.appendChild(st);
+  }
+
+  function sectionIconSvg(heading) {
+    var h = String(heading || '');
+    if (/目标|胜|goal|win|objective|victory/i.test(h)) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>';
+    }
+    if (/设置|setting|room|option/i.test(h)) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
+    }
+    if (/分|scor/i.test(h)) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="12" x2="10" y2="12"/><line x1="14" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="10" y2="16"/><line x1="14" y1="16" x2="16" y2="16"/></svg>';
+    }
+    if (/提示|操作|tip|control/i.test(h)) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>';
+    }
+    if (/牌|card|deal/i.test(h)) {
+      return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M12 9l2.2 3-2.2 3-2.2-3Z"/></svg>';
+    }
+    return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+  }
+
+  var activeDemo = null;
+  var prevFocus = null;
+  var escHandler = null;
+
+  function focusSafely(node) {
+    if (!node || typeof node.focus !== 'function') return;
+    try {
+      node.focus({ preventScroll: true });
+    } catch (e) {
+      node.focus();
+    }
+  }
+
+  function closeTutorial() {
+    if (activeDemo) {
+      activeDemo.destroy();
+      activeDemo = null;
+    }
+    if (escHandler && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', escHandler);
+      escHandler = null;
+    }
+    var overlay = document.getElementById('tutorialOverlay');
+    if (overlay) overlay.style.display = 'none';
+    if (prevFocus && prevFocus.isConnected !== false) {
+      focusSafely(prevFocus);
+    }
+    prevFocus = null;
+  }
+
   function showTutorial(gameType) {
     var t = getTutorials()[gameType];
     if (!t) return;
+
+    ensureTutorialStyles();
+    if (activeDemo) {
+      activeDemo.destroy();
+      activeDemo = null;
+    }
 
     var overlay = document.getElementById('tutorialOverlay');
     if (!overlay) {
       overlay = document.createElement('div');
       overlay.id = 'tutorialOverlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:100;display:flex;align-items:center;justify-content:center;';
+      overlay.className = 'rd-overlay';
+      overlay.addEventListener('click', function(e) {
+        if (e.target === overlay) closeTutorial();
+      });
       document.body.appendChild(overlay);
+    } else {
+      overlay.className = 'rd-overlay';
     }
+
+    prevFocus = document.activeElement || null;
 
     var catalogEntry = window.gameCatalog && window.gameCatalog.byId(gameType);
     // 变体（如 mahjong-cantonese）在大厅目录里没有条目，byId 会返回 null，
     // 此时用教程自带的 title，否则会把原始 key 显示出来。
     var title = t.title || (catalogEntry ? catalogEntry.name : gameType);
+    var lang = (window.__ACTIVE_LANG === 'en') ? 'en' : 'zh';
+    var headingText = typeof _tf === 'function' ? _tf('tutorial_title', title) : title;
+    var closeLabel = typeof _t === 'function' && _t('rd_close') !== 'rd_close'
+      ? _t('rd_close')
+      : (lang === 'en' ? 'Close rules' : '关闭规则');
+    var gotItText = typeof _t === 'function' && _t('got_it') !== 'got_it'
+      ? _t('got_it')
+      : (lang === 'en' ? 'Got it' : '知道了');
 
-    var html = '<div style="background:var(--surface);border-radius:var(--radius);padding:24px;max-width:420px;width:90%;max-height:80vh;overflow-y:auto;position:relative;">';
-    // 右上角 ✕ 关闭（不依赖滚到底部）
-    html += '<div onclick="document.getElementById(\'tutorialOverlay\').style.display=\'none\'" style="position:absolute;top:10px;right:12px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:17px;line-height:1;color:var(--text-muted);background:var(--surface);box-shadow:0 1px 4px rgba(0,0,0,.2);">✕</div>';
-    html += '<div style="font-size:24px;font-weight:700;margin-bottom:4px;">📖 ' + _tf('tutorial_title', title) + '</div>';
-    html += '<div style="width:36px;height:2px;background:var(--accent);margin-bottom:16px;"></div>';
+    overlay.innerHTML = '';
+
+    var dialog = document.createElement('div');
+    dialog.className = 'rd-dialog';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'rdDialogTitle');
+    dialog.setAttribute('tabindex', '-1');
+
+    var head = document.createElement('div');
+    head.className = 'rd-dialog-head';
+
+    var h2 = document.createElement('h2');
+    h2.className = 'rd-dialog-title';
+    h2.id = 'rdDialogTitle';
+    h2.textContent = headingText;
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rd-close';
+    closeBtn.setAttribute('aria-label', closeLabel);
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', closeTutorial);
+
+    head.appendChild(h2);
+    head.appendChild(closeBtn);
+    dialog.appendChild(head);
+
+    var demoData = window.RULE_DEMOS && window.RULE_DEMOS[gameType];
+    if (demoData && window.RuleDemo && typeof window.RuleDemo.mount === 'function') {
+      var demoSlot = document.createElement('div');
+      demoSlot.className = 'rd-demo-slot';
+      dialog.appendChild(demoSlot);
+      activeDemo = window.RuleDemo.mount(demoSlot, demoData, { lang: lang });
+    }
+
+    var sectionsWrap = document.createElement('div');
+    sectionsWrap.className = 'rd-sections';
+    var chevronSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
 
     for (var i = 0; i < t.sections.length; i++) {
       var s = t.sections[i];
-      html += '<div style="margin-bottom:14px;">';
-      html += '<div style="font-size:15px;font-weight:700;margin-bottom:4px;">' + s.h + '</div>';
-      html += '<div style="font-size:14px;color:var(--text-muted);line-height:1.6;">' + s.p + '</div>';
-      html += '</div>';
+      var details = document.createElement('details');
+      details.className = 'rd-sec';
+      if (i === 0) {
+        details.open = true;
+        details.setAttribute('open', '');
+      } else {
+        details.open = false;
+      }
+
+      var summary = document.createElement('summary');
+      summary.className = 'rd-sec-summary';
+
+      var iconSpan = document.createElement('span');
+      iconSpan.className = 'rd-sec-icon';
+      iconSpan.innerHTML = sectionIconSvg(s.h);
+
+      var titleSpan = document.createElement('span');
+      titleSpan.className = 'rd-sec-title';
+      titleSpan.textContent = s.h;
+
+      var arrowSpan = document.createElement('span');
+      arrowSpan.className = 'rd-sec-arrow';
+      arrowSpan.innerHTML = chevronSvg;
+
+      summary.appendChild(iconSpan);
+      summary.appendChild(titleSpan);
+      summary.appendChild(arrowSpan);
+
+      var body = document.createElement('div');
+      body.className = 'rd-sec-body';
+      body.textContent = s.p;
+
+      details.appendChild(summary);
+      details.appendChild(body);
+      sectionsWrap.appendChild(details);
     }
 
-    html += '<button class="btn btn-primary" onclick="document.getElementById(\'tutorialOverlay\').style.display=\'none\'" style="margin-top:8px;">' + (typeof _t === 'function' ? _t('got_it') : '知道了') + '</button>';
-    html += '</div>';
+    dialog.appendChild(sectionsWrap);
 
-    overlay.innerHTML = html;
+    var gotItBtn = document.createElement('button');
+    gotItBtn.type = 'button';
+    gotItBtn.className = 'btn btn-primary rd-got-it';
+    gotItBtn.textContent = gotItText;
+    gotItBtn.addEventListener('click', closeTutorial);
+    dialog.appendChild(gotItBtn);
+
+    overlay.appendChild(dialog);
     overlay.style.display = 'flex';
-    overlay.addEventListener('click', function(e) {
-      if (e.target === overlay) overlay.style.display = 'none';
-    });
+
+    if (escHandler && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', escHandler);
+    }
+    escHandler = function(e) {
+      if (e && e.key === 'Escape' && overlay.style.display !== 'none') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        closeTutorial();
+      }
+    };
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', escHandler);
+    }
+
+    focusSafely(closeBtn);
   }
 
   window.showGameTutorial = showTutorial;
+  window.closeGameTutorial = closeTutorial;
 })();

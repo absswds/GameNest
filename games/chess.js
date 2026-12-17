@@ -19,9 +19,14 @@ exports.createState = () => ({
 });
 
 // Position identity for repetition: board, side to move, castling, en passant (not the clocks).
-function posKey(fen) {
-  return fen.split(' ').slice(0, 4).join(' ');
+// The FEN names an en passant square after every double pawn push; it only makes a different
+// position when a pawn can really capture there.
+function posKey(c) {
+  var parts = c.fen().split(' ').slice(0, 4);
+  if (parts[3] !== '-' && !c.moves({ verbose: true }).some(function (m) { return m.flags.indexOf('e') >= 0; })) parts[3] = '-';
+  return parts.join(' ');
 }
+exports.posKey = posKey; // shared with the bot, which looks positions up in state._positions
 
 function validSquare(p) {
   return !!p && Number.isInteger(p.row) && Number.isInteger(p.col) && p.row >= 0 && p.row < 8 && p.col >= 0 && p.col < 8;
@@ -57,7 +62,7 @@ exports.initGame = (state) => {
   var c = new Chess(state.fen);
   state.board = snapshotBoard(c);
   state._positions = {};
-  state._positions[posKey(state.fen)] = 1;
+  state._positions[posKey(c)] = 1;
 };
 
 exports.handleMove = (data, state, playerIndex) => {
@@ -89,7 +94,7 @@ exports.handleMove = (data, state, playerIndex) => {
 
   // A fresh Chess(fen) has no move history, so its own repetition check never fires: count here.
   if (!state._positions) state._positions = {};
-  var key = posKey(state.fen);
+  var key = posKey(c);
   state._positions[key] = (state._positions[key] || 0) + 1;
 
   if (c.in_checkmate()) {

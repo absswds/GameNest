@@ -142,6 +142,13 @@ exports.playerView = function (state, playerIndex) {
   return view;
 };
 
+// A player left for good: they are out, and the last one still playing wins.
+exports.onPlayerLeft = function (state, playerIndex) {
+  if (!state.alive || !state.alive[playerIndex]) return;
+  state.alive[playerIndex] = false;
+  if (state.alive.filter(Boolean).length === 1) state.winner = state.alive.indexOf(true);
+};
+
 exports.handleMove = function (data, state, playerIndex) {
   if (state.winner !== null) return 'g_game_over';
   if (!state.alive || !state.alive[playerIndex]) return 'ms_you_are_out';

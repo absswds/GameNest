@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>GameNest — 房间</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } /* here, not in style.css: the browser decides before that has loaded */</style>
+<script src="/js/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 <!-- 字体已内嵌到 assets/fonts(离线可用),不再依赖 Google Fonts -->
 <style>
@@ -25,6 +27,11 @@
   .seat-swap-player { font-size: 15px; font-weight: 700; }
   .seat-swap-tags { font-size: 12px; color: #6a6257; }
   .seat-swap-close { justify-self: end; }
+  html[data-theme] { background: var(--bg); color: var(--text); } /* the game page keeps its own colours, not the lobby ones */
+  :root[data-theme="dark"] .seat-swap-card { background: var(--surface); border-color: var(--border); }
+  :root[data-theme="dark"] .seat-swap-option { background: rgba(255,255,255,0.06); border-color: var(--border); color: var(--text); }
+  :root[data-theme="dark"] .seat-swap-option.current { background: var(--accent-dim); }
+  :root[data-theme="dark"] .seat-swap-tags { color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -62,19 +69,11 @@
             </div>
 
             <div class="waiting-profile" id="profileEdit">
-              <span id="avatarDisplay" onclick="window.openAvatarDrawer&&window.openAvatarDrawer()" style="font-size:32px;width:54px;height:54px;display:flex;align-items:center;justify-content:center;background:var(--bg);border-radius:50%;border:2px solid var(--border);transition:border-color .2s;cursor:pointer;position:relative;">
-                <span id="avatarEmoji">🙂</span>
+              <span id="avatarDisplay" role="button" tabindex="0" aria-haspopup="dialog" aria-label="选择头像" onclick="window.openAvatarPicker&&window.openAvatarPicker()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.openAvatarPicker&&window.openAvatarPicker()}" style="font-size:32px;width:54px;height:54px;display:flex;align-items:center;justify-content:center;background:var(--bg);border-radius:50%;border:2px solid var(--border);transition:border-color .2s;cursor:pointer;position:relative;">
+                <span id="avatarEmoji" style="display:flex;width:100%;height:100%;align-items:center;justify-content:center">🙂</span>
                 <span style="position:absolute;bottom:-2px;right:-2px;font-size:11px;background:var(--accent);color:#fff;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--surface);">✎</span>
               </span>
               <input id="nameInput" style="background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:12px 14px;font-size:14px;font-weight:600;max-width:220px;transition:border-color .2s,box-shadow .2s;outline:none;" maxlength="8" placeholder="你的名字" onfocus="this.style.borderColor='var(--accent)';this.style.boxShadow='0 0 0 3px rgba(200,164,92,0.25)'" onblur="this.style.borderColor='var(--border)';this.style.boxShadow='none'">
-            </div>
-
-            <div id="avatarDrawer" class="avatar-drawer-backdrop" style="display:none" onclick="if(event.target===this)window.closeAvatarDrawer()">
-              <div class="avatar-drawer-sheet">
-                <div class="avatar-drawer-handle"></div>
-                <div class="avatar-drawer-title">选择头像</div>
-                <div id="emojiRow" class="emoji-grid"></div>
-              </div>
             </div>
 
             <div class="waiting-slots" id="waitingSlots"></div>
@@ -90,10 +89,13 @@
           <aside class="surface-panel waiting-side-panel">
             <button class="btn btn-outline btn-sm rules-btn" id="tutorialBtn" onclick="var g=(window._effectiveGameKey?window._effectiveGameKey():null)||sessionStorage.getItem('game');if(typeof showGameTutorial==='function')showGameTutorial(g);">查看规则</button>
             <div class="qr-card" id="qrArea">
-              <img id="qrImage" src="" alt="QR">
+              <div class="qr-pop" id="qrPop">
+                <img id="qrImage" src="" alt="QR">
+                <div class="qr-hint">扫码或输入房间号加入</div>
+              </div>
               <div class="qr-room-code" id="qrRoomCode"></div>
-              <div class="qr-hint">扫码或输入房间号加入</div>
               <button class="btn btn-outline btn-sm" id="shareLinkBtn" type="button">分享链接</button>
+              <button class="btn btn-outline btn-sm qr-toggle" id="qrToggleBtn" type="button" aria-expanded="false" aria-controls="qrPop">二维码</button>
             </div>
           </aside>
         </div>
@@ -113,6 +115,7 @@
         <div class="board-wrap stage-board"><div id="boardArea"></div></div>
         <div class="game-actions-fixed refresh" id="gameActions" style="display:none">
           <button class="btn btn-outline btn-sm" onclick="window.doRestart()">重新开始</button>
+          <button class="btn btn-outline btn-sm" id="stageToRoomBtn" style="display:none" onclick="window.doReturnToRoom()">返回房间</button>
         </div>
       </section>
     </section>
@@ -149,11 +152,25 @@
   <script src="/js/lang/catalog-zh.js"></script>
   <script src="/js/lang/catalog-en.js"></script>
   <script src="/js/tutorials.js"></script>
+  <script src="/js/ui/fruit-art.js"></script>
+  <script src="/js/ui/game-icons.js"></script>
+  <script src="/js/ui/rule-demo.js"></script>
+  <script src="/js/rule-demos.js"></script>
+  <script src="/js/ui/clock.js"></script>
+  <script src="/js/ui/avatar.js"></script>
   <script src="/js/ui/motion.js"></script>
+  <script src="/js/ui/sfx.js"></script>
   <script src="/js/ui/cards.js"></script>
+  <script src="/js/ui/card-table.js"></script>
   <script src="/js/ui/segmented.js"></script>
   <script src="/js/ui/slider-steps.js"></script>
   <script src="/js/ui/sheet.js"></script>
+  <script src="/js/ui/avatar-picker.js"></script>
+  <script src="/js/ui/joystick.js"></script>
+  <script src="/js/ui/confirm-tap.js"></script>
+  <script src="/js/ui/auto-type.js"></script>
+  <script src="/js/ui/seat-wait.js"></script>
+  <script src="/js/ui/emotes.js"></script>
   <script src="/js/renderers/tictactoe.js"></script>
   <script src="/js/renderers/gomoku.js"></script>
   <script src="/js/renderers/doudizhu.js"></script>
@@ -196,6 +213,12 @@
   <script src="/js/renderers/blackjack.js"></script>
   <script src="/js/renderers/liarsdice.js"></script>
   <script src="/js/renderers/pool.js"></script>
+  <script src="/js/renderers/airhockey.js"></script>
+  <script src="/js/renderers/minigolf.js"></script>
+  <script src="/js/renderers/reflexparty.js"></script>
+  <script src="/js/renderers/bubblegulp.js"></script>
+  <script src="/js/renderers/charades.js"></script>
+  <script src="/js/renderers/turtlesoup.js"></script>
   <!-- 四川/广东共用 mahjong.js 渲染器，通过 isCantonese() 区分 -->
   <script src="/js/game-catalog.js"></script>
   <script src="/js/room-client.js"></script>

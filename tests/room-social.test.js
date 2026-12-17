@@ -118,16 +118,18 @@ test('release_seat frees a left seat at once and hands over the host role', asyn
     await delay(150);
     assert.equal(b.msgs.some(m => m.type === 'host_changed'), false);
 
-    // the host goes back to the lobby (seat kept for the grace period), then the lobby releases it
+    // the host goes back to the lobby: the role moves on at once, the seat is kept for the grace period
     a.send({ type: 'leave_room' });
     a.ws.close();
     await delay(150);
-    assert.equal(b.msgs.some(m => m.type === 'host_changed'), false);
-    c.send({ type: 'release_seat', data: { roomId: created.roomId, resumeToken: created.resumeToken } });
-    await delay(200);
     const hc = b.msgs.find(m => m.type === 'host_changed');
     assert.ok(hc, 'host_changed received');
     assert.equal(hc.hostIndex, bIndex);
+    assert.equal(b.msgs.filter(m => m.players).pop().players.length, 2);
+    // then the lobby releases it
+    c.send({ type: 'release_seat', data: { roomId: created.roomId, resumeToken: created.resumeToken } });
+    await delay(200);
+    assert.equal(b.msgs.filter(m => m.players).pop().players.length, 1);
     b.ws.close(); c.ws.close();
   });
 });

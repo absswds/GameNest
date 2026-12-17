@@ -135,9 +135,12 @@ function scoreForGuess(state) {
   return Math.max(2, Math.ceil((state.stepDeadline - Date.now()) / 10000));
 }
 
+// state.left marks players who are gone for good: nothing may wait for them
+const isHere = (state, i) => !(state.left && state.left[i]);
+
 function allGuessersCorrect(state) {
   for (let i = 0; i < state._playerCount; i++) {
-    if (i !== state.drawerIndex && !state.correct[i]) return false;
+    if (i !== state.drawerIndex && isHere(state, i) && !state.correct[i]) return false;
   }
   return true;
 }
@@ -249,12 +252,83 @@ exports.initGame = (state, playerCount) => {
 
 function advanceStep(state) {
   state.currentStep++;
+  while (state.currentStep < state.chain.length && !isHere(state, state.chain[state.currentStep].playerIndex)) {
+    fillStep(state, state.chain[state.currentStep]);
+    state.currentStep++;
+  }
   if (state.currentStep >= state.chain.length) {
     state.phase = 'reveal';
   }
   state.stepStartTime = Date.now();
   armStep(state);
 }
+
+// Nobody handed this step in (too late, or the player left)
+function fillStep(state, step) {
+  step.content = step.type === 'draw' ? [] : pick(state, '（超时）', '(timeout)');
+  step.done = true;
+}
+
+// Next drawer who is still here, or the end of the game
+function nextRound(state) {
+  const total = state.totalRounds || state._playerCount;
+  do {
+    if (state.round >= total) {
+      state.winner = highestScoreIndex(state.scores);
+      state.phase = 'gameover';
+      state.stepDeadline = 0;
+      return;
+    }
+    state.drawerIndex = (state.drawerIndex + 1) % state._playerCount;
+    state.round++;
+  } while (!isHere(state, state.drawerIndex));
+  if (state.mode === 'stage') startStageRound(state);
+  else startWhisperRound(state);
+}
+
+// Whisper mode: settle the round once everyone who is still here has voted
+function tallyVotes(state) {
+  for (let i = 0; i < state._playerCount; i++) {
+    if (isHere(state, i) && !state.votes[i]) return;
+  }
+  const votes = Object.values(state.votes);
+  state.transmissionResult = votes.filter(v => v === 'match').length * 2 >= votes.length ? 'match' : 'drift';
+  const scoreAwarded = state.transmissionResult === 'match' ? 3 : 0;
+  state.scores[state.drawerIndex] += scoreAwarded;
+  state.roundResults = {
+    drawerIndex: state.drawerIndex,
+    scoreAwarded,
+    word: state.word,
+  };
+  state.phase = 'round_result';
+  armStep(state);
+}
+
+// A player left for good: play on without them, or end the game when only one is left.
+exports.onPlayerLeft = (state, playerIndex) => {
+  if (state.phase === 'gameover' || state.winner !== null) return;
+  state.left = Object.assign({}, state.left, { [playerIndex]: true });
+  if (state._playerCount - Object.keys(state.left).length < 2) {
+    state.winner = highestScoreIndex(state.scores);
+    state.phase = 'gameover';
+    state.stepDeadline = 0;
+    return;
+  }
+  const drawerLeft = playerIndex === state.drawerIndex;
+  if (state.phase === 'choosing') {
+    if (drawerLeft) nextRound(state);
+  } else if (state.phase === 'playing' && state.mode === 'stage') {
+    if (drawerLeft || allGuessersCorrect(state)) finishStageRound(state);
+  } else if (state.phase === 'playing') {
+    const step = state.chain[state.currentStep];
+    if (step && step.playerIndex === playerIndex) {
+      fillStep(state, step);
+      advanceStep(state);
+    }
+  } else if (state.phase === 'reveal') {
+    tallyVotes(state);
+  }
+};
 
 exports.handleMove = (data, state, playerIndex) => {
   if (!data || typeof data !== 'object') return 'g_unknown_action';
@@ -336,19 +410,7 @@ exports.handleMove = (data, state, playerIndex) => {
     if (data.type === 'vote_match') {
       if (data.value !== 'match' && data.value !== 'drift') return 'dg_invalid_vote';
       state.votes[playerIndex] = data.value;
-      if (Object.keys(state.votes).length >= state._playerCount) {
-        const matchCount = Object.values(state.votes).filter(v => v === 'match').length;
-        state.transmissionResult = matchCount * 2 >= state._playerCount ? 'match' : 'drift';
-        const scoreAwarded = state.transmissionResult === 'match' ? 3 : 0;
-        state.scores[state.drawerIndex] += scoreAwarded;
-        state.roundResults = {
-          drawerIndex: state.drawerIndex,
-          scoreAwarded,
-          word: state.word,
-        };
-        state.phase = 'round_result';
-        armStep(state);
-      }
+      tallyVotes(state);
       return null;
     }
     return null;
@@ -373,29 +435,13 @@ exports.onTimeout = (state) => {
       return true;
     }
     if (state.phase === 'round_result') {
-      if (state.round >= (state.totalRounds || state._playerCount)) {
-        state.winner = highestScoreIndex(state.scores);
-        state.phase = 'gameover';
-        state.stepDeadline = 0;
-        return true;
-      }
-      state.drawerIndex = (state.drawerIndex + 1) % state._playerCount;
-      state.round++;
-      startStageRound(state);
+      nextRound(state);
       return true;
     }
     return false;
   }
   if (state.phase === 'round_result') {
-    if (state.round >= (state.totalRounds || state._playerCount)) {
-      state.winner = highestScoreIndex(state.scores);
-      state.phase = 'gameover';
-      state.stepDeadline = 0;
-      return true;
-    }
-    state.drawerIndex = (state.drawerIndex + 1) % state._playerCount;
-    state.round++;
-    startWhisperRound(state);
+    nextRound(state);
     return true;
   }
   if (state.phase === 'choosing') {
@@ -409,8 +455,7 @@ exports.onTimeout = (state) => {
   if (state.phase === 'playing') {
     const step = state.chain[state.currentStep];
     if (!step || step.done) return false;
-    step.content = step.type === 'draw' ? [] : pick(state, '（超时）', '(timeout)');
-    step.done = true;
+    fillStep(state, step);
     advanceStep(state);
     return true;
   }

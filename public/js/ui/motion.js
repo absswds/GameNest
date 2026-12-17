@@ -56,11 +56,25 @@
     requestAnimationFrame(step);
   }
 
+  // Countdown text in its last 5 seconds: turns red and gives one small pulse per new second.
+  // Safe to call on every tick; it only pulses when the whole-second value changes.
+  function urgentTick(el, secsLeft) {
+    if (!el) return;
+    var s = Math.ceil(secsLeft);
+    var urgent = s > 0 && s <= 5;
+    el.style.color = urgent ? '#e74c3c' : '';
+    if (!urgent || el._gnUrgentSec === s) { el._gnUrgentSec = urgent ? s : null; return; }
+    el._gnUrgentSec = s;
+    if (reduced() || typeof el.animate !== 'function') return;
+    if (getComputedStyle(el).display === 'inline') el.style.display = 'inline-block';
+    el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 260, easing: EASE });
+  }
+
   // A centred card that pops in to announce a game event ("Drew a card", "Go to jail"),
   // stays a moment and fades. Calls queue up; tapping the card skips it.
   // opts: { icon, faces, sub, tone: 'info'|'gain'|'loss'|'warn', ms, onClose }
   // faces: trusted HTML built by the renderer (card faces), shown in place of the icon.
-  var queue = [], showing = null;
+  var queue = [], showing = null, cancelShowing = null, announceBlocked = false;
   var TONES = {
     info: ['#fffdf8', '#b9954f', '#1c1b19'],
     gain: ['#eef8f1', '#3f9b68', '#1d4d33'],
@@ -93,16 +107,31 @@
     el.style.background = t[0]; el.style.borderColor = t[1]; el.style.color = t[2];
     el.innerHTML = (a.faces ? '<div class="mo-announce-faces">' + a.faces + '</div>' : a.icon ? '<div class="mo-announce-icon"></div>' : '')
       + '<div class="mo-announce-title"></div>' + (a.sub ? '<div class="mo-announce-sub"></div>' : '');
-    if (a.icon && !a.faces) el.querySelector('.mo-announce-icon').textContent = a.icon;
+    if (a.icon && !a.faces) {
+      var art = window.GameIcons ? window.GameIcons.fromEmoji(a.icon) : '';
+      if (art) el.querySelector('.mo-announce-icon').innerHTML = art;
+      else el.querySelector('.mo-announce-icon').textContent = a.icon;
+    }
     el.querySelector('.mo-announce-title').textContent = a.title;
     if (a.sub) el.querySelector('.mo-announce-sub').textContent = a.sub;
     document.body.appendChild(el);
     showing = el;
     var done = false, timer;
+    cancelShowing = function () {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      if (el.getAnimations) {
+        el.getAnimations().forEach(function (an) { try { an.cancel(); } catch (e) {} });
+      }
+      el.remove();
+      if (showing === el) showing = null;
+      cancelShowing = null;
+      if (a.onClose) a.onClose();
+    };
     function close() {
       if (done) return;
       done = true; clearTimeout(timer);
-      var finish = function () { el.remove(); showing = null; if (a.onClose) a.onClose(); showNext(); };
+      var finish = function () { el.remove(); if (showing === el) showing = null; cancelShowing = null; if (a.onClose) a.onClose(); showNext(); };
       if (!canAnimate(el)) { finish(); return; }
       el.animate([{ opacity: 1 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(.94)' }],
         { duration: 220, easing: EASE, fill: 'forwards' }).onfinish = finish;
@@ -119,6 +148,10 @@
   }
   function announce(title, opts) {
     if (!title || !document.body) return;
+    if (announceBlocked) {
+      if (opts && opts.onClose) opts.onClose();
+      return;
+    }
     var a = Object.assign({ title: String(title) }, opts || {});
     queue.push(a);
     if (queue.length > 3) { // never build a long backlog
@@ -128,8 +161,16 @@
     showNext();
   }
   function clearAnnouncements() {
-    queue = [];
-    if (showing) { showing.remove(); showing = null; }
+    var dropped = queue.splice(0, queue.length);
+    if (cancelShowing) cancelShowing();
+    else if (showing) { showing.remove(); showing = null; }
+    for (var i = 0; i < dropped.length; i++) {
+      if (dropped[i].onClose) dropped[i].onClose();
+    }
+  }
+  function setAnnounceBlocked(blocked) {
+    announceBlocked = !!blocked;
+    if (announceBlocked) clearAnnouncements();
   }
 
   // "Just arrived" glow for cards in a hand. Renderers rebuild the hand on every broadcast, so the
@@ -270,6 +311,51 @@
     requestAnimationFrame(frame);
   }
 
+  // "Your turn" ribbon near the top of the table: drops in, holds about a second, leaves by itself.
+  // Never blocks a tap. y: distance from the top of the window in px.
+  var ribbon = null;
+  function clearTurnBanner() {
+    if (ribbon) { ribbon.remove(); ribbon = null; }
+  }
+  function turnBanner(text, y) {
+    clearTurnBanner();
+    if (!text || !document.body) return;
+    var el = document.createElement('div');
+    if (!canAnimate(el)) return;
+    el.setAttribute('aria-hidden', 'true'); // the status line already announces the turn
+    el.textContent = text;
+    el.style.cssText = 'position:fixed;left:50%;top:' + Math.round(y || 12) + 'px;z-index:890;transform:translateX(-50%);pointer-events:none;'
+      + 'padding:9px 26px;border-radius:999px;font-size:18px;font-weight:800;line-height:1.3;white-space:nowrap;'
+      + 'color:#3d2c07;background:linear-gradient(180deg,#f6d27e,#e6b450);box-shadow:0 4px 18px rgba(120,80,10,.38)';
+    document.body.appendChild(el);
+    ribbon = el;
+    var anim = el.animate(reduced() ? [
+      { opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.88 }, { opacity: 0 }
+    ] : [
+      { opacity: 0, transform: 'translate(-50%,-22px) scale(.85)', easing: 'cubic-bezier(.23,1,.32,1)' },
+      { opacity: 1, transform: 'translate(-50%,2px) scale(1.06)', offset: 0.15, easing: 'ease-in-out' },
+      { opacity: 1, transform: 'translate(-50%,0) scale(1)', offset: 0.22 },
+      { opacity: 1, transform: 'translate(-50%,0) scale(1)', offset: 0.88, easing: 'cubic-bezier(.23,1,.32,1)' },
+      { opacity: 0, transform: 'translate(-50%,-10px) scale(.97)' }
+    ], { duration: 1500, fill: 'forwards' });
+    anim.onfinish = function () { if (ribbon === el) ribbon = null; el.remove(); };
+  }
+
+  // Someone is out: their avatar loses its colour and sinks a little. The resting look (grey, 2px
+  // down) belongs to the element's own CSS. `since` (performance.now() of the moment it happened)
+  // lets an element rebuilt mid-way pick the animation up where it was.
+  var SINK_MS = 420;
+  function sinkOut(el, since) {
+    var at = since === undefined ? 0 : performance.now() - since;
+    if (!canAnimate(el) || reduced() || at >= SINK_MS) return;
+    var anim = el.animate([
+      { filter: 'grayscale(0)', transform: 'translateY(0)' },
+      { filter: 'grayscale(1)', transform: 'translateY(5px)', offset: 0.6 },
+      { filter: 'grayscale(1)', transform: 'translateY(2px)' }
+    ], { duration: SINK_MS, easing: EASE });
+    if (at > 0) anim.currentTime = at;
+  }
+
   // Smooth modal/overlay exit (150ms scale 0.95 + fade; 100ms fade under reduced motion).
   function hideModal(el, onDone) {
     if (!el) { if (onDone) onDone(); return; }
@@ -295,6 +381,6 @@
     anim.oncancel = finish;
   }
 
-  window.Motion = { flyFrom: flyFrom, fade: fade, pop: pop, countTo: countTo, announce: announce, clearAnnouncements: clearAnnouncements,
-    markNew: markNew, refreshGlow: refreshGlow, handTracker: handTracker, showDrawn: showDrawn, floatText: floatText, confetti: confetti, hideModal: hideModal, reduced: reduced, EASE: EASE };
+  window.Motion = { flyFrom: flyFrom, fade: fade, pop: pop, countTo: countTo, urgentTick: urgentTick, announce: announce, clearAnnouncements: clearAnnouncements, setAnnounceBlocked: setAnnounceBlocked,
+    markNew: markNew, refreshGlow: refreshGlow, handTracker: handTracker, showDrawn: showDrawn, floatText: floatText, confetti: confetti, turnBanner: turnBanner, clearTurnBanner: clearTurnBanner, sinkOut: sinkOut, hideModal: hideModal, reduced: reduced, EASE: EASE };
 })();

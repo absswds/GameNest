@@ -66,7 +66,22 @@ jobs:
             cp -r node_modules android/app/src/main/assets/nodejs-project/
           fi
 
+      # Same signature on every build, or phones refuse to update the app in place.
+      # The secrets come from android/make-signing-key.sh; without them Gradle uses a throw-away debug key.
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/gamenest.p12"
+            echo "GN_KEYSTORE_FILE=$RUNNER_TEMP/gamenest.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key: this APK cannot update an installed one"
+          fi
+
       - name: Build APK
+        env:
+          GN_KEYSTORE_PASSWORD: ${{ secrets.GN_KEYSTORE_PASSWORD }}
         run: cd android && ./gradlew assembleDebug
 
       # ── Desktop standalone exe (Windows) ──

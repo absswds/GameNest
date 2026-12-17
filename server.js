@@ -40,9 +40,24 @@ const { getNextPort, isRecoverablePortError } = require('./startup-port');
 const PORT = parseInt(process.env.PORT) || 3000;
 const MAX_PORT_RETRIES = 5;
 // Reconnect grace: 2 minutes mid-game, 5 minutes in the waiting room / after the game.
+// GAMENEST_GRACE_SCALE shortens every grace period below (tests only).
+const GRACE_SCALE = Number(process.env.GAMENEST_GRACE_SCALE) || 1;
+const LOBBY_GRACE_MS = 300000 * GRACE_SCALE;
 function disconnectGraceMs(room) {
-  return room && room.phase === 'playing' ? 120000 : 300000;
+  return room && room.phase === 'playing' ? 120000 * GRACE_SCALE : LOBBY_GRACE_MS;
 }
+// Someone who taps "leave" in a running game has this long to come back from a mis-tap.
+const LEAVE_GRACE_MS = 10000 * GRACE_SCALE;
+// A host who drops keeps the role this long while other people join (e.g. sending the invite from another app).
+const HOST_GRACE_MS = 30000 * GRACE_SCALE;
+// The table waits for one person: how long until the host is asked what to do with the seat
+// (a bot plays on / remove them / wait). Away = connection lost or the page is in the background.
+const AWAY_ASK_MS = 8000 * GRACE_SCALE;
+const IDLE_ASK_MS = 20000 * GRACE_SCALE;
+const IDLE_ASK_SLOW_MS = 60000 * GRACE_SCALE;
+const SLOW_GAMES = new Set(['chess', 'chinesechess', 'go9', 'gomoku', 'checkers', 'reversi', 'connect4', 'battleship',
+  'rummikub', 'davinci', 'pool', 'minigolf', 'sheeptile']); // a long think is normal here
+const BETWEEN_HANDS = /^(round_?end|matchEnd|settle|showdown|reveal|ended|continue_vote)$/i;
 let activePort = PORT;
 
 // Load game registry
@@ -186,6 +201,60 @@ app.get('/api/rooms', (req, res) => {
   }
   list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   res.json({ rooms: list });
+});
+
+// One seat's situation in a few words, for the Android app's notification while the host is in another
+// app (RoomService.kt). Only this device may ask, with that seat's own token.
+// What lies on the table for everyone to see: the last cards played, the pile's top card, the board cards.
+function cardsOnTable(state) {
+  const top = Array.isArray(state.discard) && state.discard[0];
+  if (top && top.color) {
+    return [{ color: state.currentColor || top.color, value: String(top.value) }];
+  }
+  const cards = (state.lastPlay && state.lastPlay.cards) || state.communityCards;
+  return Array.isArray(cards) ? cards.filter((c) => c && c.rank).map((c) => {
+    const joker = /^[SB]J/.test(c.id || ''); // the two jokers, under whatever name the game gives them
+    return { rank: joker ? (c.id[0] === 'B' ? 'JOKER+' : 'JOKER') : String(c.rank), suit: joker ? '' : c.suit };
+  }) : [];
+}
+
+// "Hand 2 of 5", for games that know how many there will be.
+function roundOf(state) {
+  if (Number.isInteger(state.holeIndex)) return { n: state.holeIndex + 1, of: 9 };
+  const n = state.currentRound || (Number.isInteger(state.roundIndex) ? state.roundIndex + 1 : state.round);
+  return Number.isInteger(n) && n > 0 && state.totalRounds > 1 && n <= state.totalRounds ? { n, of: state.totalRounds } : null;
+}
+
+app.get('/api/seat-status', (req, res) => {
+  const ip = req.socket.remoteAddress || '';
+  const token = req.get('x-seat-token');
+  if (!/^(::1|(::ffff:)?127\.)/.test(ip) || !token) return res.status(404).json({ error: 'not found' });
+  for (const [roomId, room] of rooms) {
+    const info = [...room.players.values()].find((p) => p.resumeToken === token);
+    const standIn = info ? null : [...room.bots.entries()].find(([, b]) => b.standIn && b.standIn.resumeToken === token);
+    if (!info && !standIn) continue;
+    const seat = info ? (info.spectator ? -1 : info.index) : standIn[0];
+    const gameMod = gameRegistry[room.game];
+    const over = room.phase === 'playing' && room.state && room.state.winner !== null && room.state.winner !== undefined;
+    const phase = room.phase !== 'playing' ? 'waiting' : over ? 'over' : 'playing';
+    const seats = [...room.players.values()].filter((p) => !p.spectator).map((p) => ({ index: p.index, name: p.name, avatar: p.avatar }))
+      .concat([...room.bots.entries()].map(([index, b]) => ({ index, name: b.name, avatar: b.avatar, bot: true })))
+      .sort((a, b) => a.index - b.index);
+    // Games where several may act at once can hide who they are waiting for (werewolf at night)
+    let turn = -1;
+    if (phase === 'playing' && typeof gameMod.getPendingActors !== 'function' && !gameMod.realtime) {
+      try { turn = getCurrentActor(room.state, gameMod); } catch (e) { /* no turn owner */ }
+    }
+    return res.json({
+      roomId, game: room.game, phase, seats, seat, maxPlayers: room.maxPlayers,
+      turn: Number.isInteger(turn) ? turn : -1,
+      yourTurn: seat >= 0 && !gameMod.realtime && isYourTurn(room, gameMod, seat),
+      msLeft: phase === 'playing' && room._phaseDeadline ? Math.max(0, room._phaseDeadline - Date.now()) : 0,
+      cards: phase === 'playing' ? cardsOnTable(room.state) : [],
+      round: phase === 'playing' ? roundOf(room.state) : null,
+    });
+  }
+  res.status(404).json({ error: 'not found' });
 });
 
 app.get('/network-info', (req, res) => {
@@ -414,7 +483,7 @@ function createRoom(ws, gameType, lang) {
     isPrivate: false,
     createdAt: Date.now(),
   };
-  room.players.set(ws, { name: 'Player 1', index: 0, avatar: '😊', resumeToken: crypto.randomUUID(), disconnectedAt: null });
+  room.players.set(ws, { name: 'Player 1', index: 0, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null });
   rooms.set(roomId, room);
   return { roomId, room };
 }
@@ -437,6 +506,23 @@ function broadcastHostChanged(room) {
   if (info) broadcastRoom(room, { type: 'host_changed', hostIndex: info.index, name: info.name });
 }
 
+// Illustrated avatar ids (public/js/ui/avatar.js). A new seat gets a random one nobody in the room has.
+const AVATAR_IDS = Array.from({ length: 20 }, (_, i) => 'a' + String(i + 1).padStart(2, '0'));
+function freeAvatar(room) {
+  const taken = new Set([...room.players.values()].map((info) => info.avatar));
+  const free = AVATAR_IDS.filter((id) => !taken.has(id));
+  const pool = free.length ? free : AVATAR_IDS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+const EMOTE_COOLDOWN_MS = 1500;
+const EMOTE_IDS = new Set([
+  'e_laugh', 'e_clap', 'e_thumbsup', 'e_sweat',
+  'e_fire', 'e_think', 'e_heart', 'e_cry',
+  'p_good_hand', 'p_hurry', 'p_wait', 'p_rematch',
+  'p_nice', 'p_haha', 'p_oops', 'p_thanks',
+]);
+
 // Make `name` unique among the room's other humans and bots by appending 2, 3, ...
 function uniqueRoomName(room, ws, name) {
   const taken = new Set();
@@ -456,9 +542,16 @@ function minPlayersOf(room) {
   return (mod && mod.minPlayers) || 2;
 }
 
+// The waiting room offers the "nightmare" level only when the game's bot has one
+function hasNightmareBot(room) {
+  const mod = botRegistry[room.game];
+  return !!(mod && mod.nightmare);
+}
+
 function roomPlayersList(room) {
   const list = [];
   for (const [client, info] of room.players) {
+    if (info.spectator) continue; // watching this game; listed by roomSpectatorsList
     const isHost = room.players.get(room.hostWS) === info;
     list.push({
       name: info.name,
@@ -476,14 +569,154 @@ function roomPlayersList(room) {
         name: bot.name,
         index,
         isBot: true,
-        avatar: '🤖',
+        avatar: bot.avatar || '🤖',
         ready: true,
         isHost: false,
+        botDifficulty: bot.botDifficulty || null,
       });
     }
   }
   list.sort((a, b) => a.index - b.index);
   return list;
+}
+
+// Someone who joins while a game is running watches it and sits down for the next one. For
+// everything game-related they use seat -1, so they never act for (or see the hidden view of)
+// a real seat, even when the seat number they will get next game belongs to someone who left.
+function gameSeat(info) {
+  return info && info.spectator ? -1 : info.index;
+}
+
+function roomSpectatorsList(room) {
+  const list = [];
+  for (const [, info] of room.players) {
+    if (info.spectator) list.push({ name: info.name, avatar: info.avatar || '😊' });
+  }
+  return list;
+}
+
+// Next host: a connected seated player first; a spectator only when nobody else is connected
+// (a spectator host has no host controls until they are seated).
+// Among several, someone looking at the page goes first; then it is a draw.
+function pickNewHost(room, not) {
+  const here = [...room.players].filter(([client, info]) => client !== not && client.readyState === 1 && !info._left);
+  const rank = ([client, info]) => (info.spectator ? 4 : 0) + (client._agent ? 2 : 0) + (info.hiddenAt ? 1 : 0);
+  const best = Math.min(...here.map(rank));
+  const draw = here.filter((e) => rank(e) === best);
+  return draw.length ? draw[Math.floor(Math.random() * draw.length)][0] : null;
+}
+
+// ---- The table waits for someone ----
+
+// Seats of people the game cannot go on without right now.
+function waitedSeats(room, gameMod) {
+  if (!gameMod || !isGameRunning(room) || BETWEEN_HANDS.test(room.state.phase || '')) return [];
+  const people = new Map();
+  for (const [ws, info] of room.players) if (!info.spectator) people.set(info.index, { ws, info });
+  let seats;
+  if (gameMod.realtime) seats = [...people.keys()].filter((i) => people.get(i).info.disconnectedAt);
+  else {
+    try {
+      seats = typeof gameMod.getPendingActors === 'function' ? gameMod.getPendingActors(room.state) || [] : [getCurrentActor(room.state, gameMod)];
+    } catch (e) { return []; }
+  }
+  return seats.filter((i) => people.has(i)).map((i) => people.get(i));
+}
+
+function closeSeatAsk(room) {
+  const ask = room._ask;
+  room._ask = null;
+  if (ask && ask.ws.readyState === 1) ask.ws.send(JSON.stringify({ type: 'seat_waiting_over', index: ask.index }));
+}
+
+function handHostTo(room, ws) {
+  room.hostWS = ws;
+  broadcastHostChanged(room);
+  if (room.phase !== 'playing') broadcastRoom(room, { type: 'room_update', phase: room.phase, players: roomPlayersList(room) });
+}
+
+function checkWaiting(room) {
+  const now = Date.now();
+  const host = room.players.get(room.hostWS);
+  const hostGoneMs = host && host.disconnectedAt ? now - host.disconnectedAt : 0;
+  if (hostGoneMs > (isGameRunning(room) ? AWAY_ASK_MS : HOST_GRACE_MS)) {
+    const next = pickNewHost(room);
+    if (next && !room.players.get(next).spectator) handHostTo(room, next);
+  }
+
+  if (room._waitState !== room.state) { room._waitState = room.state; room._waitSince = new Map(); room._patient = new Set(); }
+  const gameMod = gameRegistry[room.game];
+  const waited = waitedSeats(room, gameMod);
+  const since = room._waitSince;
+  for (const i of since.keys()) if (!waited.some((w) => w.info.index === i)) since.delete(i);
+  for (const w of waited) if (!since.has(w.info.index)) since.set(w.info.index, now);
+
+  let found = null;
+  if (waited.length) {
+    // With a turn timer, or while several people think at once, only someone who is gone counts
+    const timed = typeof gameMod.getPhaseDeadline === 'function' && gameMod.getPhaseDeadline(room.state) > 0;
+    for (const w of waited) {
+      const i = w.info.index;
+      const factor = room._patient.has(i) || w.ws._agent ? 3 : 1; // the host chose to wait for them, or an AI that thinks slowly
+      const gone = w.info.disconnectedAt || w.info.hiddenAt;
+      const ms = now - since.get(i);
+      const idleMs = (SLOW_GAMES.has(room.game) ? IDLE_ASK_SLOW_MS : IDLE_ASK_MS) * factor;
+      if (gone && Math.min(ms, now - gone) >= AWAY_ASK_MS * factor) found = { ...w, ms, idleMs, reason: 'away' };
+      else if (!timed && !gameMod.realtime && waited.length === 1 && ms >= idleMs) found = { ...w, ms, idleMs, reason: 'idle' };
+      if (found) break;
+    }
+  }
+  if (!found) { closeSeatAsk(room); return; }
+
+  const index = found.info.index;
+  if (room._nudged !== since.get(index) && found.reason === 'idle' && found.ws.readyState === 1) {
+    room._nudged = since.get(index);
+    found.ws.send(JSON.stringify({ type: 'seat_nudge' }));
+  }
+  const boss = room.players.get(room.hostWS);
+  const own = room.hostWS === found.ws;
+  if (!boss || own || boss.hiddenAt || room.hostWS._agent || room.hostWS.readyState !== 1) {
+    // The host cannot answer. They get a little longer than the others before the role moves on.
+    const next = pickNewHost(room, found.ws);
+    const patience = own && found.reason === 'idle' ? found.idleMs * 2 : IDLE_ASK_MS;
+    if (!next || room.players.get(next).spectator || next._agent || found.ms < patience) { closeSeatAsk(room); return; }
+    handHostTo(room, next);
+  }
+  if (room._ask && room._ask.index === index && room._ask.ws === room.hostWS) return;
+  closeSeatAsk(room);
+  room._ask = { index, ws: room.hostWS };
+  room.hostWS.send(JSON.stringify({ type: 'seat_waiting', index, name: found.info.name, reason: found.reason,
+    seconds: Math.round(found.ms / GRACE_SCALE / 1000), canBot: !!standInModule(room) }));
+}
+
+setInterval(() => {
+  for (const room of rooms.values()) {
+    try { checkWaiting(room); } catch (e) { console.error('[checkWaiting]', room.game, e && e.message); }
+  }
+}, Math.max(20, 1000 * GRACE_SCALE)).unref();
+
+// The host's answer: a bot plays the seat on. Lent to it, the player can come back any time; removed, not.
+function giveSeatAway(room, ws, info, removed) {
+  if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+  const here = ws.readyState === 1 && !info._left;
+  if (!info.disconnectedAt) info.disconnectedAt = Date.now();
+  if (removed) (room._removed = room._removed || new Set()).add(info.resumeToken);
+  expireSeat(room, room._roomId, ws, info, removed);
+  if (!here) return;
+  if (!removed) { ws.send(JSON.stringify({ type: 'seat_lent' })); return; }
+  ws.send(JSON.stringify({ type: 'kicked', reason: serverT(room, 'kicked_by_host') }));
+  setTimeout(() => { try { ws.close(); } catch (e) {} }, 120);
+}
+
+// A new game is starting (or the room went back to waiting): spectators take their seats
+// (in a full room that is the seat a stand-in bot was keeping warm).
+function seatSpectators(room) {
+  for (const [client, info] of room.players) {
+    if (!info.spectator) continue;
+    info.spectator = false;
+    room.bots.delete(info.index);
+    if (client.readyState === 1) client.send(JSON.stringify({ type: 'player_index_updated', playerIndex: info.index, spectator: false }));
+  }
 }
 
 function getCurrentActor(state, gameMod) {
@@ -494,6 +727,8 @@ function getCurrentActor(state, gameMod) {
 function skipDisconnectedTurn(room) {
   const state = room && room.state;
   if (!state) return false;
+  // These never skip a seat: a stand-in takes it over when the grace runs out (expireSeat).
+  if (standInModule(room)) return false;
   const gameMod = gameRegistry[room.game];
   const cp = getCurrentActor(state, gameMod);
   if (!Number.isInteger(cp)) return false;
@@ -504,6 +739,7 @@ function skipDisconnectedTurn(room) {
   const now = Date.now();
   const active = new Set();
   for (const [, info] of room.players) {
+    if (info.spectator) continue;
     if (!info.disconnectedAt || now - info.disconnectedAt < disconnectGraceMs(room)) active.add(info.index);
   }
   for (const index of room.bots.keys()) active.add(index);
@@ -521,7 +757,7 @@ function skipDisconnectedTurn(room) {
     if (active.has(candidate)) {
       // Update whichever field the game uses for current actor
       if (gameMod && gameMod.getCurrentActor) {
-        gameMod.setCurrentActor(state, candidate);
+        gameMod.setCurrentActor(state, candidate, active);
       } else {
         state.currentPlayer = candidate;
       }
@@ -537,10 +773,29 @@ function sanitizeText(v) {
   return v.replace(/[<>&"'`\u0000-\u001f\u007f]/g, '').trim();
 }
 
+// Games that set usesAbsentSeats let the table go on when a certain player is away: keep the list of
+// seats that have neither a bot nor a connected player in their state.
+function syncAbsentSeats(room) {
+  const s = room.state;
+  const gameMod = gameRegistry[room.game];
+  if (!s || !gameMod || !gameMod.usesAbsentSeats) return false;
+  const here = new Set(room.bots.keys());
+  for (const info of room.players.values()) if (!info.spectator && !info.disconnectedAt) here.add(info.index);
+  s._absentSeats = [];
+  for (let i = 0; i < (s._playerCount || 0); i++) if (!here.has(i)) s._absentSeats.push(i);
+  return true;
+}
+
+// Someone dropped, left or came back while such a game is running: show it to the table.
+function announceAbsentSeats(room) {
+  if (room.phase === 'playing' && !isGameOver(room.state) && syncAbsentSeats(room)) broadcastGameView(room);
+}
+
 // The state a given seat is allowed to see (hidden info filtered by the game module).
 function viewFor(room, index) {
   const gameMod = gameRegistry[room.game];
   if (!room.state || !gameMod || index === undefined || index === null) return room.state;
+  syncAbsentSeats(room);
   if (gameMod.playerView) {
     // A throwing view (e.g. on a not-yet-initialised state) must not crash the whole server.
     // Return null rather than the raw state so hidden info never leaks.
@@ -564,19 +819,25 @@ function ensureMatch(room, fresh) {
   if (fresh || !room.match || room.match.over) room.match = matchLib.createMatch(room.options.bestOf);
 }
 
+// Bots remember their seat from createBot(), so moving one to another seat means rebuilding it.
+function moveBot(room, bot, seat) {
+  const botMod = botRegistry[room.game];
+  if (!botMod) return bot;
+  const nb = botMod.createBot(seat);
+  nb.name = bot.name;
+  nb.avatar = bot.avatar;
+  nb.botDifficulty = bot.botDifficulty || null;
+  nb.standIn = bot.standIn;
+  return nb;
+}
+
 // Between games of a match the two seats swap, so the first move alternates.
-// Bots remember their seat from createBot(), so they are rebuilt for the new seat.
 function swapMatchSeats(room) {
   for (const info of room.players.values()) info.index = 1 - info.index;
   if (room.bots && room.bots.size) {
-    const botMod = botRegistry[room.game];
     const old = Array.from(room.bots);
     room.bots = new Map();
-    for (const [idx, bot] of old) {
-      const nb = botMod ? botMod.createBot(1 - idx) : bot;
-      nb.name = bot.name;
-      room.bots.set(1 - idx, nb);
-    }
+    for (const [idx, bot] of old) room.bots.set(1 - idx, moveBot(room, bot, 1 - idx));
   }
   room.readyPlayers = new Set(Array.from(room.readyPlayers, i => 1 - i));
   room.match.wins.reverse();
@@ -589,12 +850,15 @@ function broadcastGameView(room, msgType) {
   const t = msgType || 'game_state';
   const gameMod = gameRegistry[room.game];
   const players = roomPlayersList(room);
+  const spectators = roomSpectatorsList(room);
   tallyMatch(room);
   const match = room.match || null;
   if (!gameMod) return;
   for (const [client, info] of room.players) {
     if (client.readyState === 1) {
-      client.send(JSON.stringify({ type: t, state: viewFor(room, info.index), players, match, yourTurn: isYourTurn(room, gameMod, info.index) }));
+      const seat = gameSeat(info);
+      client.send(JSON.stringify({ type: t, state: viewFor(room, seat), players, spectators, spectator: !!info.spectator,
+        match, yourTurn: seat >= 0 && isYourTurn(room, gameMod, seat) }));
     }
   }
 }
@@ -623,6 +887,14 @@ function applyRuntimeState(room, totalPlayers) {
     if (s.dealerIndex === undefined) s.dealerIndex = 0;
     if (!s.roundNumber) s.roundNumber = 1;
   }
+}
+
+// Per-bot difficulty override: never mutate room.state._options, which stays the room default.
+function stateForBot(room, seat) {
+  const bot = room && room.bots && room.bots.get(seat);
+  const diff = bot && bot.botDifficulty;
+  if (!diff || !room.state) return room.state;
+  return { ...room.state, _options: { ...(room.state._options || {}), difficulty: diff } };
 }
 
 function clearAllRoomTimers(room) {
@@ -782,14 +1054,14 @@ function scheduleTwentyFourBots(room) {
       // Tracked so clearAllRoomTimers can cancel them (round change, restart, return to lobby).
       const handle = setTimeout(() => {
         if (room._tfBotTimers) room._tfBotTimers = room._tfBotTimers.filter(h => h !== handle);
-        if (!rooms.has(room._roomId) || room.state !== state || (state.currentRound || 0) !== round) return;
+        if (!rooms.has(room._roomId) || room.state !== state || (state.currentRound || 0) !== round || room.bots.get(idx) !== bot) return;
         if (room.state.phase !== 'playing') {
           // round hasn't started yet — retry once after a short wait
           if (retries > 0) attempt(retries - 1);
           return;
         }
         try {
-          const moveData = bot.getMove(room.state);
+          const moveData = bot.getMove(stateForBot(room, idx));
           if (!moveData.expression) { attempt(3, 10000 + Math.random() * 5000); return; } // gave up this time: retry later
           const gameMod = gameRegistry[room.game];
           const err = gameMod.handleMove(moveData, room.state, idx);
@@ -802,6 +1074,13 @@ function scheduleTwentyFourBots(room) {
     };
     attempt(3, delay);
   }
+}
+
+// The bots at the table changed mid-round: deal out the answer timers again.
+function restartTwentyFourBots(room) {
+  for (const h of room._tfBotTimers || []) clearTimeout(h);
+  room._tfBotTimers = [];
+  room._tfBotState = null;
 }
 
 function stopRealtimeGame(room) {
@@ -831,7 +1110,7 @@ function scheduleRealtimeGame(room) {
       const nextAllowed = room._botNextMove[index] || 0;
       if (now < nextAllowed) continue; // still on cooldown
       try {
-        const move = bot.getMove(room.state);
+        const move = bot.getMove(stateForBot(room, index));
         gameMod.handleMove(move, room.state, index);
       } catch (e) {
         console.error('Realtime bot exception:', e.message);
@@ -915,14 +1194,14 @@ function schedulePhaseGame(room, gameMod) {
     const delay = 900 + Math.random() * 1500;
     const handle = setTimeout(() => {
       room._phaseBotPending.delete(idx);
-      if (!rooms.has(room._roomId) || room.state !== state) return;
+      if (!rooms.has(room._roomId) || room.state !== state || room.bots.get(idx) !== bot) return;
       if (state.winner !== null && state.winner !== undefined) return;
       const pending = gameMod.getPendingActors(state) || [];
       if (pending.indexOf(idx) < 0) return;
       try {
         let err;
         try {
-          err = gameMod.handleMove(bot.getMove(state, idx), state, idx);
+          err = gameMod.handleMove(bot.getMove(stateForBot(room, idx), idx), state, idx);
         } catch (e) {
           console.error('[game=' + room.game + ' actor=' + idx + ' room=' + room._roomId + '] Bot exception:', e.message);
           err = 'bot_exception';
@@ -947,7 +1226,8 @@ function schedulePhaseGame(room, gameMod) {
 }
 
 function scheduleBotMove(room) {
-  if (!room || !room.state) return;
+  // The first waiting room already has a (not yet initialised) state: bots must not play on it.
+  if (!room || !room.state || room.phase !== 'playing') return;
   const state = room.state;
   // Mahjong: settle when round is over. Must run BEFORE the winner check below —
   // Cantonese sets state.winner to an index on 胡, so `winner !== null` would
@@ -1008,11 +1288,11 @@ function scheduleBotMove(room) {
   if (stuck && stuck.cp === cp && stuck.state === state) delay = 15000;
   clearTimeout(room._botTimer);
   room._botTimer = setTimeout(() => {
-    if (!rooms.has(room._roomId) || room.state !== state) return;
+    if (!rooms.has(room._roomId) || room.state !== state || room.bots.get(cp) !== bot) return;
     const tag = '[game=' + room.game + ' actor=' + cp + ' room=' + room._roomId + ']';
     let err;
     try {
-      err = gameMod.handleMove(bot.getMove(room.state), room.state, cp);
+      err = gameMod.handleMove(bot.getMove(stateForBot(room, cp)), room.state, cp);
     } catch (e) {
       console.error(tag + ' Bot exception:', e.message);
       err = 'bot_exception';
@@ -1062,9 +1342,9 @@ function scheduleBattleshipPlacements(room) {
   room._bsPlacing = true;
   room._botTimer = setTimeout(() => {
     room._bsPlacing = false;
-    if (!rooms.has(room._roomId) || room.state !== state) return;
+    if (!rooms.has(room._roomId) || room.state !== state || room.bots.get(nextBotIdx) !== nextBot) return;
     try {
-      const moveData = nextBot.getMove(state);
+      const moveData = nextBot.getMove(stateForBot(room, nextBotIdx));
       const err = gameMod.handleMove(moveData, state, nextBotIdx);
       if (err) {
         console.error('Battleship bot placement error:', err);
@@ -1085,6 +1365,21 @@ function isGameOver(state) {
   return state.phase === 'over' || state.phase === 'finished' || state.phase === 'gameover' || state.gameOver === true;
 }
 
+// A game (or a hand of a multi-hand session) is being played right now. Unlike isGameOver, a
+// non-empty winners[] does not end it: blood-battle mahjong plays on after the first win.
+function isGameRunning(room) {
+  const s = room.state;
+  if (room.phase !== 'playing' || !s || (s.winner !== null && s.winner !== undefined)) return false;
+  return s.phase !== 'over' && s.phase !== 'finished' && s.phase !== 'gameover' && s.gameOver !== true;
+}
+
+// People + bots. A spectator in a full room shares the seat of the stand-in bot they will replace.
+function countSeats(room) {
+  const seats = new Set(room.bots.keys());
+  for (const info of room.players.values()) seats.add(info.index);
+  return seats.size;
+}
+
 // initGame(state, n) assumes seats 0..n-1. remove_bot/kick/leave leave gaps, so close them
 // (humans and bots keep their relative order) before a game starts.
 function compactSeats(room) {
@@ -1093,7 +1388,6 @@ function compactSeats(room) {
   for (const [index, bot] of room.bots) entries.push({ human: false, bot, index });
   entries.sort((a, b) => a.index - b.index);
   if (entries.every((e, i) => e.index === i)) return;
-  const botMod = botRegistry[room.game];
   const ready = new Set();
   const bots = new Map();
   entries.forEach((e, i) => {
@@ -1101,8 +1395,8 @@ function compactSeats(room) {
       if (room.readyPlayers.has(e.index)) ready.add(i);
       e.info.index = i;
     } else {
-      const nb = botMod ? botMod.createBot(i) : e.bot;
-      nb.name = /^(电脑|Bot )\d+$/.test(e.bot.name || '') ? (room._lang === 'zh' ? '电脑' : 'Bot ') + (i + 1) : e.bot.name;
+      const nb = moveBot(room, e.bot, i);
+      if (/^(电脑|Bot )\d+$/.test(nb.name || '')) nb.name = (room._lang === 'zh' ? '电脑' : 'Bot ') + (i + 1);
       bots.set(i, nb);
     }
   });
@@ -1118,7 +1412,7 @@ function removeSeat(room, roomId, ws, info) {
   room.players.delete(ws);
   room.readyPlayers.delete(info.index);
   if (room.hostWS === ws) {
-    room.hostWS = Array.from(room.players.keys()).find(client => client.readyState === 1) || null;
+    room.hostWS = pickNewHost(room);
     broadcastHostChanged(room);
   }
   if (room.players.size === 0) {
@@ -1129,14 +1423,96 @@ function removeSeat(room, roomId, ws, info) {
   return true;
 }
 
+// Someone dropped or their seat expired. A spectator leaving changes nobody's game: only the
+// watcher list is refreshed (player_left would close result overlays and say "opponent left").
+function broadcastSeatChange(room, info) {
+  if (info && info.spectator) {
+    broadcastRoom(room, { type: 'spectators_update', spectators: roomSpectatorsList(room) });
+    return;
+  }
+  broadcastRoom(room, { type: 'player_left', players: roomPlayersList(room), phase: room.phase });
+  announceAbsentSeats(room);
+}
+
+function armSeatTimer(room, ws, info, ms) {
+  if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+  info._disconnectTimer = setTimeout(() => expireSeat(room, room._roomId, ws, info), ms);
+}
+
+// A game is starting with people who are offline: their timers were set for the waiting room
+// (5 minutes), which is far too long for a table that is waiting for their move.
+function rearmOfflineSeats(room) {
+  for (const [ws, info] of room.players) {
+    if (!info.disconnectedAt) continue;
+    const left = info._left ? 0 : disconnectGraceMs(room) - (Date.now() - info.disconnectedAt);
+    armSeatTimer(room, ws, info, Math.max(LEAVE_GRACE_MS, left));
+  }
+}
+
+// Humans and bots changed seats mid-game: refresh what the state says about the table.
+function syncSeatCounts(room) {
+  room.state._realPlayerCount = Array.from(room.players.values()).filter(info => !info.spectator).length;
+  room.state._hasBots = room.bots.size > 0;
+}
+
+// The bot module that can play for someone who left, if this game has a real one.
+function standInModule(room) {
+  const botMod = botRegistry[room.game];
+  return botMod && !botMod.simOnly ? botMod : null;
+}
+
+// A seat of a running game was freed: a bot plays its hand / pieces / score on.
+// It follows the room difficulty. Returns false when there is nothing to take over.
+function seatStandIn(room, info, resumeToken) {
+  const botMod = standInModule(room);
+  if (!botMod || info.spectator || !isGameRunning(room)) return false;
+  const bot = botMod.createBot(info.index);
+  bot.name = info.name + (room._lang === 'zh' ? '(电脑)' : ' (AI)');
+  bot.avatar = info.avatar;
+  bot.botDifficulty = null;
+  bot.standIn = { name: info.name, resumeToken };
+  room.bots.set(info.index, bot);
+  syncSeatCounts(room);
+  restartTwentyFourBots(room);
+  return true;
+}
+
+// The person a stand-in plays for is back with their token: give them the seat again.
+// Not when a newcomer is already waiting for that seat.
+function reclaimSeat(room, ws, resumeToken) {
+  if (room.phase !== 'playing') return null;
+  for (const [index, bot] of room.bots) {
+    if (!bot.standIn || bot.standIn.resumeToken !== resumeToken) continue;
+    if (Array.from(room.players.values()).some(info => info.index === index)) return null;
+    room.bots.delete(index);
+    const info = { name: uniqueRoomName(room, ws, bot.standIn.name), index, avatar: bot.avatar, resumeToken, disconnectedAt: null };
+    room.players.set(ws, info);
+    if (room.state) syncSeatCounts(room);
+    return info;
+  }
+  return null;
+}
+
 // Grace period over for a disconnected / left seat: free it and let the game go on.
-function expireSeat(room, roomId, ws, info) {
+// gaveUp: the player went to another room, so their token is lost and the seat cannot be reclaimed.
+function expireSeat(room, roomId, ws, info, gaveUp) {
   try {
     if (!info.disconnectedAt || room.players.get(ws) !== info) return;
+    const wasRunning = isGameRunning(room) && !info.spectator;
     if (!removeSeat(room, roomId, ws, info)) return;
+    if (seatStandIn(room, info, gaveUp ? null : info.resumeToken)) {
+      broadcastRoom(room, { type: 'seat_taken_over', index: info.index, name: info.name, players: roomPlayersList(room), phase: room.phase });
+      broadcastGameView(room);
+      scheduleBotMove(room);
+      return;
+    }
+    // Games without bots: the module may have to stop waiting for this seat.
+    const gameMod = gameRegistry[room.game];
+    const dropped = wasRunning && typeof gameMod.onPlayerLeft === 'function';
+    if (dropped) gameMod.onPlayerLeft(room.state, info.index);
     const skipped = room.phase === 'playing' && skipDisconnectedTurn(room);
-    broadcastRoom(room, { type: 'player_left', players: roomPlayersList(room), phase: room.phase });
-    if (room.phase === 'playing' && room.state && skipped) broadcastGameView(room);
+    broadcastSeatChange(room, info);
+    if (room.phase === 'playing' && room.state && (skipped || dropped)) broadcastGameView(room);
     scheduleBotMove(room);
   } catch (e) {
     console.error('[expireSeat]', e && e.message);
@@ -1151,6 +1527,7 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
   let currentRoomId = null;
   let currentRoom = null;
+  let lastEmoteAt = 0;
   const takeToken = createRateLimiter(Date.now());
 
   // This socket is about to enter another room: free its seat in the old one first.
@@ -1164,7 +1541,7 @@ wss.on('connection', (ws) => {
     if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
     info._disconnectTimer = null;
     info.disconnectedAt = Date.now();
-    expireSeat(room, roomId, ws, info);
+    expireSeat(room, roomId, ws, info, true);
   };
 
   const onMessage = (raw) => {
@@ -1179,6 +1556,7 @@ wss.on('connection', (ws) => {
     // --- create_room ---
     if (type === 'create_room') {
       const { game, lang } = data || {};
+      ws._agent = !!(data && data.agent); // an AI client (mcp/): thinks slowly, cannot answer seat_waiting
       if (typeof game !== 'string' || !gameRegistry[game]) {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_game_type') }));
         return;
@@ -1195,7 +1573,7 @@ wss.on('connection', (ws) => {
         type: 'room_created',
         roomId: result.roomId,
         game,
-        maxPlayers: currentRoom.maxPlayers, minPlayers: minPlayersOf(currentRoom),
+        maxPlayers: currentRoom.maxPlayers, minPlayers: minPlayersOf(currentRoom), botNightmare: hasNightmareBot(currentRoom),
         playerIndex: 0,
         players: roomPlayersList(currentRoom),
         phase: currentRoom.phase,
@@ -1236,6 +1614,7 @@ wss.on('connection', (ws) => {
       }
       const bot = botMod.createBot(botIndex);
       bot.name = currentRoom._lang === 'zh' ? '电脑' + (botIndex + 1) : 'Bot ' + (botIndex + 1);
+      bot.botDifficulty = null;
       if (!currentRoom.bots) currentRoom.bots = new Map();
       currentRoom.bots.set(botIndex, bot);
       broadcastRoom(currentRoom, {
@@ -1263,6 +1642,35 @@ wss.on('connection', (ws) => {
         // 重排到 0..n-1 会与真人座位编号相撞,导致客户端按索引显示时"电脑消失"。
         currentRoom.bots.delete(botIndex);
       }
+      broadcastRoom(currentRoom, {
+        type: 'room_update',
+        phase: currentRoom.phase,
+        players: roomPlayersList(currentRoom),
+      });
+      return;
+    }
+
+    // --- set_bot_difficulty ---
+    if (type === 'set_bot_difficulty') {
+      if (!currentRoom) return;
+      if (ws !== currentRoom.hostWS) {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_settings') }));
+        return;
+      }
+      if (currentRoom.phase === 'playing') {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_no_settings') }));
+        return;
+      }
+      const { playerIndex, difficulty } = data || {};
+      if (!Number.isInteger(playerIndex) || !currentRoom.bots || !currentRoom.bots.has(playerIndex)) {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_bot_target') }));
+        return;
+      }
+      if (difficulty !== null && !['easy', 'normal', 'hard', 'nightmare'].includes(difficulty)) {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_bot_difficulty') }));
+        return;
+      }
+      currentRoom.bots.get(playerIndex).botDifficulty = difficulty;
       broadcastRoom(currentRoom, {
         type: 'room_update',
         phase: currentRoom.phase,
@@ -1309,9 +1717,35 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // --- seat_decision (the host's answer to seat_waiting) ---
+    if (type === 'seat_decision') {
+      const { index, action } = data || {};
+      const room = currentRoom;
+      if (!room || ws !== room.hostWS || !room._ask || room._ask.index !== index) return;
+      const target = Array.from(room.players).find(([w, info]) => w !== ws && !info.spectator && info.index === index);
+      if (!target || !isGameRunning(room)) return;
+      if (action === 'wait') {
+        room._patient.add(index);
+        room._waitSince.set(index, Date.now());
+        closeSeatAsk(room);
+      } else if (action === 'remove' || (action === 'bot' && standInModule(room))) {
+        closeSeatAsk(room);
+        giveSeatAway(room, target[0], target[1], action === 'remove');
+      }
+      return;
+    }
+
+    // --- page_hidden (the player looks at another app / tab, or is back) ---
+    if (type === 'page_hidden') {
+      const info = currentRoom && currentRoom.players.get(ws);
+      if (info) info.hiddenAt = data && data.hidden ? info.hiddenAt || Date.now() : null;
+      return;
+    }
+
     // --- join_room ---
     if (type === 'join_room') {
       const { roomId, resumeToken, lang } = data || {};
+      ws._agent = !!(data && data.agent);
       const room = typeof roomId === 'string' ? rooms.get(roomId) : null;
       if (!room) {
         ws.send(JSON.stringify({ type: 'error', code: 'ROOM_NOT_FOUND', message: serverT(currentRoom, 'room_not_found') }));
@@ -1319,22 +1753,34 @@ wss.on('connection', (ws) => {
       }
       if (currentRoom && currentRoom !== room) leaveCurrentRoom();
       // Resume an existing seat after returning to the lobby / temporary disconnect.
-      const resumable = typeof resumeToken === 'string' && resumeToken && Array.from(room.players.entries())
+      const hasToken = typeof resumeToken === 'string' && !!resumeToken;
+      if (hasToken && room._removed && room._removed.has(resumeToken)) {
+        ws.send(JSON.stringify({ type: 'kicked', reason: serverT(room, 'kicked_by_host') }));
+        return;
+      }
+      const seated = hasToken && Array.from(room.players.entries())
         .find(([, info]) => info.resumeToken === resumeToken);
+      const reclaimed = hasToken && !seated ? reclaimSeat(room, ws, resumeToken) : null;
+      const resumable = seated || (reclaimed && [ws, reclaimed]);
       if (resumable) {
         const oldWs = resumable[0];
         const info = resumable[1];
         if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
         info._disconnectTimer = null;
         info.disconnectedAt = null;
+        info.hiddenAt = null;
         info._left = false;
         room.players.delete(oldWs);
         room.players.set(ws, info);
-        if (room.hostWS === oldWs) room.hostWS = ws;
+        // The host's seat may have run out (or been given up) while nobody else was connected to take the role.
+        const hostInfo = room.hostWS === oldWs ? info : room.players.get(room.hostWS);
+        const newHost = !hostInfo || !!hostInfo._left;
+        if (room.hostWS === oldWs || newHost) room.hostWS = ws;
         currentRoomId = roomId;
         currentRoom = room;
-        ws.send(JSON.stringify({ type: 'room_joined', roomId, game: room.game, maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room),
-          playerIndex: info.index, players: roomPlayersList(room), state: viewFor(room, info.index), match: room.match || null, phase: room.phase,
+        ws.send(JSON.stringify({ type: 'room_joined', roomId, game: room.game, maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+          playerIndex: gameSeat(info), players: roomPlayersList(room), state: viewFor(room, gameSeat(info)), match: room.match || null, phase: room.phase,
+          spectator: !!info.spectator, spectators: roomSpectatorsList(room),
           options: room.options, isPrivate: !!room.isPrivate, resumeToken: info.resumeToken }));
         sendToRoom(room, {
           type: 'room_update',
@@ -1343,44 +1789,53 @@ wss.on('connection', (ws) => {
           options: room.options,
           isPrivate: !!room.isPrivate,
         }, ws);
+        announceAbsentSeats(room);
+        if (newHost) broadcastHostChanged(room);
+        if (isGameRunning(room)) rearmOfflineSeats(room); // someone is waiting again for those who left
+        if (reclaimed) {
+          sendToRoom(room, { type: 'seat_returned', index: info.index, name: info.name, players: roomPlayersList(room), phase: room.phase }, ws);
+          broadcastGameView(room);
+        }
         return;
       }
       // Check if already in this room (reconnect)
       const existing = Array.from(room.players.entries()).find(([w]) => w === ws);
       if (existing) {
+        // Came back on the same socket after leave_room: the seat must not expire under them
+        const info = existing[1];
+        if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+        info._disconnectTimer = null;
+        info.disconnectedAt = null;
+        info._left = false;
         currentRoomId = roomId;
         currentRoom = room;
         ws.send(JSON.stringify({
           type: 'room_joined',
           roomId,
           game: room.game,
-          maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room),
-          playerIndex: existing[1].index,
+          maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+          playerIndex: gameSeat(existing[1]),
           players: roomPlayersList(room),
-          state: viewFor(room, existing[1].index), match: room.match || null,
+          spectator: !!existing[1].spectator, spectators: roomSpectatorsList(room),
+          state: viewFor(room, gameSeat(existing[1])), match: room.match || null,
           phase: room.phase,
           options: room.options,
           isPrivate: !!room.isPrivate,
+          resumeToken: info.resumeToken,
         }));
         return;
       }
       // Clean up stale connections (WS closed but close event hasn't fired yet)
       for (const [w, info] of room.players) {
-        if (w.readyState !== 1 && (!info.disconnectedAt || Date.now() - info.disconnectedAt > 300000)) {
+        if (w.readyState !== 1 && (!info.disconnectedAt || Date.now() - info.disconnectedAt > LOBBY_GRACE_MS)) {
           room.players.delete(w);
           room.readyPlayers.delete(info.index);
         }
       }
-      // Transfer host if host WS is stale
-      let hostMoved = false;
-      if (!room.hostWS || room.hostWS.readyState !== 1) {
-        hostMoved = true;
-        if (room.players.size > 0) {
-          room.hostWS = room.players.keys().next().value;
-        } else {
-          room.hostWS = ws;
-        }
-      }
+      // Transfer host if the host is gone, not just away for a moment
+      const hostInfo = room.players.get(room.hostWS);
+      const hostLeft = !hostInfo || !!hostInfo._left;
+      const hostGone = hostLeft || (hostInfo.disconnectedAt && Date.now() - hostInfo.disconnectedAt > HOST_GRACE_MS);
       // Count current human players
       if (room.players.size >= room.maxPlayers) {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
@@ -1394,12 +1849,21 @@ wss.on('connection', (ws) => {
       for (let i = 0; i < room.maxPlayers; i++) {
         if (!occupied.has(i)) { idx = i; break; }
       }
+      const spectator = room.phase === 'playing';
+      if (idx === -1 && spectator) {
+        // Only stand-ins left to replace: watch now, take over that seat in the next game (seatSpectators)
+        const humans = new Set(Array.from(room.players.values(), info => info.index));
+        for (const [i, bot] of room.bots) if (bot.standIn && !humans.has(i)) { idx = i; break; }
+      }
       if (idx === -1) {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
         return;
       }
-      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: '😊', resumeToken: crypto.randomUUID(), disconnectedAt: null });
-      if (room.players.size === 1) room.hostWS = ws;
+      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
+      // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
+      const newHost = hostGone ? pickNewHost(room) : null;
+      const hostMoved = !!newHost && (newHost !== ws || hostLeft);
+      if (hostMoved) room.hostWS = newHost;
       currentRoomId = roomId;
       currentRoom = room;
       // Cancel pending cleanup
@@ -1409,10 +1873,11 @@ wss.on('connection', (ws) => {
         type: 'room_joined',
         roomId,
         game: room.game,
-        maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room),
-        playerIndex: idx,
+        maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+        playerIndex: spectator ? -1 : idx,
         players: roomPlayersList(room),
-        state: viewFor(room, idx), match: room.match || null,
+        spectator, spectators: roomSpectatorsList(room),
+        state: viewFor(room, spectator ? -1 : idx), match: room.match || null,
         phase: room.phase,
         options: room.options,
         isPrivate: !!room.isPrivate,
@@ -1421,6 +1886,7 @@ wss.on('connection', (ws) => {
       sendToRoom(room, {
         type: 'player_joined',
         players: roomPlayersList(room),
+        spectators: roomSpectatorsList(room),
         phase: room.phase,
       }, ws);
       if (hostMoved) broadcastHostChanged(room);
@@ -1456,6 +1922,21 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // --- ready_nudge (host taps "remind them": everyone not ready yet gets a prompt; 10 s cooldown) ---
+    if (type === 'ready_nudge') {
+      if (!currentRoom || ws !== currentRoom.hostWS || currentRoom.phase === 'playing') return;
+      const now = Date.now();
+      if (currentRoom._readyNudgeAt && now - currentRoom._readyNudgeAt < 10000) return;
+      currentRoom._readyNudgeAt = now;
+      const host = currentRoom.players.get(ws);
+      for (const [client, info] of currentRoom.players) {
+        if (client !== ws && !currentRoom.readyPlayers.has(info.index) && client.readyState === 1) {
+          client.send(JSON.stringify({ type: 'ready_nudge', by: host ? host.name : '' }));
+        }
+      }
+      return;
+    }
+
     // --- start_game ---
     if (type === 'start_game') {
       if (!currentRoom) return;
@@ -1475,17 +1956,22 @@ wss.on('connection', (ws) => {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'min_players').replace('%s', minPlayers) }));
         return;
       }
+      // Pressing Start is the host saying they are ready; only the others must tap Ready.
+      const hostInfo = currentRoom.players.get(ws);
       const allReady = Array.from(currentRoom.players.values())
-        .every(p => currentRoom.readyPlayers.has(p.index));
+        .every(p => p === hostInfo || currentRoom.readyPlayers.has(p.index));
+      if (allReady && hostInfo) currentRoom.readyPlayers.add(hostInfo.index);
       if (!allReady) {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'all_ready_required') }));
         return;
       }
 
+      seatSpectators(currentRoom);
       compactSeats(currentRoom); // seats must be 0..n-1 for initGame
       // return_to_room clears the state; a start from the waiting room needs a fresh one
       if (!currentRoom.state) currentRoom.state = gameMod.createState();
       currentRoom.phase = 'playing';
+      rearmOfflineSeats(currentRoom);
       applyRuntimeState(currentRoom, totalPlayers);
       // 麻将首局随机坐庄：不让房主默认当庄先摸牌先出牌
       if (currentRoom.game === 'mahjong-sichuan' || currentRoom.game === 'mahjong-cantonese') {
@@ -1528,21 +2014,14 @@ wss.on('connection', (ws) => {
       if (fromPlayer) currentRoom.players.get(fromPlayer[0]).index = toIndex;
       if (toPlayer) currentRoom.players.get(toPlayer[0]).index = fromIndex;
 
-      // Swap bot indices —— 两个 bot 相邻对换时,顺序 delete/set 会把刚放好的那个删掉,
-      // 直接把两个 key 值互换;单边有 bot 时移动,无 bot 则不动作。
+      // Swap bots (rebuilt for their new seat)
       if (currentRoom.bots) {
         const fromBot = currentRoom.bots.get(fromIndex);
         const toBot = currentRoom.bots.get(toIndex);
-        if (fromBot && toBot) {
-          currentRoom.bots.set(toIndex, fromBot);
-          currentRoom.bots.set(fromIndex, toBot);
-        } else if (fromBot) {
-          currentRoom.bots.delete(fromIndex);
-          currentRoom.bots.set(toIndex, fromBot);
-        } else if (toBot) {
-          currentRoom.bots.delete(toIndex);
-          currentRoom.bots.set(fromIndex, toBot);
-        }
+        currentRoom.bots.delete(fromIndex);
+        currentRoom.bots.delete(toIndex);
+        if (fromBot) currentRoom.bots.set(toIndex, moveBot(currentRoom, fromBot, toIndex));
+        if (toBot) currentRoom.bots.set(fromIndex, moveBot(currentRoom, toBot, fromIndex));
       }
 
       // Swap ready states
@@ -1654,6 +2133,41 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // --- spectator_nudge (someone watching tells the table they are waiting; 30 s cooldown) ---
+    if (type === 'spectator_nudge') {
+      if (!currentRoom) return;
+      const info = currentRoom.players.get(ws);
+      if (!info || !info.spectator) return;
+      const now = Date.now();
+      if (info._nudgeAt && now - info._nudgeAt < 30000) return;
+      info._nudgeAt = now;
+      for (const [client, other] of currentRoom.players) {
+        if (client !== ws && !other.spectator && client.readyState === 1) {
+          client.send(JSON.stringify({ type: 'spectator_nudge', name: info.name }));
+        }
+      }
+      return;
+    }
+
+    // --- emote (quick emoji / short phrase in waiting room or playing; 1 per 1.5 s per connection) ---
+    if (type === 'emote') {
+      if (!currentRoom) return;
+      const info = currentRoom.players.get(ws);
+      if (!info) return;
+      const id = typeof msg.id === 'string' ? msg.id : (data && typeof data.id === 'string' ? data.id : '');
+      if (!EMOTE_IDS.has(id)) return;
+      const now = Date.now();
+      if (lastEmoteAt && now - lastEmoteAt < EMOTE_COOLDOWN_MS) return;
+      lastEmoteAt = now;
+      broadcastRoom(currentRoom, {
+        type: 'emote',
+        seat: gameSeat(info),
+        name: info.name,
+        id,
+      });
+      return;
+    }
+
     // --- game_move ---
     if (type === 'game_move') {
       if (!currentRoom) return;
@@ -1661,12 +2175,17 @@ wss.on('connection', (ws) => {
       if (!gameMod) return;
       const playerInfo = currentRoom.players.get(ws);
       if (!playerInfo) return;
+      if (playerInfo.spectator) {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'spectator_wait'), code: 'spectator_wait' }));
+        return;
+      }
       // After return_to_room / before start there is no state to move on.
       if (currentRoom.phase !== 'playing' || !currentRoom.state) {
         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_not_playing'), code: 'game_not_playing' }));
         return;
       }
 
+      syncAbsentSeats(currentRoom);
       let err;
       try {
         err = gameMod.handleMove(data, currentRoom.state, playerInfo.index);
@@ -1680,6 +2199,7 @@ wss.on('connection', (ws) => {
         if (currentRoom.game === 'sudoku' && err === 'su_wrong') broadcastGameView(currentRoom, 'game_state');
         return;
       }
+      if (currentRoom._waitSince) currentRoom._waitSince.delete(playerInfo.index); // they are playing: the wait starts over
 
       // High-frequency moves (drawguess strokes) broadcast a small delta instead of the full state.
       const delta = gameMod.moveDelta ? gameMod.moveDelta(data, currentRoom.state, playerInfo.index) : null;
@@ -1729,7 +2249,7 @@ wss.on('connection', (ws) => {
         return;
       }
       clearAllRoomTimers(currentRoom); // old bot / phase / 24-point timers must not leak into the new game
-      const totalPlayers = currentRoom.players.size + (currentRoom.bots ? currentRoom.bots.size : 0);
+      const totalPlayers = countSeats(currentRoom);
       const minPlayersR = gameMod.minPlayers || 2;
       if (totalPlayers < minPlayersR) {
         scheduleBotMove(currentRoom);
@@ -1759,18 +2279,21 @@ wss.on('connection', (ws) => {
           roundNumber: (currentRoom.state.roundNumber || 1) + (currentRoom.state.winner != null ? 1 : 0),
         };
       }
+      const hadSpectator = Array.from(currentRoom.players.values()).some(info => info.spectator);
+      // Texas: chips and dealer carry over between hands (games/texas.js carryOver decides; it starts a
+      // fresh session when the session is over). Snapshot seated indices BEFORE seatSpectators() so a
+      // newly seated spectator taking a departed player's slot never inherits their old stack (e.g. 0 chips).
+      var prevTexas = (currentRoom.game === 'texas' && !hadSpectator) ? currentRoom.state : null;
+      var texasSeats = prevTexas
+        ? Array.from(currentRoom.players.values(), info => info.index).concat(Array.from(currentRoom.bots.keys())).sort((a, b) => a - b)
+        : null;
+      seatSpectators(currentRoom); // people who watched this game play the next one
       // 多局比赛：上一局已分出结果、比赛还没结束时交换座位，轮流先手
       if (currentRoom.match && !currentRoom.match.over && currentRoom.state && currentRoom.state.winner != null) {
         swapMatchSeats(currentRoom);
       }
-      // Texas: chips and dealer carry over between hands (games/texas.js carryOver decides; it starts a
-      // fresh session when the session is over). compactSeats renumbers the remaining seats in
-      // ascending order, so the sorted old indexes map each new seat back to its previous stack.
-      var prevTexas = currentRoom.game === 'texas' ? currentRoom.state : null;
-      var texasSeats = prevTexas
-        ? Array.from(currentRoom.players.values(), info => info.index).concat(Array.from(currentRoom.bots.keys())).sort((a, b) => a - b)
-        : null;
       compactSeats(currentRoom);
+      rearmOfflineSeats(currentRoom);
       currentRoom.state = gameMod.createState();
       applyRuntimeState(currentRoom, totalPlayers);
       if (prevTexas) gameMod.carryOver(prevTexas, currentRoom.state, totalPlayers, texasSeats);
@@ -1778,7 +2301,8 @@ wss.on('connection', (ws) => {
       // 麻将多局：庄家/累计分必须在 initGame 之前写回，
       // 因为 initGame 要按 dealerIndex 发牌决定谁先摸（写在后面就永远是 0 号先手）。
       if (prevMJ) {
-        currentRoom.state.cumulativeScore = prevMJ.cumulativeScore || new Array(totalPlayers).fill(0);
+        const sameTable = !hadSpectator && Array.isArray(prevMJ.cumulativeScore) && prevMJ.cumulativeScore.length === totalPlayers;
+        currentRoom.state.cumulativeScore = sameTable ? prevMJ.cumulativeScore : new Array(totalPlayers).fill(0);
         var nextDealer;
         var hadWinner = false;
         if (prevMJ.winners && prevMJ.winners.length > 0 && prevMJ.winners[0] >= 0) {
@@ -1788,11 +2312,11 @@ wss.on('connection', (ws) => {
           nextDealer = prevMJ.winner; // Cantonese 胡牌者坐庄
           hadWinner = true;
         }
-        if (!hadWinner) {
-          nextDealer = ((prevMJ.dealerIndex || 0) + 1) % totalPlayers; // 荒庄顺时针轮庄
+        if (!hadWinner || nextDealer >= totalPlayers) {
+          nextDealer = ((prevMJ.dealerIndex || 0) + 1) % totalPlayers; // 荒庄或庄家离席时顺时针轮庄
         }
         currentRoom.state.dealerIndex = nextDealer;
-        currentRoom.state.roundNumber = (prevMJ.roundNumber || 1) + 1;
+        currentRoom.state.roundNumber = sameTable ? ((prevMJ.roundNumber || 1) + 1) : 1;
       }
       if (prevBT) {
         currentRoom.state.cumulativeScore = prevBT.cumulativeScore;
@@ -1822,7 +2346,7 @@ wss.on('connection', (ws) => {
       const seat = Array.from(room.players.entries()).find(([, i]) => i.resumeToken === resumeToken);
       if (!seat || !seat[1].disconnectedAt) return; // still connected somewhere: leave it alone
       if (seat[1]._disconnectTimer) clearTimeout(seat[1]._disconnectTimer);
-      expireSeat(room, roomId, seat[0], seat[1]);
+      expireSeat(room, roomId, seat[0], seat[1], true);
       return;
     }
 
@@ -1831,13 +2355,22 @@ wss.on('connection', (ws) => {
       if (!currentRoom) return;
       const info = currentRoom.players.get(ws);
       if (!info) return;
-      // Don't delete immediately — start grace timer so the player can resume
+      // Don't delete immediately: short grace while others wait for this player's move, long one otherwise
+      const inGame = isGameRunning(currentRoom) && !info.spectator;
       info.disconnectedAt = Date.now();
-      info._left = true; // the socket close that follows must not shorten this 5-minute window
-      if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
-      const leftRoom = currentRoom, leftRoomId = currentRoomId; // not the connection-scoped vars: the socket may join another room
-      info._disconnectTimer = setTimeout(() => expireSeat(leftRoom, leftRoomId, ws, info), 300000);  // 5-minute grace for rejoin
+      info._left = true; // the socket close that follows must not re-arm this timer
+      armSeatTimer(currentRoom, ws, info, inGame && pickNewHost(currentRoom) ? LEAVE_GRACE_MS : LOBBY_GRACE_MS);
       ws.send(JSON.stringify({ type: 'left_room' }));
+      announceAbsentSeats(currentRoom);
+      // Nothing is running: the others need a host who is there
+      if (!inGame && ws === currentRoom.hostWS) {
+        const next = pickNewHost(currentRoom);
+        if (next) {
+          currentRoom.hostWS = next;
+          broadcastHostChanged(currentRoom);
+          sendToRoom(currentRoom, { type: 'room_update', phase: currentRoom.phase, players: roomPlayersList(currentRoom) }, ws);
+        }
+      }
       return;
     }
 
@@ -1853,6 +2386,9 @@ wss.on('connection', (ws) => {
       currentRoom.readyPlayers = new Set();
       currentRoom.state = null;
       clearAllRoomTimers(currentRoom);
+      seatSpectators(currentRoom);
+      // Back in the waiting room a stand-in has nothing to keep: free the seat for a person
+      for (const [index, bot] of currentRoom.bots) if (bot.standIn) currentRoom.bots.delete(index);
       broadcastRoom(currentRoom, {
         type: 'room_update',
         phase: 'lobby',
@@ -1867,11 +2403,20 @@ wss.on('connection', (ws) => {
       if (!currentRoom) return;
       if (currentRoom.game !== 'twentyfour') return;
       const state = currentRoom.state;
-      if (currentRoom.phase !== 'playing' || !state || !currentRoom.players.has(ws)) return;
+      const playerInfo = currentRoom.players.get(ws);
+      if (currentRoom.phase !== 'playing' || !state || !playerInfo) return;
+      if (playerInfo.spectator) {
+        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'spectator_wait'), code: 'spectator_wait' }));
+        return;
+      }
       // Only once the round is really over: stops a click on a running round (or two players
       // clicking together) from skipping rounds.
       if (state.phase !== 'round_end') return;
-      const totalPlayers = currentRoom.players.size + (currentRoom.bots ? currentRoom.bots.size : 0);
+      let seatedCount = 0;
+      for (const [, info] of currentRoom.players) {
+        if (!info.spectator) seatedCount++;
+      }
+      const totalPlayers = seatedCount + (currentRoom.bots ? currentRoom.bots.size : 0);
 
       if (state.currentRound >= state.maxRounds) {
         state.phase = 'over';
@@ -1915,13 +2460,12 @@ wss.on('connection', (ws) => {
     if (currentRoom && currentRoomId) {
       const info = currentRoom.players.get(ws);
       if (!info) return;
-      const room = currentRoom, roomId = currentRoomId;
-      if (!info._left) { // leave_room already armed the longer 5-minute window
+      const room = currentRoom;
+      if (!info._left) { // leave_room already armed its own timer
         info.disconnectedAt = Date.now();
-        if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
-        info._disconnectTimer = setTimeout(() => expireSeat(room, roomId, ws, info), disconnectGraceMs(room));
+        armSeatTimer(room, ws, info, disconnectGraceMs(room));
       }
-      broadcastRoom(room, { type: 'player_left', players: roomPlayersList(room), phase: room.phase });
+      broadcastSeatChange(room, info);
     }
   });
 });

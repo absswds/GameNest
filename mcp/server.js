@@ -11,6 +11,7 @@ const { serveStdio } = require('@modelcontextprotocol/server/stdio');
 const { z } = require('zod');
 const guides = require('./move-guides');
 const { svgToStrokes, renderPng } = require('./draw');
+const { toBotState } = require('./bot-state');
 
 const ROOT = path.resolve(__dirname, '..');
 const URL_BASE = process.env.GAMENEST_URL || 'ws://localhost:3000';
@@ -27,11 +28,12 @@ function loadCatalog() {
 function listGames() {
   const catalog = loadCatalog();
   return fs.readdirSync(path.join(ROOT, 'games'))
-    .filter((f) => f.endsWith('.js') && f !== 'drawguess-words.js')
+    .filter((f) => f.endsWith('.js'))
     .map((f) => f.replace(/\.js$/, ''))
     .map((id) => {
-      let mod = {};
-      try { mod = require(path.join(ROOT, 'games', id)); } catch (e) { /* ignore */ }
+      const mod = gameMod(id);
+      // games/ also holds word lists, question banks and the like
+      if (!mod || typeof mod.createState !== 'function' || typeof mod.handleMove !== 'function') return null;
       const c = catalog[id] || {};
       return {
         id, name: c.name || id,
@@ -39,7 +41,8 @@ function listGames() {
         hasBot: fs.existsSync(path.join(ROOT, 'bots', id + '.js')),
         realtime: !!mod.realtime,
       };
-    });
+    })
+    .filter(Boolean);
 }
 const gameMod = (id) => { try { return require(path.join(ROOT, 'games', id)); } catch (e) { return null; } };
 
@@ -49,7 +52,7 @@ const S = {
   phase: null, players: [], options: {}, match: null, state: null,
   seq: 0,            // increments on every state broadcast
   lastError: null,   // {seq, message, code, at}
-  leaving: false, reconnecting: false,
+  leaving: false, reconnecting: false, lent: false,
 };
 const listeners = new Set();
 const notify = () => { for (const f of Array.from(listeners)) f(); };
@@ -78,7 +81,7 @@ async function autoResume() {
     await new Promise((r) => setTimeout(r, 1000 * Math.min(i + 1, 5)));
     try {
       await connect();
-      S.ws.send(JSON.stringify({ type: 'join_room', data: { roomId: S.roomId, resumeToken: S.resumeToken, lang: 'en' } }));
+      S.ws.send(JSON.stringify({ type: 'join_room', data: { roomId: S.roomId, resumeToken: S.resumeToken, lang: 'en', agent: true } }));
       log('resumed room', S.roomId);
       break;
     } catch (e) { log('resume attempt failed', e.message); }
@@ -115,6 +118,8 @@ function onMessage(m) {
     case 'game_delta': applyDelta(m.delta); break;
     case 'player_index_updated': S.mySeat = m.playerIndex; break;
     case 'left_room': case 'kicked': resetRoom(); break;
+    case 'seat_lent': S.lent = true; break; // the host let a bot play our seat
+    case 'room_joined': S.lent = false; applyRoomInfo(m); break;
     case 'error': S.lastError = { seq: S.seq, message: m.message, code: m.code || null, at: Date.now() }; break;
     default: applyRoomInfo(m);
   }
@@ -161,6 +166,9 @@ function actorInfo() {
   if (Array.isArray(pending)) mine = pending.indexOf(S.mySeat) >= 0;
   else if (Number.isInteger(actor) && actor >= 0) mine = actor === S.mySeat;
   else mine = true; // currentPlayer -1/null: simultaneous or race game (2048, sudoku, minesweeper...)
+  // Nothing left to do while the others go on: my whole fleet is placed, or my 2048 board is stuck
+  if (S.game === 'battleship' && st.phase === 'placing' && Array.isArray(st.placedCount) && st.placedCount[S.mySeat] >= 5) mine = false;
+  if (S.game === '2048' && st.alive === false) mine = false;
   if (st.phase === 'round_end') mine = false; // twentyfour: the server starts the next round itself
   return { currentActor: Number.isInteger(actor) ? actor : null, pendingActors: pending, isMyTurn: !over && !!mine, over };
 }
@@ -226,6 +234,8 @@ function createServer() {
     if (cfg.outputSchema) config.outputSchema = cfg.outputSchema;
     return server.registerTool(name, config, async (args) => {
       try {
+        // A bot was put on our seat while we were thinking: any new call takes it back first
+        if (S.lent && S.roomId) await sendAndWait('join_room', { roomId: S.roomId, resumeToken: S.resumeToken, lang: 'en', agent: true }, () => !S.lent, 3000);
         const res = await fn(args || {});
         const out = text(res);
         if (cfg.outputSchema) out.structuredContent = res;
@@ -256,7 +266,7 @@ function createServer() {
     inputSchema: { game: z.string(), name: z.string().max(8).optional() },
   }, async ({ game, name }) => {
     S.leaving = false;
-    const r = await sendAndWait('create_room', { game, lang: 'en' }, () => !!S.roomId && S.game === game, 3000);
+    const r = await sendAndWait('create_room', { game, lang: 'en', agent: true }, () => !!S.roomId && S.game === game, 3000);
     if (!r.ok || r.unconfirmed) throw new Error(r.error || 'create_room failed (no response)');
     await connectAndSend('set_name', { name: name || 'Claude' });
     return snapshot(false);
@@ -269,7 +279,7 @@ function createServer() {
   }, async ({ roomId, name }) => {
     S.leaving = false;
     const id = roomId.toUpperCase();
-    const r = await sendAndWait('join_room', { roomId: id, lang: 'en' }, () => S.roomId === id, 3000);
+    const r = await sendAndWait('join_room', { roomId: id, lang: 'en', agent: true }, () => S.roomId === id, 3000);
     if (!r.ok || r.unconfirmed) throw new Error(r.error || 'join_room failed (no response)');
     await connectAndSend('set_name', { name: name || 'Claude' });
     return snapshot(false);
@@ -457,7 +467,7 @@ function createServer() {
 
   tool('send_message', {
     title: 'Send Room Message',
-    description: 'Send another room message: swap_seat {fromIndex, toIndex}, kick_player {playerIndex} (host, before start), set_avatar {avatar}, set_name {name}. 换座、踢人、改头像/名字。',
+    description: 'Send another room message: swap_seat {fromIndex, toIndex}, kick_player {playerIndex} (host, before start), set_avatar {avatar: a01-a20 or one emoji}, set_name {name}. 换座、踢人、改头像/名字。',
     inputSchema: { type: z.enum(EXTRA), data: z.record(z.string(), z.any()).optional() },
   }, async ({ type, data }) => {
     needRoom();
@@ -478,28 +488,6 @@ function createServer() {
   });
 
   return server;
-}
-
-// Some games send a bespoke per-seat view; rebuild the shape their bot reads, with hidden cards left unknown.
-// The bot only ever sees what this seat can see, so suggestions never peek at hidden info.
-function toBotState(game, v, me) {
-  const s = Object.assign({}, v);
-  const unknown = (n) => new Array(Math.min(Math.max(0, n | 0), 200)).fill(null);
-  if (game === 'hearts' && Array.isArray(v.handSizes)) {
-    s.hands = v.handSizes.map((n, i) => (i === me ? v.myHand || [] : unknown(n)));
-    s.passSubmissions = v.myPassCards ? { [me]: v.myPassCards } : {};
-  } else if (game === 'texas' && Array.isArray(v.opponentHoleCounts)) {
-    s.hands = v.opponentHoleCounts.map((n, i) => (i === me ? v.holeCards || [] : unknown(n)));
-  } else if (game === 'battleship' && v.myShips) {
-    s.ships = []; s.shots = [];
-    s.ships[me] = v.myShips; s.ships[1 - me] = [];
-    s.shots[me] = v.myShots || []; s.shots[1 - me] = [];
-  } else if (game === '2048' && v.board) {
-    s.boards = []; s.boards[me] = v.board;
-  } else if (game === 'oldmaid' && Array.isArray(v.hands)) {
-    s.hands = v.hands.map((h, i) => (i === me || !Array.isArray(h) ? h : h.map(() => ({ id: '?', rank: '?' }))));
-  }
-  return s;
 }
 
 // Sudoku's bot reads the hidden solution, so solve the visible board instead.

@@ -133,7 +133,8 @@ test('doudizhu: multi-round matches go through roundEnd and can finish', () => {
   assert.equal(s.phase, 'bidding');
   assert.equal(s.currentRound, 2);
   finishRound();
-  assert.equal(s.winner, -2);
+  assert.equal(s.winner, 0, 'the match goes to the highest total');
+  assert.deepEqual(s.winners, [0]);
   assert.equal(s.cumulativeScore[0] > 0, true);
   assert.equal(s.roundHistory.length, 2);
 });

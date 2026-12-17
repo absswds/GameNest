@@ -6,6 +6,30 @@
     android:layout_height="match_parent"
     android:background="@color/lobby_bg">
 
+    <!-- The lobby's picture behind (or over) the page while it slides, see PageTransitions -->
+    <ImageView
+        android:id="@+id/lobbyShot"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        app:layout_constraintTop_toTopOf="@+id/webview"
+        app:layout_constraintBottom_toBottomOf="@+id/webview"
+        app:layout_constraintStart_toStartOf="@+id/webview"
+        app:layout_constraintEnd_toEndOf="@+id/webview"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/lobbyDim"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#000000"
+        app:layout_constraintTop_toTopOf="@+id/webview"
+        app:layout_constraintBottom_toBottomOf="@+id/webview"
+        app:layout_constraintStart_toStartOf="@+id/webview"
+        app:layout_constraintEnd_toEndOf="@+id/webview"
+        android:visibility="gone" />
+
     <!-- WebView (hidden until server ready) -->
     <WebView
         android:id="@+id/webview"
@@ -31,7 +55,7 @@
             android:id="@+id/splashTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="联 机 桌 游"
+            android:text="@string/splash_title"
             android:textSize="30sp"
             android:letterSpacing="0.2"
             android:textColor="@color/text"
@@ -56,7 +80,7 @@
             android:id="@+id/splashSubtitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="正在启动…"
+            android:text="@string/splash_starting"
             android:textSize="14sp"
             android:textColor="@color/text_muted"
             app:layout_constraintTop_toBottomOf="@+id/splashDivider"
@@ -88,7 +112,7 @@
         android:gravity="center"
         android:fontFamily="sans-serif-medium"
         android:elevation="2dp"
-        android:text="🎲 正在启动..."
+        android:text="@string/status_starting"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

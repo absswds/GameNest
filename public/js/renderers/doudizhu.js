@@ -2,6 +2,8 @@
 (function() {
   window.gameRenderers = window.gameRenderers || new Map();
 
+  function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+
   var EASE_OUT = 'cubic-bezier(0.23,1,0.32,1)';
   var EASE_IN_OUT = 'cubic-bezier(0.77,0,0.175,1)';
   var EASE_POP = 'cubic-bezier(0.34,1.56,0.64,1)';
@@ -39,7 +41,8 @@
 
   // Phone held sideways: opponents go to the sides and everything shrinks so hand + buttons fit.
   // (The markup uses inline styles, hence !important.)
-  var LANDSCAPE_CSS = '@media (orientation: landscape) and (max-height: 540px){' +
+  var LANDSCAPE_CSS = '#ddzHand{touch-action:pan-x;}' +
+    '@media (orientation: landscape) and (max-height: 540px){' +
     '#ddzWrap{display:grid !important;grid-template-columns:minmax(0,110px) minmax(0,1fr) minmax(0,110px);gap:4px 8px !important;max-width:760px !important;}' +
     '#ddzOpponents{display:contents !important;}' +
     '#ddzOpponents>div{padding:4px 8px !important;align-self:start;min-width:0;}' +
@@ -72,6 +75,7 @@
     'body.gn-fs #ddzFsCounterBtn{position:absolute;top:8px;right:10px;z-index:25;min-width:44px;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,253,248,0.22);background:rgba(18,36,28,0.78);color:var(--ge-paper,#fffdf8);font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;white-space:nowrap;transition:transform 120ms cubic-bezier(0.23,1,0.32,1),opacity 120ms cubic-bezier(0.23,1,0.32,1);}' +
     'body.gn-fs #ddzFsCounterBtn:active{transform:scale(0.97);}' +
     'body.gn-fs #ddzFsCounterBtn[aria-expanded="true"]{border-color:var(--ge-gold,#b9954f);background:rgba(32,56,44,0.92);}' +
+    '@media (max-width:560px){body.gn-fs #ddzFsTopHud{max-width:calc(100% - 164px);gap:5px;padding:3px 7px;}body.gn-fs #ddzFsBottomCards{gap:3px;}body.gn-fs .ddz-fs-hud-meta{gap:4px;font-size:11px;flex-wrap:wrap;justify-content:center;}body.gn-fs .ddz-fs-hud-stat{padding:2px 6px;}body.gn-fs #ddzFsCounterBtn{padding:0 10px;font-size:12px;}}' +
     'body.gn-fs #ddzFsCounterPanel{position:absolute;top:56px;right:124px;z-index:30;max-width:min(360px,calc(100% - 140px));background:rgba(16,30,24,0.94);border:1px solid rgba(255,253,248,0.18);border-radius:14px;padding:8px 10px;box-shadow:0 10px 28px rgba(0,0,0,0.36);}' +
     'body.gn-fs #ddzFsCounterPanel[hidden]{display:none;}' +
     'body.gn-fs .ddz-fs-counter-title{font-size:11px;font-weight:700;opacity:0.75;margin-bottom:6px;letter-spacing:0.03em;}' +
@@ -111,7 +115,7 @@
     'body.gn-fs .ddz-fs-played-row .pc-corner-br{display:none;}' +
     'body.gn-fs .ddz-fs-status-pill{padding:5px 12px;border-radius:999px;background:rgba(18,36,28,0.78);border:1px solid rgba(255,253,248,0.16);font-size:12px;font-weight:700;color:rgba(255,253,248,0.92);white-space:nowrap;}' +
     'body.gn-fs .ddz-fs-status-pill.is-bid{border-color:rgba(185,149,79,0.55);color:#ffe4a8;}' +
-    'body.gn-fs #ddzFsMePill{position:absolute;left:10px;bottom:var(--fs-band-bottom,118px);z-index:16;max-width:190px;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(18,36,28,0.78);border:1.5px solid rgba(255,253,248,0.16);}' +
+    'body.gn-fs #ddzFsMePill{position:absolute;left:10px;bottom:var(--fs-mepill-bottom,118px);z-index:16;max-width:190px;display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;background:rgba(18,36,28,0.78);border:1.5px solid rgba(255,253,248,0.16);}' +
     'body.gn-fs #ddzFsMePill.is-turn{border-color:var(--ge-gold,#b9954f);}' +
     'body.gn-fs .ddz-fs-me-info{display:flex;flex-direction:column;min-width:0;gap:1px;}' +
     'body.gn-fs .ddz-fs-me-name{font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
@@ -120,9 +124,10 @@
     'body.gn-fs #ddzFsActions{position:absolute;right:12px;bottom:var(--fs-band-bottom,116px);z-index:20;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;}' +
     'body.gn-fs .ddz-fs-pill{min-height:44px;min-width:72px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:800;border:1px solid rgba(255,253,248,0.24);background:rgba(20,24,22,0.72);color:var(--ge-paper,#fffdf8);cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;font-family:inherit;transition:transform 120ms cubic-bezier(0.23,1,0.32,1),opacity 120ms cubic-bezier(0.23,1,0.32,1);}' +
     'body.gn-fs .ddz-fs-pill:active{transform:scale(0.97);}' +
+    'body.gn-fs .ddz-fs-pill:disabled{opacity:0.4;pointer-events:none;cursor:not-allowed;}' +
     'body.gn-fs .ddz-fs-pill-primary{background:var(--ge-gold,#b9954f);color:var(--ge-ink,#1c1b19);border-color:transparent;box-shadow:0 4px 14px rgba(0,0,0,0.28);}' +
     'body.gn-fs #ddzFsHandWrap{position:absolute;left:0;right:0;bottom:0;padding:18px var(--fs-hand-pad-x,12px) 6px;display:flex;justify-content:center;align-items:flex-end;z-index:15;pointer-events:none;overflow:visible;}' +
-    'body.gn-fs .ddz-fs-hand-row{display:flex;align-items:flex-end;justify-content:center;pointer-events:auto;max-width:100%;}' +
+    'body.gn-fs .ddz-fs-hand-row{display:flex;align-items:flex-end;justify-content:center;pointer-events:auto;max-width:100%;touch-action:none;}' +
     'body.gn-fs .ddz-fs-hand-row .pc-card{--w:var(--fs-card-w,66px);transition:transform 180ms cubic-bezier(0.23,1,0.32,1),opacity 180ms cubic-bezier(0.23,1,0.32,1);box-shadow:-2px 2px 6px rgba(0,0,0,0.28);}' +
     'body.gn-fs .ddz-fs-hand-row .pc-card + .pc-card{margin-left:var(--fs-card-overlap,-28px);}' +
     'body.gn-fs .ddz-fs-hand-row .pc-corner{top:calc(var(--w) * 0.06);left:calc(var(--w) * 0.06);gap:1px;font-size:calc(var(--w) * 0.22);line-height:1;}' +
@@ -184,6 +189,11 @@
     var avatar = (p && p.avatar) ? p.avatar : '';
     var initial = String(name).trim().charAt(0).toUpperCase() || String(idx + 1);
     return { name: name, avatar: avatar, initial: initial, isBot: !!(p && p.isBot) };
+  }
+
+  function avatarHtml(info, idx) {
+    var av = info.avatar || info.initial;
+    return window.AvatarUI ? window.AvatarUI.html(av, 'fill', { index: idx, name: info.name }) : escHtml(av);
   }
 
   function sameIdArray(a, b) {
@@ -296,6 +306,9 @@
           }
         });
       }
+
+      bindDdzSwipe(document.getElementById('ddzHand'));
+      bindDdzSwipe(document.getElementById('ddzFsHand'));
     },
     render: function(state, container, playerIndex, winner) {
       // With the full state broadcast fix, state is always the complete game state.
@@ -562,7 +575,7 @@
               else if (s.passedCall && s.passedCall[cr]) crLabel = ' ✗ ' + _t('ddz_no_call');
               else crLabel = ' ...';
             }
-            if (s.landlordCandidate === cr) crLabel += ' 👑';
+            if (s.landlordCandidate === cr) crLabel += ' ' + gIcon('crown');
             var crColor = crActive ? '#c8a45c' : (crLabel.indexOf('✓') >= 0 ? '#5a9e6f' : (crLabel.indexOf('✗') >= 0 ? '#999' : '#666'));
             bidInfo += '<div style="font-size:12px;font-weight:' + (crActive ? '800' : '600') + ';color:' + crColor + ';margin:2px 0;">' +
               crName + crLabel + (crActive ? ' ◀' : '') + '</div>';
@@ -703,8 +716,7 @@
             size: 'md',
             selected: !!selected[c.id],
             className: myTurn ? 'pc-selectable ddz-card' : 'ddz-card',
-            jokerLabel: jokerLabel(c),
-            attrs: myTurn ? 'onclick="window._ddzToggleCard(\'' + c.id + '\')"' : ''
+            jokerLabel: jokerLabel(c)
           };
         }
       });
@@ -784,7 +796,6 @@
       for (var i = 0; i < hand.length; i++) {
         var c = hand[i];
         var attrs = 'data-mo-key="ddz:' + escHtml(c.id) + '"';
-        if (myTurn) attrs += ' onclick="window._ddzToggleCard(\'' + escHtml(c.id) + '\')"';
         html += window.CardUI.render(c, {
           size: 'md',
           index: i,
@@ -963,7 +974,6 @@
     var snap = isTurn ? getTurnTimeSnapshot(s) : { pct: 1, secs: 0 };
 
     el.className = 'ddz-fs-opp' + (isTurn ? ' is-turn' : '') + (isAlarm ? ' is-alarm' : '');
-    var avatarText = info.avatar ? escHtml(info.avatar) : escHtml(info.initial);
     var roleHtml = roleDecided
       ? '<span class="ddz-fs-role' + (isLandlord ? ' is-landlord' : '') + '">' + escHtml(isLandlord ? _t('ddz_landlord_label') : _t('ddz_farmer_label')) + '</span>'
       : '';
@@ -973,7 +983,7 @@
       '<div class="ddz-fs-opp-top">' +
         '<div class="ddz-fs-avatar-wrap">' +
           timerRingHtml(s, isTurn, snap.pct, snap.secs) +
-          '<div class="ddz-fs-avatar">' + avatarText + '</div>' +
+          '<div class="ddz-fs-avatar">' + avatarHtml(info, idx) + '</div>' +
         '</div>' +
         '<div class="ddz-fs-stack">' + count + '</div>' +
       '</div>' +
@@ -996,7 +1006,6 @@
     var snap = isTurn ? getTurnTimeSnapshot(s) : { pct: 1, secs: 0 };
 
     el.className = isTurn ? 'is-turn' : '';
-    var avatarText = info.avatar ? escHtml(info.avatar) : escHtml(info.initial);
     var roleHtml = roleDecided
       ? '<span class="ddz-fs-role' + (isLandlord ? ' is-landlord' : '') + '">' + escHtml(isLandlord ? _t('ddz_landlord_label') : _t('ddz_farmer_label')) + '</span>'
       : '';
@@ -1004,7 +1013,7 @@
     el.innerHTML =
       '<div class="ddz-fs-avatar-wrap">' +
         timerRingHtml(s, isTurn, snap.pct, snap.secs) +
-        '<div class="ddz-fs-avatar">' + avatarText + '</div>' +
+        '<div class="ddz-fs-avatar">' + avatarHtml(info, selfIdx) + '</div>' +
       '</div>' +
       '<div class="ddz-fs-me-info">' +
         '<div class="ddz-fs-me-name">' + escHtml(info.name) + '</div>' +
@@ -1104,7 +1113,7 @@
         for (var gi = 0; gi < s.cumulativeScore.length; gi++) {
           var isW = s.cumulativeScore[gi] === bestScore;
           html += '<div style="font-weight:' + (isW ? '800' : '600') + ';color:' + (isW ? '#ffe4a8' : '#fff') + ';">' +
-            (isW ? '👑 ' : '') + escHtml(getPlayerInfo(gi).name) + '<br><span style="font-size:16px;">' + s.cumulativeScore[gi] + '</span></div>';
+            (isW ? gIcon('crown') + ' ' : '') + escHtml(getPlayerInfo(gi).name) + '<br><span style="font-size:16px;">' + s.cumulativeScore[gi] + '</span></div>';
         }
         html += '</div>';
       }
@@ -1148,9 +1157,12 @@
     var bandGap = Math.max(30, Math.round(H * 0.048));
     var bandBottom = cardH + bandGap;
     var actionBandH = H >= 540 ? 58 : 52;
-    var playMeBottom = bandBottom + actionBandH;
+    // Upright phone: four buttons fill the row, so the own name tag goes one row up and the played cards above it
+    var upright = W <= 560 && H > W;
+    var mePillBottom = bandBottom + (upright ? actionBandH : 0);
+    var playMeBottom = bandBottom + actionBandH + (upright ? 54 : 0);
     var tableCardW = Math.max(34, Math.min(62, Math.floor(H * 0.105)));
-    var miniCardW = Math.max(24, Math.min(42, Math.floor(H * 0.072)));
+    var miniCardW = Math.max(20, Math.min(42, Math.floor(Math.min(H * 0.072, W * 0.06))));
     var oppTop = Math.max(58, Math.min(180, Math.round((H - bandBottom - 130) * 0.36)));
     var oppW = W >= 1000 ? 128 : 104;
 
@@ -1162,6 +1174,7 @@
     stage.style.setProperty('--fs-mini-card-w', miniCardW + 'px');
     stage.style.setProperty('--fs-band-bottom', bandBottom + 'px');
     stage.style.setProperty('--fs-playme-bottom', playMeBottom + 'px');
+    stage.style.setProperty('--fs-mepill-bottom', mePillBottom + 'px');
     stage.style.setProperty('--fs-opp-top', oppTop + 'px');
     stage.style.setProperty('--fs-opp-w', oppW + 'px');
   }
@@ -1222,6 +1235,11 @@
         fsRing.style.stroke = color;
       }
       if (fsTxt) fsTxt.textContent = secs;
+      if (window.Motion && Motion.urgentTick) {
+        var secLeft = left * s.playTimeLimit;
+        Motion.urgentTick(txt, secLeft);
+        Motion.urgentTick(fsTxt, secLeft);
+      }
 
       if ((!txt || !bar) && !fsRing && !fsTxt) {
         clearInterval(window._ddzTimer);
@@ -1411,7 +1429,7 @@
     var start = performance.now();
     var dur = 600;
     function step(now) {
-      var t = Math.min(1, (now - start) / dur);
+      var t = Math.max(0, Math.min(1, (now - start) / dur));
       var eased = 1 - Math.pow(1 - t, 3);
       var cur = Math.round(fromVal + (toVal - fromVal) * eased);
       var elNow = document.getElementById('ddzFsMultVal');
@@ -1530,22 +1548,25 @@
   function renderPlayButtons(s, selfIdx, useFs) {
     var canPass = s.lastPlay && s.lastPlay.player !== selfIdx;
     var isFree = !s.lastPlay || s.lastPlay.player === selfIdx;
+    var hasSel = Object.keys(selected).length > 0;
     var pri = useFs ? 'ddz-fs-pill ddz-fs-pill-primary' : 'btn btn-sm btn-primary';
     var sec = useFs ? 'ddz-fs-pill' : 'btn btn-sm btn-outline';
-    var sty = useFs ? '' : ' style="min-width:80px;"';
+    var sty = useFs ? '' : ' style="min-width:72px;"';
     var hintSty = useFs ? '' : ' style="min-width:60px;"';
     if (useFs) {
       var fsHtml = '';
       if (canPass) {
         fsHtml += '<button type="button" class="' + sec + '" onclick="window._ddzPass()">' + _t('ddz_pass') + '</button>';
       }
+      fsHtml += '<button type="button" id="ddzFsResetBtn" class="' + sec + '" onclick="window._ddzReset()"' + (hasSel ? '' : ' disabled') + '>' + _t('ddz_reset') + '</button>';
       fsHtml += '<button type="button" class="' + sec + '" onclick="window._ddzHint()">' + _t('ddz_hint') + '</button>';
       fsHtml += '<button type="button" class="' + pri + '" onclick="window._ddzPlay()">' + _t('ddz_play') + '</button>';
       return fsHtml;
     }
     var html = '<button class="' + pri + '" onclick="window._ddzPlay()"' + sty + '>' + _t('ddz_play') + '</button>';
+    html += '<button type="button" id="ddzResetBtn" class="' + sec + '" onclick="window._ddzReset()"' + (hasSel ? '' : ' disabled') + hintSty + '>' + _t('ddz_reset') + '</button>';
     if (!isFree) {
-      html += '<button class="' + sec + '" onclick="window._ddzHint()"' + hintSty + '>💡' + _t('ddz_hint') + '</button>';
+      html += '<button class="' + sec + '" onclick="window._ddzHint()"' + hintSty + '>' + gIcon('bulb') + _t('ddz_hint') + '</button>';
     }
     if (canPass) {
       html += '<button class="' + sec + '" onclick="window._ddzPass()"' + sty + '>' + _t('ddz_pass') + '</button>';
@@ -1589,6 +1610,17 @@
     return true;
   }
 
+  // Lowest rank of the highest run of n/4 triples (plane + singles), or -1. Same rule as games/doudizhu.js.
+  function _planeBody(triples, n) {
+    var len = n / 4;
+    if (n < 8 || n % 4 !== 0) return -1;
+    for (var b = triples.length - len; b >= 0; b--) {
+      var run = triples.slice(b, b + len);
+      if (_isConsecutive(run, len) && run[len - 1] < 12) return run[0];
+    }
+    return -1;
+  }
+
   function _detectType(cards) {
     if (!cards || cards.length === 0) return null;
     var n = cards.length;
@@ -1626,13 +1658,9 @@
       { typeName = _t('ddz_consecutive_pairs'); result = { type: 'consecutive_pairs', rank: groups[2][0], length: n/2 }; }
     else if (n >= 6 && n % 3 === 0 && groups[3].length === n/3 && _isConsecutive(groups[3], n/3) && groups[3][n/3-1] < 12)
       { typeName = _t('ddz_plane'); result = { type: 'plane', rank: groups[3][0], length: n/3 }; }
-    else if (groups[3].length >= 2 && _isConsecutive(groups[3], groups[3].length) && groups[3][groups[3].length-1] < 12) {
-      var triCount = groups[3].length;
-      var remaining = n - triCount * 3;
-      if (remaining === triCount) { typeName = _t('ddz_plane_wings_1'); result = { type: 'plane_wings_1', rank: groups[3][0], length: triCount }; }
-      else if (remaining === triCount * 2 && groups[2].length === triCount && n === triCount * 5)
-        { typeName = _t('ddz_plane_wings_2'); result = { type: 'plane_wings_2', rank: groups[3][0], length: triCount }; }
-    }
+    else if (_planeBody(groups[3], n) >= 0) { typeName = _t('ddz_plane_wings_1'); result = { type: 'plane_wings_1', rank: _planeBody(groups[3], n), length: n/4 }; }
+    else if (groups[3].length >= 2 && n === groups[3].length * 5 && groups[2].length === groups[3].length && _isConsecutive(groups[3], groups[3].length) && groups[3][groups[3].length-1] < 12)
+      { typeName = _t('ddz_plane_wings_2'); result = { type: 'plane_wings_2', rank: groups[3][0], length: groups[3].length }; }
     else if (groups[4].length === 1 && n === 6) { typeName = _t('ddz_four_two'); result = { type: 'four_two', rank: groups[4][0] }; }
     else if (groups[4].length === 1 && n === 8 && groups[2].length === 2) { typeName = _t('ddz_four_two_pairs'); result = { type: 'four_two_pairs', rank: groups[4][0] }; }
 
@@ -1660,22 +1688,103 @@
     return null;
   }
 
-  // ---- Global handlers (called from onclick) ----
+  // ---- Hand selection & global handlers ----
 
-  window._ddzToggleCard = function(id) {
-    if (selected[id]) {
-      delete selected[id];
+  function buildHandHtmlForCache(s, selfIdx, fsMode) {
+    var hand = sortHandDesc(s.hands[selfIdx]);
+    if (!hand || !hand.length) return '';
+    if (fsMode) {
+      var myTurnFs = (s.currentPlayer === selfIdx && s.phase === 'playing' && _lastWinner == null);
+      var html = '';
+      for (var i = 0; i < hand.length; i++) {
+        var c = hand[i];
+        html += window.CardUI.render(c, {
+          size: 'md',
+          index: i,
+          selected: !!selected[c.id],
+          className: myTurnFs ? 'pc-selectable ddz-card' : 'ddz-card',
+          jokerLabel: jokerLabel(c),
+          attrs: 'data-mo-key="ddz:' + escHtml(c.id) + '"'
+        });
+      }
+      return html;
+    }
+    var myTurn = (s.currentPlayer === selfIdx && s.phase === 'playing');
+    return window.CardUI.group(hand, {
+      layout: 'hand',
+      deal: false,
+      cardOpts: function(c) {
+        return {
+          size: 'md',
+          selected: !!selected[c.id],
+          className: myTurn ? 'pc-selectable ddz-card' : 'ddz-card',
+          jokerLabel: jokerLabel(c)
+        };
+      }
+    });
+  }
+
+  function syncDdzHandCache() {
+    var s = getCurrentState();
+    if (!s || !s.hands) return;
+    var pi = parseInt(sessionStorage.getItem('playerIndex'), 10);
+    if (!isFinite(pi) || pi < 0) pi = _lastPlayerIndex;
+    if (isFs()) {
+      var fsEl = document.getElementById('ddzFsHand');
+      if (fsEl && fsEl.firstChild) _lastFsHandHtml = buildHandHtmlForCache(s, pi, true);
     } else {
-      selected[id] = true;
+      var el = document.getElementById('ddzHand');
+      if (el && el.firstChild) _lastHandHtml = buildHandHtmlForCache(s, pi, false);
     }
-    if (cardEls[id]) cardEls[id].classList.toggle('is-selected', !!selected[id]);
-    var state = getCurrentState();
-    if (state) {
-      var playerIndex = parseInt(sessionStorage.getItem('playerIndex'));
-      if (!isFinite(playerIndex) || playerIndex < 0) playerIndex = _lastPlayerIndex;
-      // Show card type hint
-      updateDdzHint(state, playerIndex);
-    }
+  }
+
+  function updateDdzResetBtn() {
+    var dis = Object.keys(selected).length === 0;
+    var b1 = document.getElementById('ddzResetBtn');
+    if (b1) b1.disabled = dis;
+    var b2 = document.getElementById('ddzFsResetBtn');
+    if (b2) b2.disabled = dis;
+  }
+
+  function bindDdzSwipe(handEl) {
+    if (!handEl || !window.CardUI || !window.CardUI.swipeSelect) return;
+    window.CardUI.swipeSelect(handEl, {
+      cardSelector: '.ddz-card.pc-selectable',
+      isSelected: function(el) {
+        var id = el && el.dataset ? el.dataset.id : '';
+        return !!(id && selected[id]);
+      },
+      setSelected: function(el, on) {
+        var id = el && el.dataset ? el.dataset.id : '';
+        if (!id) return;
+        if (on) selected[id] = true;
+        else delete selected[id];
+        el.classList.toggle('is-selected', !!on);
+        if (cardEls[id] && cardEls[id] !== el) cardEls[id].classList.toggle('is-selected', !!on);
+      },
+      onChange: function() {
+        var state = getCurrentState();
+        if (state) {
+          var playerIndex = parseInt(sessionStorage.getItem('playerIndex'), 10);
+          if (!isFinite(playerIndex) || playerIndex < 0) playerIndex = _lastPlayerIndex;
+          updateDdzHint(state, playerIndex);
+        }
+        syncDdzHandCache();
+        updateDdzResetBtn();
+      }
+    });
+  }
+
+  window._ddzReset = function() {
+    selected = {};
+    _hintIndex = -1;
+    _hints = [];
+    Object.keys(cardEls).forEach(function(id) {
+      if (cardEls[id]) cardEls[id].classList.remove('is-selected');
+    });
+    syncDdzHandCache();
+    hideDdzHints();
+    updateDdzResetBtn();
   };
 
   function hideDdzHints() {
@@ -1970,13 +2079,21 @@
     var ids = _hints[_hintIndex];
     for (var h = 0; h < ids.length; h++) selected[ids[h]] = true;
 
-    var renderer = window.gameRenderers.get('doudizhu');
-    if (isFs()) {
-      if (renderer && renderer.renderFsHand) renderer.renderFsHand(s, pi, s.currentPlayer, _lastWinner, false);
+    if (Object.keys(cardEls).length > 0) {
+      Object.keys(cardEls).forEach(function(id) {
+        if (cardEls[id]) cardEls[id].classList.toggle('is-selected', !!selected[id]);
+      });
+      syncDdzHandCache();
     } else {
-      if (renderer && renderer.renderHand) renderer.renderHand(s, pi, s.currentPlayer, false);
+      var renderer = window.gameRenderers.get('doudizhu');
+      if (isFs()) {
+        if (renderer && renderer.renderFsHand) renderer.renderFsHand(s, pi, s.currentPlayer, _lastWinner, false);
+      } else {
+        if (renderer && renderer.renderHand) renderer.renderHand(s, pi, s.currentPlayer, false);
+      }
     }
     updateDdzHint(s, pi);
+    updateDdzResetBtn();
 
     // Ensure the hint element is visible
     var hintEl = document.getElementById(isFs() ? 'ddzFsHint' : 'ddzHint');

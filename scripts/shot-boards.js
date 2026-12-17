@@ -1,6 +1,7 @@
 // Screenshot every game's board mid-game (room + bots, started) for visual review.
 // Usage: node scripts/shot-boards.js [baseUrl] [outDir] [game ...]
 //   needs playwright-core (npm i playwright-core in any folder on NODE_PATH) and a running server.
+// Env N_BOTS = number of AI players to add instead of the per-game default (e.g. 5 for a full table).
 // Env CHROME = path to chrome.exe (defaults to the Playwright chromium under %LOCALAPPDATA%).
 const path = require('path');
 const fs = require('fs');
@@ -12,16 +13,21 @@ const only = process.argv.slice(4);
 const GAMES = only.length ? only : ['tictactoe', 'gomoku', 'go9', 'reversi', 'connect4', 'checkers', 'chess', 'chinesechess',
   'battleship', 'flightchess', 'monopoly', 'davinci', 'rummikub', 'uno', 'doudizhu', 'bigtwo', 'texas', 'hearts', 'oldmaid',
   'liarsbar', 'exploding-kittens', 'mahjong-sichuan', 'mahjong-cantonese', 'sanguo', 'werewolf', 'numberbomb', 'twentyfour',
-  'snakebattle', 'suikabattle', '2048', 'sudoku', 'minesweeper', 'sheeptile', 'drawguess', 'truthdare'];
-const BOTS = { doudizhu: 2, hearts: 3, 'mahjong-sichuan': 3, 'mahjong-cantonese': 3, sanguo: 4, werewolf: 5, monopoly: 2, texas: 3, bigtwo: 3, uno: 2, liarsbar: 3, flightchess: 3, rummikub: 2 };
+  'snakebattle', 'suikabattle', '2048', 'sudoku', 'minesweeper', 'sheeptile', 'drawguess', 'truthdare',
+  'paodekuai', 'guandan', 'blackjack', 'liarsdice', 'undercover', 'quizrace', 'reflexparty', 'airhockey', 'pool', 'minigolf', 'bubblegulp', 'charades'];
+const BOTS = { doudizhu: 2, hearts: 3, 'mahjong-sichuan': 3, 'mahjong-cantonese': 3, sanguo: 4, werewolf: 5, monopoly: 2, texas: 3, bigtwo: 3, uno: 2, liarsbar: 3, flightchess: 3, rummikub: 2, paodekuai: 2, guandan: 3, blackjack: 3, liarsdice: 3, undercover: 5, quizrace: 2, reflexparty: 2, bubblegulp: 3 };
 const SOLO = ['2048', 'sudoku', 'minesweeper', 'numberbomb', 'twentyfour', 'suikabattle', 'sheeptile'];
+// Env SIZES = "tab:1024x768,tab2:1180x820" overrides the default desk 1280x800 + phone 390x844
+const SIZES = process.env.SIZES
+  ? process.env.SIZES.split(',').map((s) => { const [tag, wh] = s.split(':'); const [w, h] = wh.split('x').map(Number); return [tag, { width: w, height: h }]; })
+  : [['desk', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]];
 const CHROME = process.env.CHROME || path.join(process.env.LOCALAPPDATA || '', 'ms-playwright/chromium-1248/chrome-win64/chrome.exe');
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const b = await chromium.launch({ executablePath: CHROME });
   for (const game of GAMES) {
-    for (const [tag, vp] of [['desk', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]]) {
+    for (const [tag, vp] of SIZES) {
       const page = await b.newPage({ viewport: vp });
       const errs = [];
       page.on('pageerror', (e) => errs.push(e.message));
@@ -40,10 +46,10 @@ const CHROME = process.env.CHROME || path.join(process.env.LOCALAPPDATA || '', '
         }, { game, base });
         await page.goto(base + '/game.html');
         await page.waitForTimeout(1200);
-        const nBots = SOLO.includes(game) ? 0 : (BOTS[game] || 1);
+        const nBots = SOLO.includes(game) ? 0 : (+process.env.N_BOTS || BOTS[game] || 1);
         for (let i = 0; i < nBots; i++) {
-          const bot = page.locator('#addBotBtn');
-          if (await bot.isVisible().catch(() => false)) { await bot.click(); await page.waitForTimeout(250); }
+          const bot = page.locator('[data-add-bot], #addBotBtn:visible').first();
+          if (await bot.isVisible().catch(() => false)) { await bot.click(); await page.waitForTimeout(350); }
         }
         const ready = page.locator('#readyBtn');
         if (await ready.isVisible().catch(() => false)) {

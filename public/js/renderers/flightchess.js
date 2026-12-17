@@ -27,7 +27,7 @@
   var FLY_STEP=8, FLY_ADV=24;       // must match games/flightchess.js
   var HOME_ARROW=['▶','▲','◀','▼'];
 
-  var cvs,ctx,W,cnt;
+  var cvs,ctx,W,cnt,wasConnected = false,lastPi = null,lastWr = null;
   var latestState = null;
   var displayState = null;
   var prevSnap = null;
@@ -47,7 +47,8 @@
   };
 
   function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return true;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
   function isBusy() {
@@ -124,12 +125,15 @@
     stopPickup();
     anim.pickup = { pli: pli, plane: planeIdx, scale: 1.0, start: performance.now() };
     function pTick(now) {
-      if (!anim.pickup) return;
+      if (!anim.pickup || (wasConnected && (!cnt || !cnt.isConnected))) {
+        stopPickup();
+        return;
+      }
       var t = Math.min(Math.max(0, now - anim.pickup.start) / 140, 1);
       t = 1 - Math.pow(1 - t, 3);
       anim.pickup.scale = 1.0 + 0.2 * t;
       var st = displayState || latestState;
-      if (st) doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+      if (st) doRender(st, lastPi != null ? lastPi : parseInt(sessionStorage.getItem('playerIndex')), st.winner);
       if (t < 1 && anim.pickup) {
         anim.pickupRaf = requestAnimationFrame(pTick);
       } else {
@@ -204,7 +208,7 @@
         anim.dice.rot = 0;
         return;
       }
-      // Slowing flicker schedule (~9 steps over 700ms)
+      // Slowing flicker schedule (~9 steps over 400ms)
       var step = Math.floor((1 - Math.pow(1 - p, 2)) * 9);
       if (step !== ev.step) {
         ev.step = step;
@@ -352,6 +356,11 @@
 
   function animTick(now) {
     if (!anim.running) return;
+    if (wasConnected && (!cnt || !cnt.isConnected)) {
+      stopAnim();
+      anim.queue = [];
+      return;
+    }
     now = now || performance.now();
 
     if (!anim.cur) {
@@ -360,7 +369,7 @@
         anim.rafId = null;
         displayState = cloneState(latestState);
         if (displayState) {
-          doRender(displayState, parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
+          doRender(displayState, lastPi != null ? lastPi : parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
         }
         scheduleIdleFlush();
         return;
@@ -378,7 +387,7 @@
 
       var st = displayState || latestState;
       if (st) {
-        doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+        doRender(st, lastPi != null ? lastPi : parseInt(sessionStorage.getItem('playerIndex')), st.winner);
       }
 
       if (p >= 1) {
@@ -391,7 +400,7 @@
       anim.queue = [];
       displayState = cloneState(latestState);
       if (displayState) {
-        doRender(displayState, parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
+        doRender(displayState, lastPi != null ? lastPi : parseInt(sessionStorage.getItem('playerIndex')), displayState.winner);
       }
       scheduleIdleFlush();
     }
@@ -409,7 +418,7 @@
         type: 'dice',
         player: roller,
         final: s.dice,
-        dur: isReduced() ? 150 : 700,
+        dur: isReduced() ? 150 : 400,
         step: -1,
         face: s.dice
       });
@@ -491,6 +500,9 @@
     }
   }
 
+  function drawIcon(name, x, y, size, tint, shade) { if (window.GameIcons) window.GameIcons.draw(ctx, name, x, y, size, tint, shade); }
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+
   function drawPlaneDisc(x, y, r, colorMain, colorDark, opts) {
     opts = opts || {};
     var sx = opts.scaleX != null ? opts.scaleX : 1;
@@ -514,10 +526,7 @@
     ctx.fillStyle = gr; ctx.strokeStyle = '#fff'; ctx.lineWidth = cs * .05;
     ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.28); ctx.fill(); ctx.stroke();
 
-    ctx.fillStyle = '#fff';
-    ctx.font = (opts.bold ? 'bold ' : '') + (r * .95) + 'px system-ui';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('✈', 0, 0);
+    drawIcon('plane', 0, 0, r * 1.45, '#fff', colorDark);
     ctx.restore();
   }
 
@@ -545,9 +554,7 @@
     // === Launch cells ===
     LAUNCH.forEach(function(li) {
       var pt = gp(TK[li][0], TK[li][1]);
-      ctx.fillStyle = 'rgba(255,255,255,0.95)';
-      ctx.font = (cs * .55) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('✈', pt.x, pt.y);
+      drawIcon('plane', pt.x, pt.y, cs * .62, '#fff', 'rgba(20,30,55,.45)');
     });
 
     // === Fly-across paths ===
@@ -570,8 +577,7 @@
       ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(a.x, a.y, cs * .32, 0, 6.28); ctx.fill();
       ctx.strokeStyle = rCO[p]; ctx.lineWidth = cs * .08; ctx.beginPath(); ctx.arc(a.x, a.y, cs * .32, 0, 6.28); ctx.stroke();
-      ctx.fillStyle = rCO[p]; ctx.font = 'bold ' + (cs * .4) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('✈', a.x, a.y);
+      drawIcon('plane', a.x, a.y, cs * .46, rCO[p], rCOD[p]);
     }
 
     // === Bases ===
@@ -676,13 +682,14 @@
       if (fin <= 0) continue;
       var fbc = BS[fp];
       var lx = fbc.c * cs + 3 * cs, ly = fbc.r * cs + 3 * cs - 1.55 * cs;
-      var txt = _tf('fc_finished_planes', fin, PP);
+      var txt = _tf('fc_finished_planes', fin, PP).replace(/^🏆\s*/, ''), cup = cs * .5;
       ctx.font = 'bold ' + (cs * .42) + 'px system-ui';
-      var tw = ctx.measureText(txt).width, pad = cs * .28;
+      var tw = ctx.measureText(txt).width + cup, pad = cs * .28;
       ctx.fillStyle = 'rgba(0,0,0,0.62)';
       ctx.beginPath(); rr(lx - tw / 2 - pad, ly - cs * .34, tw + 2 * pad, cs * .68, cs * .34); ctx.fill();
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(txt, lx, ly);
+      drawIcon('trophy', lx - tw / 2 + cup * .4, ly, cup);
+      ctx.fillText(txt, lx + cup / 2, ly);
     }
 
     // === Animation overlay: picked-up plane ===
@@ -745,7 +752,7 @@
           ad.lastRenderedStep = stepKey;
           diceEl.innerHTML = dieBox(ad.face, awc) +
             '<span style="font-size:18px;font-weight:800;color:' + awc + ';">' +
-            (ad.rolling ? (awn + ' 🎲') : _tf('fc_dice_roll', awn, ad.face)) + '</span>';
+            (ad.rolling ? (awn + ' ' + gi('dice')) : _tf('fc_dice_roll', awn, ad.face)) + '</span>';
         }
         var boxEl = diceEl.firstElementChild;
         if (boxEl && !isReduced()) {
@@ -760,7 +767,7 @@
         } else if (dv) {
           diceEl.innerHTML = dieBox(dv, '#888') + '<span style="font-size:16px;font-weight:700;color:#888;">' + _tf('fc_last_roll', dv) + '</span>';
         } else {
-          diceEl.innerHTML = '<span style="font-size:40px;opacity:.25;">🎲</span>';
+          diceEl.innerHTML = '<span style="font-size:40px;opacity:.25;">' + gi('dice') + '</span>';
         }
       }
     }
@@ -773,7 +780,7 @@
         var lnm = (window.gamePlayers && window.gamePlayers[lp]) ? window.gamePlayers[lp].name : _t('fc_player') + (lp + 1);
         var isMe = lp === pi;
         var isTurn = lp === s.currentPlayer && s.winner == null;
-        chips += '<span style="display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;' +
+        chips += '<span class="fc-chip" style="display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;' +
           'padding:3px 9px;border-radius:14px;background:' + (isTurn ? 'rgba(200,164,92,.18)' : '#fff') +
           ';border:1px solid ' + (isTurn ? '#c8a45c' : '#e4e4e4') + ';color:#444;">' +
           '<span style="width:12px;height:12px;border-radius:50%;background:' + rCO[lp] + ';border:1px solid rgba(0,0,0,.15);"></span>' +
@@ -806,15 +813,23 @@
 
   window.gameRenderers.set('flightchess', {
     init: function(container) {
+      if (window.injectStylesOnce) window.injectStylesOnce('fc-dark-styles', ':root[data-theme="dark"] .fc-chip{background:var(--surface) !important;border-color:var(--border) !important;color:var(--text) !important}:root[data-theme="dark"] .fc-chip[style*="200,164,92"]{background:rgba(200,164,92,.18) !important;border-color:#c8a45c !important}');
       cnt = container;
+      wasConnected = !!(container && container.isConnected);
+      lastPi = null;
+      lastWr = null;
+      var _fcInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('flightchess') : null;
+      var _fcLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+      var _fcCat = window.__LANG && window.__LANG[_fcLang] && window.__LANG[_fcLang].catalog && window.__LANG[_fcLang].catalog.flightchess;
+      var _fcLabel = String((_fcInfo && _fcInfo.name) || (_fcCat && _fcCat.name) || (_fcLang === 'en' ? 'Flight Chess (Ludo)' : '飞行棋')).replace(/"/g, '&quot;');
       container.innerHTML =
         '<div id="fcWrap" style="width:100%;display:flex;flex-direction:column;align-items:center;gap:10px;">' +
         '<div id="fcLegend" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;min-height:26px;"></div>' +
-        '<canvas id="fcCanvas" style="display:block;border-radius:16px;touch-action:manipulation;cursor:pointer;box-shadow:0 6px 28px rgba(0,0,0,.18);"></canvas>' +
+        '<canvas id="fcCanvas" role="img" aria-label="' + _fcLabel + '" style="display:block;border-radius:16px;touch-action:manipulation;cursor:pointer;box-shadow:0 6px 28px rgba(0,0,0,.18);"></canvas>' +
         '<div id="fcSide" style="display:contents;">' +
         '<div id="fcDice" style="display:flex;align-items:center;justify-content:center;gap:12px;min-height:60px;"></div>' +
         '<div id="fcInfo" style="font-size:15px;color:#666;font-weight:600;text-align:center;min-height:22px;"></div>' +
-        '<button id="fcRollBtn" class="btn btn-accent" style="font-size:17px;padding:13px 48px;border-radius:30px;">' + _t('fc_roll_button') + '</button>' +
+        '<button id="fcRollBtn" class="btn btn-accent" style="font-size:17px;padding:13px 48px;border-radius:30px;">' + (window.GameIcons ? window.GameIcons.inHtml(_t('fc_roll_button')) : _t('fc_roll_button')) + '</button>' +
         '</div></div>';
       cvs = document.getElementById('fcCanvas'); ctx = cvs.getContext('2d');
 
@@ -853,7 +868,7 @@
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.scale(dpr, dpr);
         var st = displayState || latestState;
         if (st) {
-          doRender(st, parseInt(sessionStorage.getItem('playerIndex')), st.winner);
+          doRender(st, lastPi != null ? lastPi : parseInt(sessionStorage.getItem('playerIndex')), st.winner);
         }
       };
       rs(); if (window._fcResize) window.removeEventListener('resize', window._fcResize); window._fcResize = rs; window.addEventListener('resize', rs);
@@ -887,11 +902,20 @@
     render: function(s, container, pi, wr) {
       window._fcSt = s; window._fcCnt = container;
       if (!cvs || !s) return;
+      if (container && container.isConnected) wasConnected = true;
+      lastPi = pi;
+      lastWr = wr;
 
       var firstOrNewGame = !displayState || !prevSnap;
+      var isReset = prevSnap && (
+        (s.rollCount || 0) < prevSnap.rollCount ||
+        (s.moveCount || 0) < prevSnap.moveCount
+      );
       latestState = s;
 
-      if (firstOrNewGame) {
+      if (firstOrNewGame || isReset) {
+        stopAnim();
+        anim.queue = [];
         displayState = cloneState(s);
         prevSnap = snapOf(s);
         doRender(displayState, pi, wr);

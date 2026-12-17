@@ -12,13 +12,14 @@ android {
         applicationId "com.gamenest.app"
         minSdk 26
         targetSdk 36
-        versionCode 10
-        versionName "2.4.0"
+        versionCode 11
+        versionName "3.0.0"
 
         ndk {
             // 排除 x86_64（仅模拟器用）。每个 ABI 都含一份 47MB 的 libnode.so，
             // 所以下面用 splits 按 ABI 拆包，而不是打成一个胖包。
             abiFilters 'arm64-v8a', 'armeabi-v7a'
+            if (project.hasProperty('emulator')) abiFilters 'x86_64' // scripts/android-smoke.js
         }
 
         externalNativeBuild {
@@ -44,7 +45,23 @@ android {
             enable true
             reset()
             include 'arm64-v8a', 'armeabi-v7a'
+            if (project.hasProperty('emulator')) include 'x86_64'
             universalApk true
+        }
+    }
+
+    // 发布包必须每次都用同一把钥匙签名，否则手机会拒绝覆盖安装。CI 从仓库 Secrets 里取
+    // （用 android/make-signing-key.sh 生成一次）；没设就退回本机的 debug 签名，自己编译时够用。
+    signingConfigs {
+        gamenest {
+            def keystore = System.getenv('GN_KEYSTORE_FILE')
+            if (keystore) {
+                storeFile file(keystore)
+                storeType 'pkcs12'
+                storePassword System.getenv('GN_KEYSTORE_PASSWORD')
+                keyAlias 'gamenest'
+                keyPassword System.getenv('GN_KEYSTORE_PASSWORD')
+            }
         }
     }
 
@@ -54,6 +71,7 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
+            if (System.getenv('GN_KEYSTORE_FILE')) signingConfig signingConfigs.gamenest
             applicationIdSuffix ".debug"
             versionNameSuffix "-debug"
         }
@@ -71,11 +89,6 @@ android {
     buildFeatures {
         viewBinding true
         buildConfig true
-    }
-
-    // Don't compress the Node.js project assets - they need to be extracted at runtime
-    androidResources {
-        noCompress += ['js', 'json', 'node']
     }
 
     packaging {
@@ -113,7 +126,7 @@ androidComponents {
 }
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.core:core-ktx:1.17.0' // 1.17: Live Updates
     implementation 'androidx.appcompat:appcompat:1.6.1'
     // 1.8+ gives OnBackPressedCallback the predictive-back progress callbacks (BackEventCompat)
     implementation 'androidx.activity:activity-ktx:1.9.3'

@@ -363,6 +363,15 @@
     category: 'Sports',
     tags: ['Billiards', 'Physics', '2-Player'],
   };
+  window.__LANG.en.catalog.airhockey = {
+    name: 'Air Hockey',
+    subtitle: 'Real-time two-player table hockey',
+    description: 'Real-time air hockey for two: drag your mallet, bank the puck off the rails and reach the target score first. Play a friend or the AI.',
+    players: '2 Players',
+    duration: '~5 min',
+    category: 'Sports',
+    tags: ['Real-time', 'Physics', '2-Player'],
+  };
   window.__LANG.en.catalog.guandan = {
     name: 'Guandan',
     subtitle: 'Two-deck team climbing with wild level hearts',
@@ -371,5 +380,50 @@
     duration: '~20 min',
     category: 'Cards & Tiles',
     tags: ['Team', 'Climbing', 'Cards'],
+  };
+  window.__LANG.en.catalog.minigolf = {
+    name: 'Mini Golf',
+    subtitle: 'Nine original holes, fewest strokes wins',
+    description: 'Take turns putting for 1-6 players around sand, water, slopes and a moving gate. The lowest total over the round wins.',
+    players: '1-6 players',
+    duration: '~10 min',
+    category: 'Sports',
+    tags: ['Golf', 'Physics', 'Multiplayer'],
+  };
+  window.__LANG.en.catalog.reflexparty = {
+    name: 'Reflex Party',
+    subtitle: 'Sixteen quick reflex mini-games',
+    description: 'Everyone races at once in 16 quick mini-games drawn at random: tap frenzy, odd one out, whack-a-mole, stop the clock, colour words and more, at three difficulty levels. Final 3 rounds score double!',
+    players: '2-8 Players',
+    duration: '~3 min',
+    category: 'Party',
+    tags: ['Reflex', 'Speed', 'Party'],
+  };
+  window.__LANG.en.catalog.bubblegulp = {
+    name: 'Bubble Gulp',
+    subtitle: 'Real-time arena brawl, grow by gulping',
+    description: 'Real-time battle for 2-8 players: eat food dots, engulf smaller bubbles, and finish as the largest bubble when time runs out. Bots supported.',
+    players: '2-8 players',
+    duration: '~3 min',
+    category: 'Real-time',
+    tags: ['Real-time', 'Arcade', 'Multiplayer'],
+  };
+  window.__LANG.en.catalog.charades = {
+    name: 'Charades',
+    subtitle: 'One acts, everyone shouts to guess',
+    description: 'Party charades for 2-12 players: take turns acting out secret words while friends shout answers and both score, or pass one phone in Forehead mode.',
+    players: '2-12 players',
+    duration: '~10 min',
+    category: 'Party',
+    tags: ['Party', 'Acting', 'Words'],
+  };
+  window.__LANG.en.catalog.turtlesoup = {
+    name: 'Mystery Soup',
+    subtitle: 'Piece together the truth with yes-or-no clues',
+    description: 'Late-night deduction party game for 2-12 players: the host knows the hidden truth while others ask yes-or-no questions to uncover every key clue.',
+    players: '2-12 players',
+    duration: '~15 min',
+    category: 'Party',
+    tags: ['Party', 'Deduction', 'Mystery'],
   };
 })();

@@ -1,7 +1,10 @@
 const { botName } = require('./lib/bot-name');
-const { pickFor } = require('./lib/difficulty');
+const { isNightmare, pickFor } = require('./lib/difficulty');
+const { sampleSearch, dealInto } = require('./lib/sample-search');
+const unoGame = require('../games/uno');
 
 exports.name = 'uno';
+exports.nightmare = true;
 
 const COLORS = ['red', 'blue', 'green', 'yellow'];
 
@@ -77,103 +80,344 @@ function observe(mem, state) {
   mem.prevDiscard = dl;
 }
 
-exports.createBot = (playerIndex) => {
-  const mem = createMemory();
+function heuristicMove(state, playerIndex, mem) {
+  // Answer a pending +4 using public info only (the +4 player's hand is hidden).
+  if (state.pendingChallenge) {
+    const ch = state.pendingChallenge;
+    const byHandSize = (state.hands && state.hands[ch.by] && state.hands[ch.by].length) || 0;
+    const byLacks = mem.lacks[ch.by] && mem.lacks[ch.by].has(ch.priorColor);
+    const seen = countSeen(state, (state.hands && state.hands[playerIndex]) || []);
+    const unseenPrior = 25 - (seen[ch.priorColor] || 0);
+    const challengeScore = byLacks ? -40 : (byHandSize * 4 + unseenPrior - 22);
+    return pickFor(state, [
+      { move: { challengeResponse: 'accept' }, score: 0 },
+      { move: { challengeResponse: 'challenge' }, score: challengeScore },
+    ], PICK);
+  }
+
+  const hand = state.hands[playerIndex];
+  if (!hand || hand.length === 0) return {};
+
+  if (hand.length === 1 && (!state.unoCalled || !state.unoCalled[playerIndex])) {
+    return { uno: true };
+  }
+
+  const nextIndex = getNextPlayerIndex(state);
+  const nextHand = (state.hands && state.hands[nextIndex]) || [];
+  const nextHandSize = nextHand.length;
+  const nextLacks = mem.lacks[nextIndex];
+
+  if (state.drawStack > 0) {
+    if (!isStackOn(state)) return {};
+    const stackable = hand.filter((card) => card.value === '+2' || card.value === '+4');
+    if (stackable.length === 0) return {};
+    const cands = [{ move: {}, score: -120 }];
+    for (const card of stackable) {
+      const remaining = countColors(hand, card);
+      if (card.color === 'wild') {
+        const [color, cVal] = bestColor(remaining, nextLacks);
+        // keep the +4 while a +2 can answer the penalty
+        const spare = stackable.some((c) => c.color !== 'wild') ? 70 : 0;
+        cands.push({
+          move: { cardId: card.id, chosenColor: color },
+          score: 20 + cVal * 18 - spare,
+        });
+      } else {
+        cands.push({
+          move: { cardId: card.id },
+          score: 40 + (remaining[card.color] || 0) * 18,
+        });
+      }
+    }
+    cands.sort((a, b) => b.score - a.score);
+    return pickFor(state, cands, PICK);
+  }
+
+  const playable = hand.filter((card) => canPlay(card, state));
+  if (playable.length === 0) return {};
+  if (playable.length === 1 && playable[0].color !== 'wild') {
+    return buildCardMove(playable[0], state, playerIndex);
+  }
+
+  const top = state.discard && state.discard[0];
+  const seenColors = countSeen(state, hand);
+  const cands = [];
+
+  for (const card of playable) {
+    let score = scoreCard(card, hand, top, nextHandSize, state);
+    if (nextHandSize <= 2) {
+      // High urgency to stop next player
+      if (card.value === 'skip' || card.value === 'reverse') score += 50;
+      if (card.value === '+2' || card.color === 'wild') score += 80;
+    }
+    // colour the next player already failed to match: they will probably have to draw
+    if (card.color !== 'wild' && nextLacks && nextLacks.has(card.color)) score += 22;
+    // dump colours that are nearly exhausted elsewhere (hard to get back into), keep long ones
+    if (card.color !== 'wild' && seenColors) score += (seenColors[card.color] || 0) * 0.6;
+    if (hand.length > 4 && card.color === 'wild') score -= 20;
+
+    if (card.color === 'wild') {
+      const [color, cVal] = bestColor(countColors(hand, card), nextLacks);
+      // a wild is not spent while an ordinary card works (unless the next player has one card left)
+      const spare = nextHandSize > 1 && playable.some((c) => c.color !== 'wild') ? 120 : 0;
+      cands.push({
+        move: { cardId: card.id, chosenColor: color },
+        score: score + cVal * 18 - spare,
+      });
+    } else {
+      cands.push({ move: buildCardMove(card, state, playerIndex), score });
+    }
+  }
+
+  cands.sort((a, b) => b.score - a.score);
+  return pickFor(state, cands, PICK);
+}
+
+function createFullDeck() {
+  const deck = [];
+  for (const c of COLORS) {
+    deck.push({ color: c, value: '0', id: c + '-0' });
+    for (let i = 1; i <= 9; i++) {
+      deck.push({ color: c, value: String(i), id: c + '-' + i + '-a' });
+      deck.push({ color: c, value: String(i), id: c + '-' + i + '-b' });
+    }
+    deck.push({ color: c, value: 'skip', id: c + '-skip-a' });
+    deck.push({ color: c, value: 'skip', id: c + '-skip-b' });
+    deck.push({ color: c, value: 'reverse', id: c + '-reverse-a' });
+    deck.push({ color: c, value: 'reverse', id: c + '-reverse-b' });
+    deck.push({ color: c, value: '+2', id: c + '-+2-a' });
+    deck.push({ color: c, value: '+2', id: c + '-+2-b' });
+  }
+  for (let i = 0; i < 4; i++) {
+    deck.push({ color: 'wild', value: 'wild', id: 'wild-' + i });
+    deck.push({ color: 'wild', value: '+4', id: '+4-' + i });
+  }
+  return deck;
+}
+
+function copyCard(c) {
+  return { color: c.color, value: c.value, id: c.id };
+}
+
+function cardPoints(c) {
+  if (!c) return 0;
+  if (c.color === 'wild') return 50;
+  if (c.value === 'skip' || c.value === 'reverse' || c.value === '+2') return 20;
+  const n = parseInt(c.value, 10);
+  return Number.isNaN(n) ? 0 : n;
+}
+
+function topWildColors(hand, excludeCard, nextLacks) {
+  const counts = countColors(hand, excludeCard);
+  const held = COLORS.filter((c) => counts[c] > 0).sort((a, b) => (
+    (counts[b] + (nextLacks && nextLacks.has(b) ? 1.5 : 0)) -
+    (counts[a] + (nextLacks && nextLacks.has(a) ? 1.5 : 0))
+  ));
+  if (held.length >= 2) return held.slice(0, 2);
+  if (held.length === 1) return held;
+  return [bestColor(counts, nextLacks)[0]];
+}
+
+function buildWorldFactory(state, me) {
+  if (!Array.isArray(state.hands) || state.hands.length < 2) return null;
+  if (!Array.isArray(state.discard) || !Array.isArray(state.deck)) return null;
+  const n = state.hands.length;
+  const myHand = state.hands[me];
+  if (!Array.isArray(myHand) || myHand.some((c) => !c)) return null;
+
+  const fullDeck = createFullDeck();
+  const deckMap = new Map(fullDeck.map((c) => [c.id, c]));
+
+  const seenSet = new Set();
+  for (const c of state.discard) {
+    if (!c || !deckMap.has(c.id) || seenSet.has(c.id)) return null;
+    seenSet.add(c.id);
+  }
+  const mySet = new Set();
+  for (const c of myHand) {
+    if (!c || !deckMap.has(c.id) || seenSet.has(c.id) || mySet.has(c.id)) return null;
+    mySet.add(c.id);
+  }
+
+  const others = [];
+  let otherLenSum = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === me) continue;
+    if (!Array.isArray(state.hands[i])) return null;
+    others.push(i);
+    otherLenSum += state.hands[i].length;
+  }
+  const unknown = fullDeck.filter((c) => !seenSet.has(c.id) && !mySet.has(c.id));
+  if (unknown.length !== otherLenSum + state.deck.length) return null;
+
+  const template = {};
+  for (const k of Object.keys(state)) {
+    if (k === 'hands' || k === 'deck' || k === 'pendingChallenge') continue;
+    template[k] = state[k];
+  }
+  const pendingBase = state.pendingChallenge
+    ? {
+        by: state.pendingChallenge.by,
+        target: state.pendingChallenge.target,
+        priorColor: state.pendingChallenge.priorColor,
+        chosenColor: state.pendingChallenge.chosenColor,
+      }
+    : null;
+  const hardOpts = { ...(state._options || {}), difficulty: 'hard' };
+  delete hardOpts.botMs;
+  const sizes = [...others.map((i) => state.hands[i].length), state.deck.length];
+
+  return function deal() {
+    const dealt = dealInto(unknown, sizes);
+    const world = structuredClone(template);
+    world._options = { ...hardOpts };
+    if ('botMs' in world) delete world.botMs;
+    world.hands = new Array(n);
+    world.hands[me] = myHand.map(copyCard);
+    for (let idx = 0; idx < others.length; idx++) {
+      world.hands[others[idx]] = dealt[idx].map(copyCard);
+    }
+    world.deck = dealt[others.length].map(copyCard);
+    if (pendingBase) {
+      const byHand = world.hands[pendingBase.by] || [];
+      world.pendingChallenge = {
+        ...pendingBase,
+        handSnapshot: byHand.map(copyCard),
+      };
+    } else {
+      world.pendingChallenge = null;
+    }
+    return world;
+  };
+}
+
+function buildNightmareCandidates(state, playerIndex, mem, hardChoice) {
+  if (state.pendingChallenge) {
+    const other = hardChoice.challengeResponse === 'challenge'
+      ? { challengeResponse: 'accept' }
+      : { challengeResponse: 'challenge' };
+    return [hardChoice, other];
+  }
+
+  const hand = state.hands[playerIndex];
+  const byId = new Map(hand.map((c) => [c.id, c]));
+  const nextIndex = getNextPlayerIndex(state);
+  const nextLacks = mem.lacks[nextIndex];
+  const sevenZero = isSevenZeroOn(state);
+  const n = state.hands.length;
+
+  const moveSig = (m) => {
+    if (!m || !m.cardId) return 'DRAW';
+    const c = byId.get(m.cardId);
+    const cv = c ? (c.color + ':' + c.value) : m.cardId;
+    return cv + '|' + (m.chosenColor || '') + '|' + (m.swapWith !== undefined ? m.swapWith : '');
+  };
+
+  const out = [hardChoice];
+  const seen = new Set([moveSig(hardChoice)]);
+  const push = (m) => {
+    if (out.length >= 20) return;
+    const sig = moveSig(m);
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    out.push(m);
+  };
+
+  if (state.drawStack > 0) {
+    if (!isStackOn(state)) return [{}];
+    const stackable = hand.filter((c) => c.value === '+2' || c.value === '+4');
+    if (stackable.length === 0) return [{}];
+    for (const card of stackable) {
+      if (card.color === 'wild') {
+        for (const col of topWildColors(hand, card, nextLacks)) {
+          push({ cardId: card.id, chosenColor: col });
+        }
+      } else {
+        push({ cardId: card.id });
+      }
+    }
+    push({});
+    return out;
+  }
+
+  const playable = hand.filter((c) => canPlay(c, state));
+  if (playable.length === 0) return [{}];
+  if (hand.length === 1) return [hardChoice];
+
+  for (const card of playable) {
+    if (card.color === 'wild') {
+      for (const col of topWildColors(hand, card, nextLacks)) {
+        push({ cardId: card.id, chosenColor: col });
+      }
+    } else if (sevenZero && card.value === '7' && hand.length > 1) {
+      for (let t = 0; t < n; t++) {
+        if (t !== playerIndex) push({ cardId: card.id, swapWith: t });
+      }
+    } else {
+      push({ cardId: card.id });
+    }
+  }
+  return out;
+}
+
+function nightmareMove(state, playerIndex, mem, worldBots) {
+  const hand = state.hands && state.hands[playerIndex];
+  if (!state.pendingChallenge && (!Array.isArray(hand) || hand.length === 0 || hand.some((c) => !c))) return {};
+  if (!state.pendingChallenge && hand.length === 1 && (!state.unoCalled || !state.unoCalled[playerIndex])) {
+    return { uno: true };
+  }
+
+  const hardChoice = heuristicMove(state, playerIndex, mem);
+  const moves = buildNightmareCandidates(state, playerIndex, mem, hardChoice);
+  if (moves.length <= 1) return moves[0] || hardChoice;
+
+  const deal = buildWorldFactory(state, playerIndex);
+  if (!deal) return hardChoice;
+
+  const done = (w) => (w.winner !== null && w.winner !== undefined) || w.phase === 'over';
+  const reward = (w) => {
+    if (w.winner === playerIndex) return 1;
+    const rem = (w.hands && w.hands[playerIndex]) || [];
+    let pts = 0;
+    for (const c of rem) pts += cardPoints(c);
+    return -Math.min(1, pts / 200);
+  };
+
+  const res = sampleSearch({
+    game: unoGame,
+    bots: worldBots,
+    me: playerIndex,
+    moves,
+    deal,
+    done,
+    reward,
+    budgetMs: (state._options && state._options.botMs) || 350,
+  });
+  return res.move || hardChoice;
+}
+
+exports.createBot = (playerIndex, isWorldBot) => {
+  let mem = createMemory();
+  let worldBots = null;
   return {
     name: botName(playerIndex, 'zh'),
     getMove(state) {
+      if (isWorldBot && mem.lastWorld !== state) {
+        mem = createMemory();
+        mem.lastWorld = state;
+      }
       observe(mem, state);
 
-      // Answer a pending +4 using public info only (the +4 player's hand is hidden).
-      if (state.pendingChallenge) {
-        const ch = state.pendingChallenge;
-        const byHandSize = (state.hands && state.hands[ch.by] && state.hands[ch.by].length) || 0;
-        const byLacks = mem.lacks[ch.by] && mem.lacks[ch.by].has(ch.priorColor);
-        const seen = countSeen(state, (state.hands && state.hands[playerIndex]) || []);
-        const unseenPrior = 25 - (seen[ch.priorColor] || 0);
-        const challengeScore = byLacks ? -40 : (byHandSize * 4 + unseenPrior - 22);
-        return pickFor(state, [
-          { move: { challengeResponse: 'accept' }, score: 0 },
-          { move: { challengeResponse: 'challenge' }, score: challengeScore },
-        ], PICK);
-      }
-
-      const hand = state.hands[playerIndex];
-      if (!hand || hand.length === 0) return {};
-
-      if (hand.length === 1 && (!state.unoCalled || !state.unoCalled[playerIndex])) {
-        return { uno: true };
-      }
-
-      const nextIndex = getNextPlayerIndex(state);
-      const nextHand = (state.hands && state.hands[nextIndex]) || [];
-      const nextHandSize = nextHand.length;
-      const nextLacks = mem.lacks[nextIndex];
-
-      if (state.drawStack > 0) {
-        if (!isStackOn(state)) return {};
-        const stackable = hand.filter((card) => card.value === '+2' || card.value === '+4');
-        if (stackable.length === 0) return {};
-        const cands = [{ move: {}, score: -120 }];
-        for (const card of stackable) {
-          const remaining = countColors(hand, card);
-          if (card.color === 'wild') {
-            const [color, cVal] = bestColor(remaining, nextLacks);
-            // keep the +4 while a +2 can answer the penalty
-            const spare = stackable.some((c) => c.color !== 'wild') ? 70 : 0;
-            cands.push({
-              move: { cardId: card.id, chosenColor: color },
-              score: 20 + cVal * 18 - spare,
-            });
-          } else {
-            cands.push({
-              move: { cardId: card.id },
-              score: 40 + (remaining[card.color] || 0) * 18,
-            });
-          }
+      if (isNightmare(state)) {
+        const n = Array.isArray(state.hands) ? state.hands.length : 0;
+        if (n < 2) return {};
+        if (!worldBots || worldBots.length !== n) {
+          worldBots = Array.from({ length: n }, (_, i) => exports.createBot(i, true));
         }
-        cands.sort((a, b) => b.score - a.score);
-        return pickFor(state, cands, PICK);
+        return nightmareMove(state, playerIndex, mem, worldBots);
       }
 
-      const playable = hand.filter((card) => canPlay(card, state));
-      if (playable.length === 0) return {};
-      if (playable.length === 1 && playable[0].color !== 'wild') {
-        return buildCardMove(playable[0], state, playerIndex);
-      }
-
-      const top = state.discard && state.discard[0];
-      const seenColors = countSeen(state, hand);
-      const cands = [];
-
-      for (const card of playable) {
-        let score = scoreCard(card, hand, top, nextHandSize, state);
-        if (nextHandSize <= 2) {
-          // High urgency to stop next player
-          if (card.value === 'skip' || card.value === 'reverse') score += 50;
-          if (card.value === '+2' || card.color === 'wild') score += 80;
-        }
-        // colour the next player already failed to match: they will probably have to draw
-        if (card.color !== 'wild' && nextLacks && nextLacks.has(card.color)) score += 22;
-        // dump colours that are nearly exhausted elsewhere (hard to get back into), keep long ones
-        if (card.color !== 'wild' && seenColors) score += (seenColors[card.color] || 0) * 0.6;
-        if (hand.length > 4 && card.color === 'wild') score -= 20;
-
-        if (card.color === 'wild') {
-          const [color, cVal] = bestColor(countColors(hand, card), nextLacks);
-          // a wild is not spent while an ordinary card works (unless the next player has one card left)
-          const spare = nextHandSize > 1 && playable.some((c) => c.color !== 'wild') ? 120 : 0;
-          cands.push({
-            move: { cardId: card.id, chosenColor: color },
-            score: score + cVal * 18 - spare,
-          });
-        } else {
-          cands.push({ move: buildCardMove(card, state, playerIndex), score });
-        }
-      }
-
-      cands.sort((a, b) => b.score - a.score);
-      return pickFor(state, cands, PICK);
+      return heuristicMove(state, playerIndex, mem);
     },
   };
 };

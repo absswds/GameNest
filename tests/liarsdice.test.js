@@ -77,8 +77,12 @@ test('onesWild counts 1s as wild until someone bids face 1, resets next round', 
   assert.equal(s3.lastReveal.count, 2);
   assert.equal(s3.lastReveal.loser, 1);
 
-  // Advancing past reveal resets onesWildNow back to state.onesWild
+  // Advancing past reveal requires all active players (or timeout) and resets onesWildNow
   assert.equal(game.handleMove({ type: 'next' }, s3, 0), null);
+  assert.equal(s3.phase, 'reveal');
+  assert.equal(game.handleMove({ type: 'next' }, s3, 1), null);
+  assert.equal(s3.phase, 'reveal');
+  assert.equal(game.handleMove({ type: 'next' }, s3, 2), null);
   assert.equal(s3.phase, 'playing');
   assert.equal(s3.onesWildNow, true);
 });
@@ -135,8 +139,10 @@ test('reveal phase timeout vs early next and playing timeout heuristic', () => {
   assert.equal(game.getCurrentActor(s), -1);
   assert.ok(game.getPhaseDeadline(s) > Date.now());
 
-  // Early next advances immediately
+  // Early next requires all active players before advancing
   assert.equal(game.handleMove({ type: 'next' }, s, 0), null);
+  assert.equal(s.phase, 'reveal');
+  assert.equal(game.handleMove({ type: 'next' }, s, 1), null);
   assert.equal(s.phase, 'playing');
   assert.equal(s.round, 2);
 

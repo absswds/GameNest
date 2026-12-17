@@ -6,6 +6,8 @@ module.exports = {
   'game_started_add_bot': '游戏已开始，不能添加AI',
   'host_only_remove_bot': '只有房主可以移除AI',
   'game_started_remove_bot': '游戏已开始，不能移除AI',
+  'invalid_bot_target': '该座位不是AI',
+  'invalid_bot_difficulty': '无效的AI难度',
   'host_only_kick': '只有房主可以移出玩家',
   'kick_disallowed_playing': '游戏进行中，不能移出玩家',
   'kicked_by_host': '你已被房主移出房间',
@@ -22,6 +24,7 @@ module.exports = {
   'host_only_restart': '只有房主可以重新开局',
   'game_not_playing': '游戏尚未开始',
   'host_only_return_midgame': '对局进行中只有房主可以返回房间',
+  'spectator_wait': '本局进行中，你在观战，下一局自动加入',
   'swap_own_seat_only': '只能调整自己的座位',
 
   // Common gameplay errors
@@ -192,6 +195,7 @@ module.exports = {
   'rk_cannot_form_set': '不能组成合法牌组',
   'rk_cannot_join_set': '不能加入该牌组',
   'rk_invalid_play': '无效出牌',
+  'rk_nothing_to_undo': '本回合没有可撤回的操作',
 
   // Flight Chess (fc_)
   'fc_need_to_select_plane': '请先移动飞机',
@@ -267,6 +271,10 @@ module.exports = {
   'sb_you_are_out': '你已出局',
   'sb_invalid_direction': '方向无效',
   'sb_cannot_reverse': '不能立刻反向',
+
+  // Air Hockey (ah_)
+  'ah_bad_move': '无效的球拍移动',
+  'ah_not_player': '只有两名选手可以移动球拍',
 
   // Suika Battle (sk_)
   'sk_you_are_out': '你已出局',
@@ -435,4 +443,48 @@ module.exports = {
   'gd_invalid_return': '请选择要还贡的牌',
   'gd_return_too_high': '还贡牌的点数不能大于 10',
   'gd_already_returned': '你已经完成还贡',
+
+  // Mini Golf (mg_)
+  'mg_invalid_shot': '击球角度或力度无效',
+  'mg_ball_done': '你这一洞已经打完了',
+  // 手速大比拼 (rp_)
+  'rp_not_now': '当前不在挑战作答阶段',
+  'rp_reveal_wait': '正在公布本轮成绩，请等待下一轮',
+  'rp_invalid_player': '无效的玩家座位',
+  'rp_invalid_answer': '提交的答案格式无效',
+  'rp_already_answered': '本轮你已经提交过了',
+
+  // Bubble Gulp (bg_)
+  'bg_bad_move': '无效的移动指令',
+  'bg_not_player': '只有当前对局玩家才能移动',
+  'bg_not_alive': '正在等待重生，暂时无法操作',
+
+  // Charades (chd_)
+  'chd_invalid_player': '无效的玩家座位',
+  'chd_invalid_move': '无效操作',
+  'chd_wrong_phase': '当前阶段不能执行该操作',
+  'chd_lead_only': '只有当前表演者或猜词人可以执行此操作',
+  'chd_stale_word': '该词已判定过，请按当前词继续',
+  'chd_invalid_guesser': '请选择猜中答案的其他玩家',
+  'chd_invalid_index': '无效的词语序号',
+
+  // Mystery Soup (ts_)
+  'ts_invalid_player': '无效的玩家座位',
+  'ts_invalid_move': '无效操作',
+  'ts_wrong_phase': '当前阶段不能执行该操作',
+  'ts_host_only': '只有当前主持人可以执行此操作',
+  'ts_invalid_choice': '无效的题目选择',
+  'ts_chat_only': '当前为当面说模式，不能发送文字提问',
+  'ts_host_cannot_ask': '主持人不能自己提问',
+  'ts_invalid_question': '无效的问题编号或格式',
+  'ts_empty_question': '提问内容不能为空',
+  'ts_question_too_long': '提问最多 60 个字',
+  'ts_pending_question': '你有问题还未被主持人回答，请先等待',
+  'ts_invalid_answer': '回答只能是：是 / 不是 / 无关 / 接近了',
+  'ts_already_answered': '这个问题已经回答过了',
+  'ts_invalid_key': '无效的关键点序号',
+  'ts_key_already_found': '这个关键点已经勾出了',
+  'ts_invalid_target': '请选择在座的非主持人玩家',
+  'ts_key_not_found': '这个关键点尚未勾出，无法撤回',
+  'ts_no_hints_left': '本轮提示已经全部放出了',
 };

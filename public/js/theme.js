@@ -48,6 +48,17 @@
   }
 
   apply(readPref());
+  if (root.GameNestNative && document.documentElement.classList) document.documentElement.classList.add('gn-app');
+
+  // Going between the lobby and a room slides the page (style.css). The app does its own.
+  ['pageswap', 'pagereveal'].forEach(function(ev) {
+    if (!root.addEventListener) return;
+    root.addEventListener(ev, function(e) {
+      if (!e.viewTransition) return;
+      if (root.GameNestNative) e.viewTransition.skipTransition();
+      else if (ev === 'pagereveal' && e.viewTransition.types) e.viewTransition.types.add(/game\.html$/.test(location.pathname) ? 'gn-enter' : 'gn-leave');
+    });
+  });
 
   if (mq) {
     var onMediaChange = function() {

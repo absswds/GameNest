@@ -4,9 +4,19 @@
 (function () {
   var STYLE_ID = 'undercover-renderer-style';
   var wordVisible = true;
+  var wordFlipPending = false;
+  var prevRoles = null;
+  var prevRound = null;
   var tickTimer = null;
   // Log length at the last render; null until the first render after init (no replay on join/reconnect)
   var logSeen = null;
+  var pendingVote = null;
+  var pendingVoteKey = null;
+
+  function isReduced() {
+    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
 
   // A centre card for every vote result, so a tie (PK) or a round with nobody out is not mistaken for an exile
   function announceVotes(state) {
@@ -59,6 +69,8 @@
       '.uc-seats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;width:100%;box-sizing:border-box;}',
       '.uc-seat{position:relative;padding:10px;border-radius:10px;background:var(--surface);border:1.5px solid var(--border);display:flex;flex-direction:column;gap:6px;min-height:76px;box-sizing:border-box;min-width:0;transition:border-color var(--dur-fast,150ms) var(--ease-out,ease-out),background var(--dur-fast,150ms) var(--ease-out,ease-out);}',
       '.uc-seat.is-me{border-color:var(--accent);}',
+      '.uc-seat.is-votable{cursor:pointer;}',
+      '.uc-seat.is-vote-selected{border-color:var(--accent);background:rgba(200,164,92,.14);box-shadow:0 0 0 2px rgba(200,164,92,.38);}',
       '.uc-seat.is-speaking{border-color:#5bc0de;box-shadow:0 0 0 2px rgba(91,192,222,.28);background:#eef9fd;}',
       '.uc-seat.is-dead{opacity:.48;filter:grayscale(.7);}',
       '.uc-seat-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;}',
@@ -72,19 +84,53 @@
       '.uc-seat-speech{font-size:12px;color:var(--text);background:var(--bg);padding:5px 8px;border-radius:6px;word-break:break-word;line-height:1.35;}',
       '.uc-vote-btn{min-height:44px;width:100%;margin-top:auto;padding:8px 10px;border-radius:8px;border:1px solid var(--accent);background:var(--accent-dim);color:#7a5a14;font-size:13px;font-weight:700;cursor:pointer;transition:background var(--dur-fast,150ms) var(--ease-out,ease-out);}',
       '@media (hover:hover){.uc-vote-btn:hover{background:#f3e6c6;}}',
+      '.uc-vote-btn.is-selected,.uc-btn.is-selected{background:var(--accent);border-color:var(--accent);color:#fff;}',
+      '.uc-vote-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
+      '.uc-btn:disabled{opacity:.45;cursor:not-allowed;}',
       '.uc-speeches-box{padding:10px 12px;border-radius:var(--ge-radius-lg,12px);background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto;box-sizing:border-box;}',
       '.uc-speeches-title{font-size:12px;font-weight:700;opacity:.75;text-transform:uppercase;letter-spacing:.4px;}',
+      '.uc-last-vote{padding:7px 9px;border-radius:8px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;font-size:12px;}',
+      '.uc-lv-title{font-size:11px;font-weight:700;color:var(--text-muted);}',
+      '.uc-lv-row{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;line-height:1.35;}',
+      '.uc-lv-tgt{font-weight:700;color:var(--text);}',
+      '.uc-lv-cnt{font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums;}',
+      '.uc-lv-who{color:var(--text-muted);word-break:break-word;}',
       '.uc-speech-item{font-size:13px;line-height:1.45;padding:5px 8px;border-radius:6px;background:var(--bg);word-break:break-word;}',
       '.uc-speech-item.is-current{border-left:3px solid #5bc0de;background:#eef9fd;}',
       '.uc-speech-item .uc-sp-who{font-weight:700;color:#8a6a1f;margin-right:6px;}',
       '.uc-chat-dock{display:none;gap:8px;align-items:center;padding:8px 10px;border-radius:var(--ge-radius-lg,12px);background:var(--surface);border:1px solid var(--accent);box-sizing:border-box;}',
       '.uc-chat-dock.is-active{display:flex;}',
-      '.uc-chat-input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:14px;box-sizing:border-box;}',
+      '.uc-chat-input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:16px;box-sizing:border-box;}',
       '.uc-wrap.uc-compact{padding:6px;gap:6px;}',
       '.uc-wrap.uc-compact .uc-word-banner{padding:8px 10px;}',
       '.uc-wrap.uc-compact .uc-word-text{font-size:15px;}',
       '.uc-wrap.uc-compact .uc-speeches-box{max-height:110px;}',
-      '@container (max-width: 480px){.uc-seats{grid-template-columns:repeat(2,minmax(0,1fr));}.uc-word-text{font-size:16px;}}'
+      // Phone held sideways: word, prompt and log on the left, seats (and the chat box) on the right.
+      // .uc-main steps aside so the persistent chat box joins the same grid.
+      '.uc-wrap.sideways{display:grid;grid-template-columns:minmax(200px,250px) minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr) auto;gap:6px 10px;padding:0;min-height:236px;overflow-y:auto;}',
+      '.uc-wrap.sideways .uc-main{display:contents;}',
+      '.uc-wrap.sideways .uc-main>*{grid-column:1;min-width:0;}',
+      '.uc-wrap.sideways .uc-head{grid-row:1;padding:4px 8px;}',
+      '.uc-wrap.sideways .uc-word-banner{grid-row:2;padding:4px 8px;gap:6px;}',
+      '.uc-wrap.sideways .uc-panel{grid-row:3;padding:6px 8px;}',
+      '.uc-wrap.sideways .uc-action-row{gap:6px;}',
+      '.uc-wrap.sideways .uc-prompt{font-size:13px;}',
+      '.uc-wrap.sideways .uc-btn{padding:6px 12px;}',
+      '.uc-wrap.sideways .uc-speeches-box{grid-row:4 / span 2;max-height:none;min-height:0;padding:6px 8px;gap:4px;}',
+      '.uc-wrap.sideways .uc-main>.uc-seats{grid-column:2;grid-row:1 / span 4;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:6px;align-content:start;min-height:0;overflow-y:auto;padding:2px;}',
+      '.uc-wrap.sideways .uc-seat{padding:7px;gap:4px;min-height:64px;}',
+      '.uc-wrap.sideways .uc-chat-dock{grid-column:2;grid-row:5;padding:4px 6px;}',
+      '@container (max-width: 480px){.uc-seats{grid-template-columns:repeat(2,minmax(0,1fr));}.uc-word-text{font-size:16px;}}',
+      '@media (prefers-reduced-motion: reduce){.uc-btn,.uc-seat,.uc-eye-btn,.uc-vote-btn{transition:none;}}',
+      ':root[data-theme="dark"] .uc-round-badge,:root[data-theme="dark"] .uc-timer,:root[data-theme="dark"] .uc-speech-item .uc-sp-who{color:#e0b85c;}',
+      ':root[data-theme="dark"] .uc-word-sub{color:#5c4310;}',
+      ':root[data-theme="dark"] .uc-vote-btn{color:#e0b85c;}',
+      ':root[data-theme="dark"] .uc-vote-btn:hover{background:rgba(200,164,92,.25);}',
+      ':root[data-theme="dark"] .uc-vote-btn.is-selected{color:#fff;}',
+      ':root[data-theme="dark"] .uc-seat.is-speaking{background:rgba(91,192,222,.12);}',
+      ':root[data-theme="dark"] .uc-speech-item.is-current{background:rgba(91,192,222,.12);}',
+      ':root[data-theme="dark"] .uc-tag.spk-badge{background:rgba(91,192,222,.18);color:#8fd6ee;}',
+      ':root[data-theme="dark"] .uc-tag.voted-badge{background:rgba(90,158,111,.2);color:#8fd3a5;}'
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -108,6 +154,7 @@
     return r ? t('uc_role_' + r) : '';
   }
 
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function esc(str) {
     return String(str == null ? '' : str)
       .replace(/&/g, '&amp;')
@@ -151,12 +198,60 @@
     }
   }
 
+  function renderLastVoteHtml(s) {
+    var lv = s && s.lastVote;
+    if (!lv || typeof lv !== 'object') return '';
+    var votes = lv.votes || {};
+    var tally = lv.tally || {};
+    var byTarget = {};
+    var voters = Object.keys(votes);
+    for (var i = 0; i < voters.length; i++) {
+      var v = Number(voters[i]);
+      var rawTgt = votes[voters[i]];
+      var tgt = (rawTgt === null || rawTgt === undefined || rawTgt === '') ? -1 : Number(rawTgt);
+      var key = tgt < 0 || Number.isNaN(tgt) ? 'abstain' : String(tgt);
+      if (!byTarget[key]) byTarget[key] = [];
+      byTarget[key].push(v);
+    }
+    var keys = Object.keys(byTarget).sort(function (a, b) {
+      if (a === 'abstain') return 1;
+      if (b === 'abstain') return -1;
+      var ca = tally[a] || byTarget[a].length;
+      var cb = tally[b] || byTarget[b].length;
+      return cb - ca || Number(a) - Number(b);
+    });
+    var title = t(lv.pk ? 'uc_last_vote_pk_title' : 'uc_last_vote_title', lv.round || 1);
+    var rows = '';
+    for (var k = 0; k < keys.length; k++) {
+      var key2 = keys[k];
+      var isAbs = key2 === 'abstain';
+      var tgtLabel = isAbs ? t('uc_abstained') : pName(Number(key2));
+      var cnt = isAbs ? '' : '<span class="uc-lv-cnt">×' + (tally[key2] || byTarget[key2].length) + '</span>';
+      var voterNames = byTarget[key2].sort(function (a, b) { return a - b; }).map(pName).join('、');
+      rows += '<div class="uc-lv-row"><span class="uc-lv-tgt">' + esc(tgtLabel) + '</span>' + cnt +
+        '<span class="uc-lv-who">← ' + esc(voterNames) + '</span></div>';
+    }
+    if (!rows) {
+      rows = '<div class="uc-lv-row"><span class="uc-lv-who">' + esc(t('uc_ann_no_exile')) + '</span></div>';
+    }
+    return '<div class="uc-last-vote"><div class="uc-lv-title">' + esc(title) + '</div>' + rows + '</div>';
+  }
+
+  // Also runs on resize, so turning the phone switches the layout without waiting for a broadcast
+  function fitLayout(board) {
+    var wrap = board.querySelector('#ucWrap');
+    if (!wrap) return;
+    var sideways = !!window.boardFit && window.innerHeight < 540 && window.innerWidth > window.innerHeight;
+    // .board-wrap centres the board, so sideways measure from the wrap: its top stays put
+    var f = window.boardFit ? window.boardFit((sideways && board.closest('.board-wrap')) || board) : null;
+    wrap.classList.toggle('uc-compact', !!(f && f.h < 440));
+    wrap.classList.toggle('sideways', sideways);
+    wrap.style.height = sideways ? Math.floor(f.h) + 'px' : '';
+  }
+
   function renderUndercover(board, state, myIdx, makeMove) {
     injectStyle();
     if (!state || !state.numPlayers) return;
-
-    var f = typeof window.boardFit === 'function' ? window.boardFit(board) : null;
-    var isCompact = !!(f && f.h < 440);
 
     // Build persistent shell once so chat input is never wiped by broadcasts
     if (!board._ucShell) {
@@ -172,6 +267,12 @@
           '</div>' +
         '</div>';
       board._ucShell = true;
+      if (window._ucResize) window.removeEventListener('resize', window._ucResize);
+      window._ucResize = function () { fitLayout(board); };
+      window.addEventListener('resize', window._ucResize);
+      prevRoles = null;
+      prevRound = null;
+      wordFlipPending = false;
       var inp = board.querySelector('#ucChatInput');
       var sendBtn = board.querySelector('#ucChatSend');
       var submitChat = function () {
@@ -190,18 +291,19 @@
     }
 
     board._ucMakeMove = makeMove;
-    var wrap = board.querySelector('#ucWrap');
     var main = board.querySelector('#ucMain');
     var chatDock = board.querySelector('#ucChatDock');
     var chatInput = board.querySelector('#ucChatInput');
     var chatSend = board.querySelector('#ucChatSend');
 
-    if (wrap) {
-      if (isCompact) wrap.classList.add('uc-compact');
-      else wrap.classList.remove('uc-compact');
-    }
+    fitLayout(board);
 
     var n = state.numPlayers;
+    if (prevRound !== null && (state.round || 1) < prevRound) {
+      prevRoles = null;
+      logSeen = null;
+    }
+    var isFirstRender = prevRoles === null;
     var myAlive = !!(state.alive && state.alive[myIdx]);
     var isBlank = !!(state.isBlank || (state.roles && state.roles[myIdx] === 'blank'));
     var myWord = state.myWord !== undefined && state.myWord !== null
@@ -219,8 +321,10 @@
       chatSend.textContent = t('uc_send_speech');
       if (isMySpeech && state.talkMode === 'chat') {
         chatDock.classList.add('is-active');
+        if (window.AutoType) window.AutoType.want(chatInput, 'r' + (state.round || 1) + ':' + state.speakerPos);
       } else {
         chatDock.classList.remove('is-active');
+        if (window.AutoType) window.AutoType.done(chatInput);
       }
     }
 
@@ -250,9 +354,22 @@
         '<div class="uc-word-sub">' + esc(bannerSub) + '</div>' +
       '</div>' +
       '<button type="button" class="uc-eye-btn" id="ucEyeBtn" aria-label="Toggle word">' +
-        '<span>' + (wordVisible ? '👁 ' + esc(t('uc_hide_word')) : '🙈 ' + esc(t('uc_show_word'))) + '</span>' +
+        '<span>' + (wordVisible ? gi('eye') + ' ' + esc(t('uc_hide_word')) : gi('eyeoff') + ' ' + esc(t('uc_show_word'))) + '</span>' +
       '</button>' +
     '</div>';
+
+    // Prepare select-then-confirm voting state
+    var canVoteNow = state.phase === 'vote' && myAlive && (!state.votes || state.votes[myIdx] === undefined);
+    var candSet = new Set(state.voteCandidates || []);
+    var voteKey = state.phase === 'vote' ? (state.round + ':' + (state.votePk ? 'pk' : 'v')) : '';
+    if (!canVoteNow || voteKey !== pendingVoteKey) {
+      pendingVote = null;
+      pendingVoteKey = voteKey;
+    } else if (pendingVote !== null && pendingVote !== -1) {
+      if (!(state.alive && state.alive[pendingVote]) || pendingVote === myIdx || !candSet.has(pendingVote)) {
+        pendingVote = null;
+      }
+    }
 
     // 3. Action bar (current turn / vote instructions / game over summary)
     html += '<div class="uc-panel"><div class="uc-action-row">';
@@ -279,8 +396,18 @@
     } else if (state.phase === 'vote') {
       var myVote = state.votes && state.votes[myIdx];
       if (myVote === undefined) {
-        html += '<div class="uc-prompt">' + esc(t('uc_vote_prompt')) + '</div>' +
-          '<button type="button" class="uc-btn" data-vote="-1">' + esc(t('uc_abstain')) + '</button>';
+        var votePrompt = pendingVote === null
+          ? t('uc_vote_prompt')
+          : (pendingVote === -1 ? t('uc_vote_selected_abstain') : t('uc_vote_selected_for', pName(pendingVote)));
+        html += '<div class="uc-prompt">' + esc(votePrompt) + '</div>' +
+          '<div class="uc-vote-actions">' +
+            '<button type="button" class="uc-btn' + (pendingVote === -1 ? ' is-selected' : '') + '" data-vote-pick="-1">' +
+              esc(pendingVote === -1 ? t('uc_abstain_selected') : t('uc_abstain')) +
+            '</button>' +
+            '<button type="button" class="uc-btn uc-primary" id="ucConfirmVoteBtn"' + (pendingVote === null ? ' disabled' : '') + '>' +
+              esc(t('uc_confirm_vote')) +
+            '</button>' +
+          '</div>';
       } else {
         var votedLabel = myVote === -1
           ? t('uc_voted_abstain')
@@ -301,8 +428,6 @@
     }
 
     // 4. Player cards grid with vote buttons
-    var canVoteNow = state.phase === 'vote' && myAlive && (!state.votes || state.votes[myIdx] === undefined);
-    var candSet = new Set(state.voteCandidates || []);
     var votedSet = new Set(state.votedSeats || Object.keys(state.votes || {}).map(Number));
 
     html += '<div class="uc-seats">';
@@ -310,10 +435,14 @@
       var alive = !!(state.alive && state.alive[i]);
       var role = state.roles && state.roles[i];
       var isSpeaking = state.phase === 'speech' && curSpeaker === i;
+      var votable = canVoteNow && alive && i !== myIdx && candSet.has(i);
+      var voteSelected = votable && pendingVote === i;
       var cls = ['uc-seat'];
       if (i === myIdx) cls.push('is-me');
       if (!alive) cls.push('is-dead');
       if (isSpeaking) cls.push('is-speaking');
+      if (votable) cls.push('is-votable');
+      if (voteSelected) cls.push('is-vote-selected');
 
       var tags = '';
       if (i === myIdx) tags += '<span class="uc-tag">' + esc(t('uc_me')) + '</span>';
@@ -334,13 +463,13 @@
 
       var seatSpeech = latestSpeechBySeat[i];
       var voteBtnHtml = '';
-      if (canVoteNow && alive && i !== myIdx && candSet.has(i)) {
-        voteBtnHtml = '<button type="button" class="uc-vote-btn" data-vote="' + i + '">' +
-          esc(t('uc_vote_seat', pName(i))) +
+      if (votable) {
+        voteBtnHtml = '<button type="button" class="uc-vote-btn' + (voteSelected ? ' is-selected' : '') + '" data-vote-pick="' + i + '">' +
+          esc(voteSelected ? t('uc_vote_selected_tag') : t('uc_vote_seat', pName(i))) +
         '</button>';
       }
 
-      html += '<div class="' + cls.join(' ') + '">' +
+      html += '<div class="' + cls.join(' ') + '" data-seat="' + i + '"' + (votable ? ' data-vote-seat="' + i + '"' : '') + '>' +
         '<div class="uc-seat-top">' +
           '<span class="uc-num">' + (i + 1) + '</span>' +
           '<span class="uc-name">' + esc(pName(i)) + '</span>' +
@@ -354,7 +483,8 @@
 
     // 5. Speech & event log list
     html += '<div class="uc-speeches-box">' +
-      '<div class="uc-speeches-title">' + esc(t('uc_speeches_title')) + '</div>';
+      '<div class="uc-speeches-title">' + esc(t('uc_speeches_title')) + '</div>' +
+      renderLastVoteHtml(state);
     if (state.phase === 'speech' && curSpeaker >= 0) {
       html += '<div class="uc-speech-item is-current">' +
         '<span class="uc-sp-who">' + esc(pName(curSpeaker)) + '</span>' +
@@ -374,14 +504,48 @@
     }
     html += '</div>';
 
+    var oldSeats = main.querySelector('.uc-seats');
+    var seatsTop = oldSeats ? oldSeats.scrollTop : 0; // sideways, the seats scroll on their own
     main.innerHTML = html;
+    if (seatsTop) main.querySelector('.uc-seats').scrollTop = seatsTop;
     announceVotes(state);
+
+    if (wordFlipPending) {
+      wordFlipPending = false;
+      if (!isReduced()) {
+        var bannerEl = main.querySelector('.uc-word-banner');
+        if (bannerEl && typeof bannerEl.animate === 'function') {
+          bannerEl.animate([
+            { transform: 'perspective(700px) rotateY(90deg)', opacity: 0.4 },
+            { transform: 'perspective(700px) rotateY(0deg)', opacity: 1 }
+          ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        }
+      }
+    }
+
+    var curRoles = Array.isArray(state.roles) ? state.roles : [];
+    if (!isFirstRender && !isReduced()) {
+      for (var ri = 0; ri < n; ri++) {
+        if (!prevRoles[ri] && curRoles[ri]) {
+          var seatCard = main.querySelector('.uc-seat[data-seat="' + ri + '"]');
+          if (seatCard && typeof seatCard.animate === 'function') {
+            seatCard.animate([
+              { transform: 'perspective(700px) rotateY(90deg)', opacity: 0.4 },
+              { transform: 'perspective(700px) rotateY(0deg)', opacity: 1 }
+            ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+          }
+        }
+      }
+    }
+    prevRoles = curRoles.slice();
+    prevRound = state.round || 1;
 
     // Bind eye button
     var eyeBtn = main.querySelector('#ucEyeBtn');
     if (eyeBtn) {
       eyeBtn.addEventListener('click', function () {
         wordVisible = !wordVisible;
+        wordFlipPending = true;
         renderUndercover(board, state, myIdx, makeMove);
       });
     }
@@ -393,25 +557,44 @@
       });
     });
 
-    // Bind vote buttons
-    main.querySelectorAll('[data-vote]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var target = Number(btn.getAttribute('data-vote'));
-        makeMove({ type: 'vote', target: target });
+    // Bind vote selection (tap to select/change; confirm button sends)
+    main.querySelectorAll('[data-vote-pick]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        pendingVote = Number(btn.getAttribute('data-vote-pick'));
+        renderUndercover(board, state, myIdx, makeMove);
       });
     });
+    main.querySelectorAll('[data-vote-seat]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        pendingVote = Number(card.getAttribute('data-vote-seat'));
+        renderUndercover(board, state, myIdx, makeMove);
+      });
+    });
+    var confirmVoteBtn = main.querySelector('#ucConfirmVoteBtn');
+    if (confirmVoteBtn) {
+      confirmVoteBtn.addEventListener('click', function () {
+        if (pendingVote === null) return;
+        var target = pendingVote;
+        pendingVote = null;
+        makeMove({ type: 'vote', target: target });
+      });
+    }
 
     // Countdown timer
     if (tickTimer) clearInterval(tickTimer);
     var timerEl = main.querySelector('#ucTimer');
     var updateClock = function () {
       if (!timerEl) return;
-      var end = state.phaseEndsAt || 0;
-      if (!end || state.phase === 'over') {
+      var hasClock = !!(state.msLeft > 0 || state.phaseEndsAt);
+      if (!hasClock || state.phase === 'over' || (state.winner !== null && state.winner !== undefined)) {
         timerEl.style.display = 'none';
         return;
       }
-      var left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      var remMs = window.ServerClock
+        ? window.ServerClock.msLeft(state)
+        : Math.max(0, (state.phaseEndsAt || 0) - Date.now());
+      var left = Math.max(0, Math.ceil(remMs / 1000));
       timerEl.style.display = '';
       timerEl.textContent = left + 's';
     };
@@ -425,7 +608,12 @@
     init: function (container) {
       if (container) container._ucShell = false;
       wordVisible = true;
+      wordFlipPending = false;
+      prevRoles = null;
+      prevRound = null;
       logSeen = null;
+      pendingVote = null;
+      pendingVoteKey = null;
     },
     render: function (state, container, playerIndex) {
       renderUndercover(container, state, playerIndex, function (data) {

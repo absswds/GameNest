@@ -8,34 +8,117 @@
   };
   var canvas, ctx, W, margin, cs;
   var selRow = -1, selCol = -1; // selected piece
+  var _playerIndex = null;
 
-  // Animation state machine
-  var animState = {
-    running: false,
-    rafId: null,
-    type: 'none',       // 'none' | 'pickup' | 'move'
-    startTime: 0,
-    // Pickup animation
-    pickupRow: -1, pickupCol: -1,
-    pickupScale: 1.0,
-    pickupShadowOffset: 2.5,
-    // Move animation
-    moveFromRow: -1, moveFromCol: -1,
-    moveToRow: -1, moveToCol: -1,
-    movePiece: null,     // { type, side } snapshot
-    moveProgress: 0,
-    moveCaptured: null,
+  function flipCoord(row, col, rows, cols, flipped) {
+    return flipped ? { row: rows - 1 - row, col: cols - 1 - col } : { row: row, col: col };
+  }
+  window._boardFlip = window._boardFlip || {
+    isSeatFlipped: function(playerIndex) { return playerIndex === 1; },
+    toScreen: flipCoord,
+    toBoard: flipCoord,
   };
+
+  function currentPlayerIndex() {
+    if (_playerIndex !== null && !Number.isNaN(_playerIndex)) return _playerIndex;
+    var raw = parseInt(sessionStorage.getItem('playerIndex'), 10);
+    return Number.isNaN(raw) ? -1 : raw;
+  }
+
+  function isFlipped() {
+    return window._boardFlip.isSeatFlipped(currentPlayerIndex());
+  }
+
+  function toScreen(row, col) {
+    return window._boardFlip.toScreen(row, col, ROWS, COLS, isFlipped());
+  }
+
+  function toBoard(sRow, sCol) {
+    return window._boardFlip.toBoard(sRow, sCol, ROWS, COLS, isFlipped());
+  }
+
+  var MOVE_DUR = 270;
+  var PICKUP_DUR = 150;
+  var CAP_DUR = 180;
+  var PULSE_DUR = 200;
+
+  var _rafId = null;
+  var _pickupAnim = null;     // { row, col, start, dur }
+  var _activeMove = null;     // { fromRow, fromCol, toRow, toCol, piece, capture, start, dur }
+  var _capAnims = [];         // [{ row, col, piece, start, dur }]
+  var _lastMovePulse = null;  // { row, col, start, dur }
+  var _pendingSelfMove = null; // { fromRow, fromCol, toRow, toCol, piece, capture, expectedLen }
 
   // Snapshot of previous board for detecting opponent moves
   var prevBoard = null;
-  var prevMoveLen = null, checkRing = null, ringRaf = null;
+  var prevMoveLen = null, checkRing = null, _derivedLastMove = null;
+
+  // My own move is drawn before the server answers. A refusal sends no new state, so without this the
+  // piece would stay on a square it never reached.
+  function dropIfRefused(move) {
+    setTimeout(function() {
+      if (_pendingSelfMove !== move) return;
+      _pendingSelfMove = null;
+      stopAnimLoop();
+      drawFrame(nowMs());
+    }, 2000);
+  }
+
+  function nowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+  }
+
+  function isReduced() {
+    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+  }
+
+  function hasActiveAnims() {
+    return !!(_pickupAnim || _activeMove || _capAnims.length > 0 || _lastMovePulse || checkRing);
+  }
+
+  function ensureTick() {
+    if (_rafId || isReduced() || !canvas || canvas.isConnected === false) return;
+    if (hasActiveAnims() && typeof requestAnimationFrame === 'function') {
+      _rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function stopAnimLoop() {
+    _pickupAnim = null;
+    _activeMove = null;
+    _capAnims = [];
+    _lastMovePulse = null;
+    if (_rafId) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(_rafId);
+      _rafId = null;
+    }
+  }
+
+  function stopAllAnims() {
+    stopAnimLoop();
+    checkRing = null;
+  }
+
+  function drawLastMoveSquare(x, y, isDest) {
+    var s = cs * 0.94;
+    var half = s / 2;
+    ctx.save();
+    ctx.fillStyle = isDest ? 'rgba(235, 185, 50, 0.30)' : 'rgba(235, 185, 50, 0.22)';
+    ctx.strokeStyle = isDest ? 'rgba(190, 125, 20, 0.65)' : 'rgba(190, 125, 20, 0.45)';
+    ctx.lineWidth = 1.8;
+    rrect(ctx, x - half, y - half, s, s, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // ---- Drawing helpers ----
 
-  function drawPiece(x, y, piece, isRed, isSelected, animScale, shadowOffset) {
+  function drawPiece(x, y, piece, isRed, isSelected, animScale, shadowOffset, alpha) {
     var radius = cs * 0.42 * (animScale || 1.0);
     var sdOff = shadowOffset || 2.5;
+    ctx.save();
+    if (alpha != null && alpha < 1) ctx.globalAlpha = alpha;
 
     // Selection glow (enhanced during pickup)
     if (isSelected) {
@@ -86,75 +169,93 @@
       ctx.beginPath(); ctx.arc(x, y, radius + 4, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
     }
+    ctx.restore();
   }
 
   // ---- Animation loop ----
 
-  function startAnimLoop() {
-    if (animState.running) return;
-    animState.running = true;
-    animState.startTime = performance.now();
-    animTick();
+  function clearSelectionAndRedraw() {
+    if (selRow === -1 && selCol === -1 && !_pickupAnim) return;
+    _pickupAnim = null;
+    selRow = -1; selCol = -1;
+    drawFrame(nowMs());
   }
 
-  function stopAnimLoop() {
-    animState.running = false;
-    animState.type = 'none';
-    if (animState.rafId) {
-      cancelAnimationFrame(animState.rafId);
-      animState.rafId = null;
+  function tick(now) {
+    _rafId = null;
+    if (!canvas || canvas.isConnected === false) {
+      stopAllAnims();
+      return;
     }
-  }
-
-  function animTick(now) {
-    if (!animState.running) return;
-    now = now || performance.now();
-    var elapsed = now - animState.startTime;
-
-    if (animState.type === 'pickup') {
-      // Pickup: 150ms ease-out cubic, scale 1.0 → 1.08
-      var t = Math.min(elapsed / 150, 1.0);
-      t = 1 - Math.pow(1 - t, 3); // ease-out cubic
-      animState.pickupScale = 1.0 + 0.08 * t;
-      animState.pickupShadowOffset = 2.5 + 5.5 * t;
-      if (t >= 1.0) {
-        animState.pickupScale = 1.08;
-        animState.pickupShadowOffset = 8;
-        animState.running = false; // pickup done, stays lifted
+    var ts = typeof now === 'number' ? now : nowMs();
+    if (isReduced()) {
+      stopAllAnims();
+      drawFrame(ts);
+      return;
+    }
+    if (_pickupAnim && ts - _pickupAnim.start >= _pickupAnim.dur) {
+      _pickupAnim = null;
+    }
+    if (_activeMove && ts - _activeMove.start >= _activeMove.dur) {
+      var landTs = _activeMove.start + _activeMove.dur;
+      if (_activeMove.capture) {
+        _capAnims.push({
+          row: _activeMove.capture.row,
+          col: _activeMove.capture.col,
+          piece: _activeMove.capture.piece,
+          start: landTs,
+          dur: CAP_DUR,
+        });
       }
-    } else if (animState.type === 'move') {
-      // Move: 250ms ease-in-out quad
-      var t2 = Math.min(elapsed / 250, 1.0);
-      t2 = t2 < 0.5 ? 2 * t2 * t2 : 1 - Math.pow(-2 * t2 + 2, 2) / 2;
-      animState.moveProgress = t2;
-      if (t2 >= 1.0) {
-        animState.moveProgress = 1.0;
-        animState.type = 'none';
-        animState.running = false;
-        selRow = -1; selCol = -1;
-      }
+      _lastMovePulse = {
+        row: _activeMove.toRow,
+        col: _activeMove.toCol,
+        start: landTs,
+        dur: PULSE_DUR,
+      };
+      _activeMove = null;
     }
-
-    drawFrame(now);
-
-    if (animState.running) {
-      animState.rafId = requestAnimationFrame(animTick);
-    } else {
-      animState.rafId = null;
+    _capAnims = _capAnims.filter(function(ca) { return ts - ca.start < ca.dur; });
+    if (_lastMovePulse && ts - _lastMovePulse.start >= _lastMovePulse.dur) {
+      _lastMovePulse = null;
     }
+    drawFrame(ts);
+    ensureTick();
   }
 
-  // ---- Board diff for opponent move detection ----
+  function boardsEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var pa = a[r][c], pb = b[r][c];
+        if (!pa && !pb) continue;
+        if (!pa || !pb || pa.type !== pb.type || pa.side !== pb.side) return false;
+      }
+    }
+    return true;
+  }
 
-  function detectMove(prev, curr) {
+  function buildMoveSpec(prev, curr, lastMv) {
+    if (lastMv) {
+      var fr = lastMv.fromRow !== undefined ? lastMv.fromRow : (lastMv.from && lastMv.from.row);
+      var fc = lastMv.fromCol !== undefined ? lastMv.fromCol : (lastMv.from && lastMv.from.col);
+      var tr = lastMv.toRow !== undefined ? lastMv.toRow : (lastMv.to && lastMv.to.row);
+      var tc = lastMv.toCol !== undefined ? lastMv.toCol : (lastMv.to && lastMv.to.col);
+      if (Number.isInteger(fr) && Number.isInteger(fc) && Number.isInteger(tr) && Number.isInteger(tc)) {
+        var mover = prev[fr] && prev[fr][fc];
+        if (mover) {
+          var cap = prev[tr] && prev[tr][tc] ? { row: tr, col: tc, piece: prev[tr][tc] } : null;
+          return { fromRow: fr, fromCol: fc, toRow: tr, toCol: tc, piece: mover, capture: cap };
+        }
+      }
+    }
     var movedFrom = null, movedTo = null, capturedPiece = null;
     for (var r = 0; r < ROWS; r++) {
       for (var c = 0; c < COLS; c++) {
         var prevP = prev[r][c];
         var currP = curr[r][c];
         if (prevP && !currP) {
-          if (!movedFrom) { movedFrom = { row: r, col: c }; }
-          else { capturedPiece = prevP; }
+          if (!movedFrom) movedFrom = { row: r, col: c, piece: prevP };
         }
         if (!prevP && currP) {
           movedTo = { row: r, col: c };
@@ -166,8 +267,12 @@
       }
     }
     if (movedFrom && movedTo) {
-      return { fromRow: movedFrom.row, fromCol: movedFrom.col,
-               toRow: movedTo.row, toCol: movedTo.col, captured: capturedPiece };
+      return {
+        fromRow: movedFrom.row, fromCol: movedFrom.col,
+        toRow: movedTo.row, toCol: movedTo.col,
+        piece: movedFrom.piece,
+        capture: capturedPiece ? { row: movedTo.row, col: movedTo.col, piece: capturedPiece } : null,
+      };
     }
     return null;
   }
@@ -182,7 +287,8 @@
 
   function drawFrame(now) {
     var state = window._ccState;
-    if (!state) return;
+    if (!state || !canvas) return;
+    var ts = typeof now === 'number' ? now : nowMs();
 
     var dpr = window.devicePixelRatio || 1;
     ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
@@ -235,17 +341,36 @@
     // River text
     ctx.fillStyle = '#6b5040'; ctx.font = 'bold ' + (cs * 0.46) + 'px "Ma Shan Zheng","KaiTi","楷体","STKaiti","Microsoft YaHei","PingFang SC",serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('楚   河', margin + cs * 1.6, margin + 4.5 * cs);
-    ctx.fillText('汉   界', margin + cs * 6.4, margin + 4.5 * cs);
+    var riverC1 = toScreen(4.5, 1.6);
+    var riverC2 = toScreen(4.5, 6.4);
+    ctx.fillText('楚   河', margin + riverC1.col * cs, margin + riverC1.row * cs);
+    ctx.fillText('汉   界', margin + riverC2.col * cs, margin + riverC2.row * cs);
+
+    // === Last move highlight ===
+    var mh = state.moveHistory || [];
+    var lastMv = mh.length > 0 ? mh[mh.length - 1] : _derivedLastMove;
+    if (lastMv) {
+      var fr = lastMv.fromRow !== undefined ? lastMv.fromRow : (lastMv.from && lastMv.from.row);
+      var fc = lastMv.fromCol !== undefined ? lastMv.fromCol : (lastMv.from && lastMv.from.col);
+      var tr = lastMv.toRow !== undefined ? lastMv.toRow : (lastMv.to && lastMv.to.row);
+      var tc = lastMv.toCol !== undefined ? lastMv.toCol : (lastMv.to && lastMv.to.col);
+      if (Number.isInteger(fr) && Number.isInteger(fc) && Number.isInteger(tr) && Number.isInteger(tc)) {
+        var fSc = toScreen(fr, fc);
+        var tSc = toScreen(tr, tc);
+        drawLastMoveSquare(margin + fSc.col * cs, margin + fSc.row * cs, false);
+        drawLastMoveSquare(margin + tSc.col * cs, margin + tSc.row * cs, true);
+      }
+    }
 
     // === Valid move indicators ===
     var legalMoves = state.legalMoves || [];
-    if (selRow >= 0 && selCol >= 0 && animState.type !== 'move') {
+    if (selRow >= 0 && selCol >= 0 && !_activeMove) {
       for (var mi = 0; mi < legalMoves.length; mi++) {
         var m = legalMoves[mi];
         if (m.fromRow === selRow && m.fromCol === selCol) {
-          var mx = margin + m.toCol * cs;
-          var my = margin + m.toRow * cs;
+          var msc = toScreen(m.toRow, m.toCol);
+          var mx = margin + msc.col * cs;
+          var my = margin + msc.row * cs;
           var targetPiece = state.board[m.toRow][m.toCol];
 
           if (targetPiece) {
@@ -265,46 +390,81 @@
       }
     }
 
+    var activeSpec = _activeMove || _pendingSelfMove;
+
+    // Captured pieces shrinking & fading out after the mover lands; drawn first so it fades underneath the mover
+    for (var cai = 0; cai < _capAnims.length; cai++) {
+      var ca = _capAnims[cai];
+      var cp = Math.max(0, Math.min(1, (ts - ca.start) / ca.dur));
+      if (cp >= 1) continue;
+      var ce = 1 - Math.pow(1 - cp, 2);
+      var caSc = toScreen(ca.row, ca.col);
+      drawPiece(margin + caSc.col * cs, margin + caSc.row * cs, ca.piece, ca.piece.side === 0, false, 1 - 0.65 * ce, 2.5, 0.9 * (1 - cp));
+    }
+
     // === Pieces ===
     for (var rr = 0; rr < ROWS; rr++) {
       for (var cc = 0; cc < COLS; cc++) {
         var piece = state.board[rr][cc];
         if (!piece) continue;
 
-        // Skip the piece being animated (drawn in overlay)
-        if (animState.type === 'pickup' && rr === animState.pickupRow && cc === animState.pickupCol) continue;
-        if (animState.type === 'move' && rr === animState.moveFromRow && cc === animState.moveFromCol) continue;
-        // Hide captured piece at destination during first half of move animation
-        if (animState.type === 'move' && animState.moveCaptured &&
-            rr === animState.moveToRow && cc === animState.moveToCol) {
-          if (animState.moveProgress < 0.55) continue;
-        }
+        if (_pickupAnim && rr === _pickupAnim.row && cc === _pickupAnim.col) continue;
+        if (activeSpec && ((rr === activeSpec.fromRow && cc === activeSpec.fromCol) ||
+            (rr === activeSpec.toRow && cc === activeSpec.toCol))) continue;
 
-        var px = margin + cc * cs, py = margin + rr * cs;
+        var psc = toScreen(rr, cc);
+        var px = margin + psc.col * cs, py = margin + psc.row * cs;
         var isRed = piece.side === 0;
-        var isSel = selRow === rr && selCol === cc && animState.type !== 'move';
-        drawPiece(px, py, piece, isRed, isSel, 1.0, 2.5);
+        var isSel = selRow === rr && selCol === cc && !_activeMove;
+        drawPiece(px, py, piece, isRed, isSel, isSel ? 1.08 : 1.0, isSel ? 8 : 2.5);
+      }
+    }
+
+    // Captured piece still waiting for mover to arrive
+    if (activeSpec && activeSpec.capture) {
+      var capSc = toScreen(activeSpec.capture.row, activeSpec.capture.col);
+      var capP = activeSpec.capture.piece;
+      drawPiece(margin + capSc.col * cs, margin + capSc.row * cs, capP, capP.side === 0, false, 1.0, 2.5);
+    }
+
+    // Last move one-shot pulse ring
+    if (_lastMovePulse) {
+      var lpElapsed = ts - _lastMovePulse.start;
+      if (lpElapsed >= 0 && lpElapsed < _lastMovePulse.dur) {
+        var lpP = lpElapsed / _lastMovePulse.dur;
+        var lpE = 1 - Math.pow(1 - lpP, 2);
+        var lpSc = toScreen(_lastMovePulse.row, _lastMovePulse.col);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(235, 185, 50, ' + (0.78 * (1 - lpP)).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(2, cs * 0.06) * (1 - 0.35 * lpP);
+        ctx.beginPath();
+        ctx.arc(margin + lpSc.col * cs, margin + lpSc.row * cs, cs * (0.42 + 0.22 * lpE), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
     }
 
     // === Animation overlay ===
-    if (animState.type === 'pickup') {
-      var pPiece = state.board[animState.pickupRow][animState.pickupCol];
+    if (_pickupAnim) {
+      var pPiece = state.board[_pickupAnim.row] && state.board[_pickupAnim.row][_pickupAnim.col];
       if (pPiece) {
-        var apx = margin + animState.pickupCol * cs;
-        var apy = margin + animState.pickupRow * cs;
-        drawPiece(apx, apy, pPiece, pPiece.side === 0, true,
-          animState.pickupScale, animState.pickupShadowOffset);
+        var pt = Math.max(0, Math.min(1, (ts - _pickupAnim.start) / _pickupAnim.dur));
+        var pe = 1 - Math.pow(1 - pt, 3);
+        var psc2 = toScreen(_pickupAnim.row, _pickupAnim.col);
+        drawPiece(margin + psc2.col * cs, margin + psc2.row * cs, pPiece, pPiece.side === 0, true,
+          1.0 + 0.08 * pe, 2.5 + 5.5 * pe);
       }
-    } else if (animState.type === 'move') {
-      var srcPiece = animState.movePiece;
+    } else if (_activeMove) {
+      var srcPiece = _activeMove.piece;
       if (srcPiece) {
-        var sx = margin + animState.moveFromCol * cs;
-        var sy = margin + animState.moveFromRow * cs;
-        var dx = margin + animState.moveToCol * cs;
-        var dy = margin + animState.moveToRow * cs;
-        var progress = animState.moveProgress;
-        // Slight arc path
+        var fromSc2 = toScreen(_activeMove.fromRow, _activeMove.fromCol);
+        var toSc2 = toScreen(_activeMove.toRow, _activeMove.toCol);
+        var sx = margin + fromSc2.col * cs;
+        var sy = margin + fromSc2.row * cs;
+        var dx = margin + toSc2.col * cs;
+        var dy = margin + toSc2.row * cs;
+        var rawP = Math.max(0, Math.min(1, (ts - _activeMove.start) / _activeMove.dur));
+        var progress = rawP < 0.5 ? 2 * rawP * rawP : 1 - Math.pow(-2 * rawP + 2, 2) / 2;
         var arcOffset = Math.sin(progress * Math.PI) * cs * 0.18;
         var cx = sx + (dx - sx) * progress;
         var cy = sy + (dy - sy) * progress - arcOffset;
@@ -312,29 +472,17 @@
         var mShadow = 4 + 3 * Math.sin(progress * Math.PI);
         drawPiece(cx, cy, srcPiece, srcPiece.side === 0, false, mScale, mShadow);
       }
+    } else if (_pendingSelfMove) {
+      var smSc = toScreen(_pendingSelfMove.toRow, _pendingSelfMove.toCol);
+      drawPiece(margin + smSc.col * cs, margin + smSc.row * cs, _pendingSelfMove.piece, _pendingSelfMove.piece.side === 0, false, 1.0, 2.5);
     }
 
     // === Check ring ===
     if (checkRing) {
-      var ringOn = window.drawCheckRing(ctx, { x: margin + checkRing.col * cs, y: margin + checkRing.row * cs, r: cs, start: checkRing.start }, now);
+      var crSc = toScreen(checkRing.row, checkRing.col);
+      var ringOn = window.drawCheckRing(ctx, { x: margin + crSc.col * cs, y: margin + crSc.row * cs, r: cs, start: checkRing.start }, ts);
       if (!ringOn) {
         checkRing = null;
-      } else if (!ringRaf && !animState.running && !(window.Motion && window.Motion.reduced())) {
-        // one loop at a time: render/resize/clicks also call drawFrame while the ring pulses
-        ringRaf = requestAnimationFrame(function(t) { ringRaf = null; drawFrame(t); });
-      }
-    }
-
-    // === Status bar ===
-    var sy = margin + boardH + cs * 0.5 + 20;
-    ctx.fillStyle = '#3a3028'; ctx.font = 'bold 16px system-ui,-apple-system,sans-serif'; ctx.textAlign = 'center';
-    var pi = parseInt(sessionStorage.getItem('playerIndex'));
-    if (state.winner == null) {
-      if (state.currentPlayer === pi) {
-        ctx.fillStyle = '#c8a45c'; ctx.fillText(_t('xq_status_your_turn'), W / 2, sy);
-      } else {
-        var cp = (window.gamePlayers || [])[state.currentPlayer];
-        ctx.fillText(_t('xq_status_opp_turn') + (cp ? cp.name : _t('xq_waiting')), W / 2, sy);
       }
     }
   }
@@ -346,32 +494,42 @@
       canvas = document.createElement('canvas');
       canvas.id = 'ccCanvas';
       canvas.style.cssText = 'width:100%;display:block;border-radius:16px;touch-action:manipulation;';
+      if (canvas.setAttribute) {
+        var _ccInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('chinesechess') : null;
+        var _ccLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+        var _ccCat = window.__LANG && window.__LANG[_ccLang] && window.__LANG[_ccLang].catalog && window.__LANG[_ccLang].catalog.chinesechess;
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (_ccInfo && _ccInfo.name) || (_ccCat && _ccCat.name) || (_ccLang === 'en' ? 'Chinese Chess' : '中国象棋'));
+      }
       container.appendChild(canvas);
       ctx = canvas.getContext('2d');
 
       // Reset state on init (e.g. game restart)
-      stopAnimLoop();
+      stopAllAnims();
       selRow = -1; selCol = -1;
+      _playerIndex = null;
       prevBoard = null;
+      _derivedLastMove = null;
+      _pendingSelfMove = null;
       prevMoveLen = null;
-      checkRing = null;
-      if (ringRaf) { cancelAnimationFrame(ringRaf); ringRaf = null; }
 
       var resize = function() {
         // 9×10 board: size from whichever of width/height runs out first; margin leaves room for edge pieces
         var fit = window.boardFit(container);
-        cs = Math.min((fit.w - 8) / (COLS - 1 + 1.1), (fit.h - 38) / (ROWS - 1 + 1.1), 100);
+        cs = Math.min((fit.w - 8) / (COLS - 1 + 1.1), (fit.h - 12) / (ROWS - 1 + 1.1), 100);
         cs = Math.max(cs, 24);
         margin = cs * 0.55 + 4;
         W = margin * 2 + cs * (COLS - 1);
         var dpr = window.devicePixelRatio || 1;
-        var H = margin * 2 + cs * (ROWS - 1) + 30;
+        var H = margin * 2 + cs * (ROWS - 1) + 4;
         canvas.width = W * dpr; canvas.height = H * dpr;
         canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.scale(dpr, dpr);
+        // Animations are stored as squares + start time, so they carry on at the new size
         if (window._ccState) {
-          var pi = parseInt(sessionStorage.getItem('playerIndex')) || 0;
-          window.gameRenderers.get('chinesechess').render(window._ccState, container, pi, window._ccState.winner);
+          if (window._ccState.board) prevBoard = cloneBoard(window._ccState.board);
+          prevMoveLen = (window._ccState.moveHistory || []).length;
+          drawFrame(nowMs());
         }
       };
       resize(); if (window._ccResize) window.removeEventListener('resize', window._ccResize); window._ccResize = resize; window.addEventListener('resize', resize);
@@ -380,13 +538,15 @@
         var rect = canvas.getBoundingClientRect();
         var x = (e.clientX - rect.left) * (W / rect.width);
         var y = (e.clientY - rect.top) * (W / rect.width);
-        var col = Math.round((x - margin) / cs);
-        var row = Math.round((y - margin) / cs);
-        if (col < 0 || col >= COLS || row < 0 || row >= ROWS) { selRow = -1; return; }
+        var sCol = Math.round((x - margin) / cs);
+        var sRow = Math.round((y - margin) / cs);
+        if (sCol < 0 || sCol >= COLS || sRow < 0 || sRow >= ROWS) { clearSelectionAndRedraw(); return; }
+        var bc = toBoard(sRow, sCol);
+        var row = bc.row, col = bc.col;
         var state = window._ccState;
-        var pi = parseInt(sessionStorage.getItem('playerIndex'));
+        var pi = currentPlayerIndex();
         if (!state || state.winner != null) return;
-        if (state.currentPlayer !== pi) { selRow = -1; return; }
+        if (state.currentPlayer !== pi) { clearSelectionAndRedraw(); return; }
 
         if (selRow >= 0 && selCol >= 0) {
           // A piece is already selected
@@ -396,12 +556,13 @@
           if (clickedPiece && clickedPiece.side === pi) {
             stopAnimLoop();
             selRow = row; selCol = col;
-            animState.type = 'pickup';
-            animState.pickupRow = row;
-            animState.pickupCol = col;
-            animState.pickupScale = 1.0;
-            animState.pickupShadowOffset = 2.5;
-            startAnimLoop();
+            if (!isReduced()) {
+              _pickupAnim = { row: row, col: col, start: nowMs(), dur: PICKUP_DUR };
+              drawFrame(_pickupAnim.start);
+              ensureTick();
+            } else {
+              drawFrame(nowMs());
+            }
             return;
           }
 
@@ -416,40 +577,48 @@
             }
           }
           if (!isValid) {
-            selRow = -1; selCol = -1;
+            clearSelectionAndRedraw();
             return;
           }
 
           // Valid move: start move animation then send
+          var movingPiece = state.board[selRow][selCol];
           var captured = state.board[row][col];
-          stopAnimLoop();
-          animState.type = 'move';
-          animState.moveFromRow = selRow; animState.moveFromCol = selCol;
-          animState.moveToRow = row; animState.moveToCol = col;
-          animState.movePiece = { type: state.board[selRow][selCol].type, side: state.board[selRow][selCol].side };
-          animState.moveCaptured = captured ? { type: captured.type, side: captured.side } : null;
-          animState.moveProgress = 0;
-          startAnimLoop();
+          var fromRow = selRow, fromCol = selCol;
+          selRow = -1; selCol = -1;
+          if (!isReduced() && movingPiece) {
+            stopAnimLoop();
+            var mCopy = { type: movingPiece.type, side: movingPiece.side };
+            var cap = captured ? { row: row, col: col, piece: { type: captured.type, side: captured.side } } : null;
+            var tsMove = nowMs();
+            _activeMove = { fromRow: fromRow, fromCol: fromCol, toRow: row, toCol: col, piece: mCopy, capture: cap, start: tsMove, dur: MOVE_DUR };
+            _pendingSelfMove = { fromRow: fromRow, fromCol: fromCol, toRow: row, toCol: col, piece: mCopy, capture: cap, expectedLen: (state.moveHistory || []).length + 1 };
+            dropIfRefused(_pendingSelfMove);
+            drawFrame(tsMove);
+            ensureTick();
+          } else {
+            drawFrame(nowMs());
+          }
 
           window.makeGameMove({
-            from: { row: selRow, col: selCol },
+            from: { row: fromRow, col: fromCol },
             to: { row: row, col: col }
           });
-          // selRow/selCol cleared after animation completes in animTick
         } else {
           // No piece selected: try to select one
           var piece = state.board[row][col];
           if (piece && piece.side === pi) {
             stopAnimLoop();
             selRow = row; selCol = col;
-            animState.type = 'pickup';
-            animState.pickupRow = row;
-            animState.pickupCol = col;
-            animState.pickupScale = 1.0;
-            animState.pickupShadowOffset = 2.5;
-            startAnimLoop();
+            if (!isReduced()) {
+              _pickupAnim = { row: row, col: col, start: nowMs(), dur: PICKUP_DUR };
+              drawFrame(_pickupAnim.start);
+              ensureTick();
+            } else {
+              drawFrame(nowMs());
+            }
           } else {
-            selRow = -1; selCol = -1;
+            clearSelectionAndRedraw();
           }
         }
       });
@@ -457,52 +626,76 @@
 
     render: function(state, container, playerIndex, winner) {
       window._ccState = state;
+      _playerIndex = playerIndex;
       if (!canvas || !state || !state.board) return;
 
-      // Detect opponent's move (piece moved without our animation trigger)
       var mh = state.moveHistory || [];
-      if (prevMoveLen === null || mh.length < prevMoveLen) {
-        prevMoveLen = mh.length;
-      } else if (mh.length > prevMoveLen) {
-        prevMoveLen = mh.length;
-        var lastMv = mh[mh.length - 1];
-        if (state.winner == null && lastMv && lastMv.check) {
-          var checkedSide = state.currentPlayer;
-          var cpObj = (window.gamePlayers || [])[checkedSide];
-          var who = checkedSide === playerIndex ? _t('mp_you') : (cpObj ? cpObj.name : _t('xq_waiting'));
-          if (window.Motion && window.Motion.announce) {
-            window.Motion.announce(_t('xq_check'), { icon: PIECE_NAMES.K[checkedSide], sub: _tf('xq_in_check', who), tone: 'warn' });
-          }
+      var ts = nowMs();
+      var reduced = isReduced();
+      var isFirst = prevMoveLen === null || !prevBoard;
+      var isUndoOrReset = !isFirst && (mh.length < prevMoveLen || (mh.length === 0 && prevMoveLen > 0));
+      var isJump = !isFirst && (mh.length - prevMoveLen > 1);
+      var isSingleMove = !isFirst && mh.length === prevMoveLen + 1;
+      var lastMv = mh.length > 0 ? mh[mh.length - 1] : null;
+
+      if (isUndoOrReset || isJump) _derivedLastMove = null;
+
+      if (isSingleMove && state.winner == null && lastMv && lastMv.check) {
+        var checkedSide = state.currentPlayer;
+        var cpObj = (window.gamePlayers || [])[checkedSide];
+        var who = checkedSide === playerIndex ? _t('mp_you') : (cpObj ? cpObj.name : _t('xq_waiting'));
+        if (window.Motion && window.Motion.announce) {
+          window.Motion.announce(_t('xq_check'), { icon: PIECE_NAMES.K[checkedSide], sub: _tf('xq_in_check', who), tone: 'warn' });
+        }
+        if (!reduced) {
           var king = window.findKingCell(state.board, checkedSide);
-          if (king) checkRing = { row: king.row, col: king.col, start: performance.now() };
+          if (king) checkRing = { row: king.row, col: king.col, start: ts };
         }
       }
 
-      if (!animState.running && prevBoard && selRow === -1 && selCol === -1) {
-        var move = detectMove(prevBoard, state.board);
-        if (move) {
+      var confirmedSelf = false;
+      if (_pendingSelfMove && isSingleMove && mh.length === _pendingSelfMove.expectedLen && lastMv) {
+        var lfr = lastMv.fromRow !== undefined ? lastMv.fromRow : (lastMv.from && lastMv.from.row);
+        var lfc = lastMv.fromCol !== undefined ? lastMv.fromCol : (lastMv.from && lastMv.from.col);
+        var ltr = lastMv.toRow !== undefined ? lastMv.toRow : (lastMv.to && lastMv.to.row);
+        var ltc = lastMv.toCol !== undefined ? lastMv.toCol : (lastMv.to && lastMv.to.col);
+        if (lfr === _pendingSelfMove.fromRow && lfc === _pendingSelfMove.fromCol &&
+            ltr === _pendingSelfMove.toRow && ltc === _pendingSelfMove.toCol) {
+          confirmedSelf = true;
+          _pendingSelfMove = null;
+        }
+      }
+
+      if (reduced || isFirst || isUndoOrReset || isJump) {
+        _pendingSelfMove = null;
+        if (reduced || isUndoOrReset || isJump) stopAllAnims();
+      } else if (confirmedSelf) {
+        // Optimistic move animation is already running for this move
+      } else if (isSingleMove) {
+        _pendingSelfMove = null;
+        var spec = buildMoveSpec(prevBoard, state.board, lastMv);
+        if (spec) {
           stopAnimLoop();
-          animState.type = 'move';
-          animState.moveFromRow = move.fromRow;
-          animState.moveFromCol = move.fromCol;
-          animState.moveToRow = move.toRow;
-          animState.moveToCol = move.toCol;
-          animState.movePiece = state.board[move.toRow][move.toCol];
-          animState.moveCaptured = move.captured;
-          animState.moveProgress = 0;
-          startAnimLoop();
+          _derivedLastMove = { fromRow: spec.fromRow, fromCol: spec.fromCol, toRow: spec.toRow, toCol: spec.toCol };
+          _activeMove = {
+            fromRow: spec.fromRow, fromCol: spec.fromCol,
+            toRow: spec.toRow, toCol: spec.toCol,
+            piece: spec.piece,
+            capture: spec.capture,
+            start: ts,
+            dur: MOVE_DUR,
+          };
         }
+      } else if (!boardsEqual(prevBoard, state.board)) {
+        _pendingSelfMove = null;
+        stopAllAnims();
       }
 
-      // Save current board for next comparison
+      prevMoveLen = mh.length;
       prevBoard = cloneBoard(state.board);
 
-      // If animation is running, drawFrame handles it
-      if (animState.running) return;
-
-      var dpr = window.devicePixelRatio || 1;
-      ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      drawFrame(null);
+      drawFrame(ts);
+      if (!reduced) ensureTick();
     }
   });
 

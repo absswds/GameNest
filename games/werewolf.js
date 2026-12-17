@@ -465,8 +465,11 @@ exports.setCurrentActor = () => {};
 
 // ---------- hidden information ----------
 exports.playerView = (s, idx) => {
+  if (!s || typeof s !== 'object') return { msLeft: 0 };
   const v = JSON.parse(JSON.stringify(s));
   delete v.chatAt;
+  const dl = v.winner === null && v.phase !== 'waiting' && v.deadline ? v.deadline : 0;
+  v.msLeft = dl ? Math.max(0, dl - Date.now()) : 0;
   if (!Array.isArray(s.roles) || !s.roles.length) return v;
   const over = s.winner !== null;
   const mine = s.roles[idx];

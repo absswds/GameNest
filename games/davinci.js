@@ -23,52 +23,29 @@ function createTilePool() {
   return pool;
 }
 
-function sortTiles(tiles) {
-  tiles.sort((a, b) => {
-    // Jokers go to the end
-    if (a.wild && !b.wild) return 1;
-    if (!a.wild && b.wild) return -1;
-    if (a.wild && b.wild) return 0;
-    // Sort by number first, same number: black left, white right
-    if (a.num !== b.num) return a.num - b.num;
-    if (a.color === 'black' && b.color === 'white') return -1;
-    if (a.color === 'white' && b.color === 'black') return 1;
-    return 0;
-  });
+function compareTiles(a, b) {
+  // Jokers go to the end
+  if (a.wild && !b.wild) return 1;
+  if (!a.wild && b.wild) return -1;
+  if (a.wild && b.wild) return 0;
+  // Sort by number first, same number: black left, white right
+  if (a.num !== b.num) return a.num - b.num;
+  if (a.color === 'black' && b.color === 'white') return -1;
+  if (a.color === 'white' && b.color === 'black') return 1;
+  return 0;
 }
 
-// Sort tiles/revealed in lockstep while keeping `locked` tiles (placed jokers)
-// fixed at their current positions. Only the movable tiles are re-sorted.
-function sortTilesLocked(tiles, revealed) {
-  const lockedSlots = {};   // index -> { tile, rev }
-  const movable = [];       // { tile, rev }
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i].locked) {
-      lockedSlots[i] = { tile: tiles[i], rev: revealed[i] };
-    } else {
-      movable.push({ tile: tiles[i], rev: revealed[i] });
-    }
-  }
-  movable.sort((a, b) => {
-    if (a.tile.wild && !b.tile.wild) return 1;
-    if (!a.tile.wild && b.tile.wild) return -1;
-    if (a.tile.wild && b.tile.wild) return 0;
-    if (a.tile.num !== b.tile.num) return a.tile.num - b.tile.num;
-    if (a.tile.color === 'black' && b.tile.color === 'white') return -1;
-    if (a.tile.color === 'white' && b.tile.color === 'black') return 1;
-    return 0;
-  });
-  let mi = 0;
-  for (let i = 0; i < tiles.length; i++) {
-    if (lockedSlots[i]) {
-      tiles[i] = lockedSlots[i].tile;
-      revealed[i] = lockedSlots[i].rev;
-    } else {
-      tiles[i] = movable[mi].tile;
-      revealed[i] = movable[mi].rev;
-      mi++;
-    }
-  }
+function sortTiles(tiles) {
+  tiles.sort(compareTiles);
+}
+
+// Put a drawn number tile into a row, face down: right before the first number tile that
+// should come after it. Nothing else moves, so a placed joker keeps its left neighbour.
+function insertTile(tiles, revealed, tile) {
+  let at = tiles.findIndex(t => !t.wild && compareTiles(tile, t) < 0);
+  if (at < 0) at = tiles.length;
+  tiles.splice(at, 0, tile);
+  revealed.splice(at, 0, false);
 }
 
 exports.createState = () => ({
@@ -263,9 +240,7 @@ exports.handleMove = (data, state, playerIndex) => {
       if (state.drawnTile) {
         const tiles = state.tiles[playerIndex];
         const rev = state.numRevealed[playerIndex];
-        tiles.push(state.drawnTile);
-        rev.push(false);
-        sortTilesLocked(tiles, rev);
+        insertTile(tiles, rev, state.drawnTile);
         state.drawnTile = null;
       }
       state.lastGuessResult = null;
@@ -313,9 +288,7 @@ exports.handleMove = (data, state, playerIndex) => {
       if (state.drawnTile) {
         const tiles = state.tiles[playerIndex];
         const rev = state.numRevealed[playerIndex];
-        tiles.push(state.drawnTile);
-        rev.push(false);
-        sortTilesLocked(tiles, rev);
+        insertTile(tiles, rev, state.drawnTile);
         state.drawnTile = null;
       }
       state.currentPlayer = nextActive(state, playerIndex);
@@ -327,12 +300,12 @@ exports.handleMove = (data, state, playerIndex) => {
       const pTiles = state.tiles[playerIndex];
       const pRev = state.numRevealed[playerIndex];
       if (state.drawnTile) {
-        pTiles.push(state.drawnTile);
-        pRev.push(false);  // drawn tile stays hidden
-        sortTilesLocked(pTiles, pRev);
+        insertTile(pTiles, pRev, state.drawnTile);
         state.drawnTile = null;
       }
       state.lastGuessResult = { correct: false, guesser: playerIndex, targetPlayer, tileIndex, guessNum: typeof guessNum === 'number' ? guessNum : null, guessJoker: !!guessJoker, tile };
+      // Everyone heard the wrong number: it stays with the tile wherever the row grows
+      tile.ruledOut = (tile.ruledOut || []).concat(guessJoker ? 'joker' : guessNum);
       // Enter penalty phase: guesser reveals one of their own tiles
       state.phase = 'penalty';
       state.penaltyPlayer = playerIndex;
@@ -353,9 +326,11 @@ exports.playerView = function playerView(state, playerIndex) {
       // Hidden tiles expose only their color: id, wild and locked would give the number or joker away.
       return tiles.map((t, j) => state.numRevealed[i][j]
         ? { color: t.color, wild: t.wild, num: t.num, numRevealed: true, id: t.id, locked: t.locked }
-        : { color: t.color, num: null, numRevealed: false });
+        : { color: t.color, num: null, numRevealed: false, ruledOut: t.ruledOut });
     }),
     pool: blank(state.pool),
+    // Only whose turn it is to place: the full queue would tell everyone who holds which joker
+    initJokerQueue: (state.initJokerQueue || []).slice(0, 1).map(q => (q.playerIdx === playerIndex ? q : { playerIdx: q.playerIdx })),
     // drawnTile is private: only the current player may see it
     drawnTile: (state.currentPlayer === playerIndex) ? state.drawnTile : null,
     guessCount: state.guessCount,

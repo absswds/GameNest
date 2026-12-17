@@ -2,12 +2,15 @@
 // Iterative-deepening negamax with alpha-beta, PVS, TT, killer/history heuristics, and quiescence search
 
 const Chess = require('../games/vendor/chessjs').Chess;
+const repetitionKey = require('../games/chess').posKey;
 const { botName } = require('./lib/bot-name');
-const { getDepth, getDifficulty, pickFor } = require('./lib/difficulty');
+const { getDepth, getDifficulty, isNightmare, pickFor } = require('./lib/difficulty');
+const { chooseMove: chooseNightmareMove } = require('./lib/chess-engine');
 
 const files = 'abcdefgh';
 
 exports.name = 'chess';
+exports.nightmare = true;
 
 const PIECE_VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
 const MATE = 100000;
@@ -174,6 +177,8 @@ var killers = [];
 var history = {};
 var searchNodes = 0;
 var searchMaxNodes = 0;
+var searchDeadline = Infinity;
+var MAX_MS = 1500; // only slow phones get here: the search keeps the last finished depth
 var searchAborted = false;
 
 function resetHeuristics() {
@@ -228,7 +233,7 @@ function sortByOrder(arr) {
 }
 
 function quiesce(c, alpha, beta, qDepth, ply) {
-  if (searchNodes >= searchMaxNodes) {
+  if (searchNodes >= searchMaxNodes || performance.now() > searchDeadline) {
     searchAborted = true;
     return evaluate(c);
   }
@@ -298,7 +303,7 @@ function negamax(c, depth, alpha, beta, ply) {
   if (depth <= 0) {
     return quiesce(c, alpha, beta, MAX_Q_DEPTH, ply);
   }
-  if (searchNodes >= searchMaxNodes) {
+  if (searchNodes >= searchMaxNodes || performance.now() > searchDeadline) {
     searchAborted = true;
     return evaluate(c);
   }
@@ -399,6 +404,20 @@ exports.createBot = (playerIndex) => ({
     var moves = c.moves({ verbose: true });
     if (moves.length === 0) return null;
 
+    if (isNightmare(state)) {
+      var nm = chooseNightmareMove(state);
+      if (nm && nm.from && nm.to) {
+        var fromSq = files[nm.from.col] + (8 - nm.from.row);
+        var toSq = files[nm.to.col] + (8 - nm.to.row);
+        var promo = nm.promote ? nm.promote.toLowerCase() : undefined;
+        if (moves.some(function (m) {
+          return m.from === fromSq && m.to === toSq && (m.promotion || undefined) === promo;
+        })) {
+          return nm;
+        }
+      }
+    }
+
     var bestMove = null;
 
     // Forced fast path 1: single legal move -> return immediately
@@ -425,6 +444,7 @@ exports.createBot = (playerIndex) => ({
         var maxNodes = getNodes(state, NODES);
         searchNodes = 0;
         searchMaxNodes = maxNodes;
+        searchDeadline = performance.now() + MAX_MS;
         searchAborted = false;
 
         var orderedMoves = moves.slice();
@@ -455,7 +475,7 @@ exports.createBot = (playerIndex) => ({
             var rm = orderedMoves[r];
             c.move(rm);
 
-            var repKey = positions ? posKey(c.fen()) : null;
+            var repKey = positions ? repetitionKey(c) : null;
             var repCount = (repKey && positions[repKey]) || 0;
 
             var val;

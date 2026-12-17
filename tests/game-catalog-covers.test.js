@@ -39,3 +39,12 @@ test('every configured cover file exists on disk', () => {
 
   assert.deepEqual(missingFiles, []);
 });
+
+test('every cover has a small version for the lobby cards (scripts/make-cover-thumbs.py)', () => {
+  const catalog = Array.from(loadCatalog());
+  const missing = catalog
+    .map((game) => game.cover.replace('/game-covers/', '/game-covers/s/'))
+    .filter((cover) => !fs.existsSync(path.join(__dirname, '..', 'public', ...cover.split('/').filter(Boolean))));
+
+  assert.deepEqual(missing, []);
+});

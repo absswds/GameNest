@@ -3,7 +3,10 @@
 (function () {
   window.gameRenderers = window.gameRenderers || new Map();
 
-  var EMOJIS = ['🐑', '🍉', '🥕', '🌽', '🍅', '🍆', '🌶️', '🧅', '🥔', '🍄', '🌰', '🌻', '🍇', '🥦'];
+  var ICONS = ['sheep', 'watermelon', 'carrot', 'corn', 'tomato', 'eggplant', 'chili', 'onion', 'potato', 'mushroom', 'chestnut', 'sunflower', 'grapes', 'broccoli'];
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
+  function drawPattern(pat, x, y, size) { if (window.GameIcons) window.GameIcons.draw(ctx, ICONS[pat % ICONS.length], x, y, size); }
   // 高对比牌面：不能再使用接近白色的色块，否则 Windows emoji 会像半透明。
   var EMOJI_BG = ['#ffd6d2', '#ffe39b', '#ffd0a8', '#c9f0a8', '#ffc9c9', '#ddcbff', '#ffd0b5', '#ffe3a8', '#f8c6bd', '#ffc9d7', '#e8d19b', '#fff0a8', '#e4c6ff', '#bfeecb'];
 
@@ -154,9 +157,9 @@
       ctx.fillStyle = '#e6d8b8';
       roundRect(x + pad, y + pad, s - 2 * pad, s - 2 * pad, s * 0.18); ctx.fill();
       ctx.strokeStyle = '#c9b78a'; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.fillStyle = '#bfa878'; ctx.font = Math.floor(s * 0.4) + 'px serif';
+      ctx.fillStyle = '#bfa878'; ctx.font = '800 ' + Math.floor(s * 0.5) + 'px "Nunito", sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('❔', x + s / 2, y + s / 2);
+      ctx.fillText('?', x + s / 2, y + s / 2);
     } else {
       // 被遮挡只代表暂时不能点，不应该把牌面画成半透明灰块。
       ctx.fillStyle = EMOJI_BG[pat % EMOJI_BG.length] || '#fff';
@@ -166,15 +169,7 @@
       roundRect(x + pad, y + s - pad - s * 0.1, s - 2 * pad, s * 0.1, s * 0.06); ctx.fill();
       ctx.strokeStyle = blocked ? '#88998a' : '#8b6d45'; ctx.lineWidth = 2;
       roundRect(x + pad, y + pad, s - 2 * pad, s - 2 * pad, s * 0.18); ctx.stroke();
-      ctx.save();
-      if (blocked) ctx.globalAlpha = 1;
-      // 使用原生 Emoji，但以白色圆底和阴影与浅色牌面分离。
-      ctx.fillStyle = 'rgba(255,255,255,.96)'; ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s * .31, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowColor = 'rgba(57,42,23,.34)'; ctx.shadowBlur = 2; ctx.shadowOffsetY = 1;
-      ctx.font = Math.floor(s * 0.62) + 'px "Segoe UI Emoji", sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(EMOJIS[pat % EMOJIS.length], x + s / 2, y + s / 2);
-      ctx.restore();
+      drawPattern(pat, x + s / 2, y + s * 0.47, s * 0.68);
       if (blocked) {
         ctx.fillStyle = 'rgba(40,44,40,0.035)';
         roundRect(x + pad, y + pad, s - 2 * pad, s - 2 * pad, s * 0.18); ctx.fill();
@@ -197,9 +192,7 @@
       if (cell) {
         ctx.fillStyle = EMOJI_BG[cell.pattern % EMOJI_BG.length] || '#fff';
         roundRect(cx + 3, slotY + 3, slotCS - 6, slotCS - 6, 8); ctx.fill();
-        ctx.font = Math.floor(slotCS * 0.55) + 'px serif';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(EMOJIS[cell.pattern % EMOJIS.length], cx + slotCS / 2, slotY + slotCS / 2);
+        drawPattern(cell.pattern, cx + slotCS / 2, slotY + slotCS / 2, slotCS * 0.66);
       }
     }
     // 合并闪光
@@ -226,9 +219,7 @@
       ctx.fillStyle = EMOJI_BG[f.pattern % EMOJI_BG.length] || '#fff';
       roundRect(x, y, s, s, s * 0.18); ctx.fill();
       ctx.strokeStyle = '#e3d9c2'; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.font = Math.floor(s * 0.55) + 'px serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(EMOJIS[f.pattern % EMOJIS.length], x + s / 2, y + s / 2);
+      drawPattern(f.pattern, x + s / 2, y + s / 2, s * 0.66);
     });
   }
 
@@ -332,7 +323,7 @@
       var b = document.createElement('button');
       b.className = 'btn';
       b.style.cssText = 'font-size:13px;padding:6px 12px;' + (pw.n <= 0 ? 'opacity:.4;' : '');
-      b.textContent = pw.label + ' ×' + pw.n;
+      b.innerHTML = art(pw.label) + ' ×' + pw.n;
       b.disabled = pw.n <= 0 || p.eliminated || winnerIdx !== null;
       b.onclick = function () { if (pw.n > 0) wsSend({ type: pw.k }); };
       panel.appendChild(b);
@@ -348,6 +339,7 @@
       var lvT = state.layout.filter(function (t) { return t.level === op.level; });
       var remain = lvT.filter(function (t) { return !op.removed[t.id]; }).length;
       var chip = document.createElement('div');
+      chip.className = 'st-chip';
       chip.style.cssText = 'padding:4px 10px;border-radius:12px;font-size:12px;background:#fff;border:1px solid var(--border);' + (op.eliminated ? 'opacity:.45;text-decoration:line-through;' : '');
       var nm = (window._players && window._players[i]) ? window._players[i].name : _t('st_player') + (i + 1);
       chip.textContent = nm + _t('st_colon') + _tf('st_opponent_info', op.level, remain) + (op.eliminated ? _t('st_burst_slot') : _tf('st_slot_count', op.slot.length));
@@ -380,7 +372,7 @@
     var cells = '';
     for (var i = 0; i < size; i++) {
       var c = p.slot[i];
-      cells += '<span class="st-cell" style="' + (c ? 'background:' + EMOJI_BG[c.pattern % EMOJI_BG.length] : '') + '">' + (c ? EMOJIS[c.pattern % EMOJIS.length] : '') + '</span>';
+      cells += '<span class="st-cell" style="' + (c ? 'background:' + EMOJI_BG[c.pattern % EMOJI_BG.length] : '') + '">' + (c ? gi(ICONS[c.pattern % ICONS.length]) : '') + '</span>';
     }
     var warn = !p.eliminated && fill >= size - 2;
     var pw = p.powers || {};
@@ -393,9 +385,9 @@
         '<div class="st-cells">' + cells + '</div>' +
         (warn ? '<div class="st-warnmsg">' + _t('st_side_slot_warn') + '</div>' : '') + '</div>' +
       '<div class="st-card"><div class="st-label">' + _t('st_side_tools') + '</div>' +
-        '<div class="st-tool"><span>' + _t('st_undo') + '</span><b>×' + (pw.undo || 0) + '</b></div>' +
-        '<div class="st-tool"><span>' + _t('st_shuffle') + '</span><b>×' + (pw.shuffle || 0) + '</b></div>' +
-        '<div class="st-tool"><span>' + _t('st_pop3') + '</span><b>×' + (pw.pop3 || 0) + '</b></div></div>';
+        '<div class="st-tool"><span>' + art(_t('st_undo')) + '</span><b>×' + (pw.undo || 0) + '</b></div>' +
+        '<div class="st-tool"><span>' + art(_t('st_shuffle')) + '</span><b>×' + (pw.shuffle || 0) + '</b></div>' +
+        '<div class="st-tool"><span>' + art(_t('st_pop3')) + '</span><b>×' + (pw.pop3 || 0) + '</b></div></div>';
 
     var rows = [];
     for (var k = 0; k < state._playerCount; k++) rows.push(k);
@@ -407,7 +399,7 @@
     var race = rows.map(function (k, n) {
       var q = state.players[k], pc = Math.round(progressOf(q) * 100);
       return '<div class="st-row' + (k === playerIndex ? ' me' : '') + (q.eliminated ? ' out' : '') + '">' +
-        '<span class="st-no">' + (winnerIdx === k ? '🏆' : n + 1) + '</span>' +
+        '<span class="st-no">' + (winnerIdx === k ? gi('trophy') : n + 1) + '</span>' +
         '<span class="st-who">' + esc(pname(k)) + (q.eliminated ? '<em>' + _t('st_side_out') + '</em>' : '') + '</span>' +
         '<b>' + pc + '%</b><i style="width:' + pc + '%"></i></div>';
     }).join('');
@@ -458,6 +450,9 @@
     '.st-wrap.sideways .st-tips{display:none}',
     '.st-wrap.sideways #sheep-panel{margin-top:4px !important;gap:6px !important}',
     '.st-wrap.sideways #sheep-panel .btn{min-height:36px;height:36px;padding:0 10px !important;font-size:12px !important}',
+    ':root[data-theme="dark"] .st-chip{background:var(--surface) !important}',
+    ':root[data-theme="dark"] .st-card.warn{background:rgba(231,76,60,.16)}',
+    ':root[data-theme="dark"] .st-big{color:#7fd39b}',
   ].join('\n');
 
   // ---------- 渲染入口 ----------

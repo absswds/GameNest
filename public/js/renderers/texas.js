@@ -1,11 +1,14 @@
 // public/js/renderers/texas.js
 (function() {
+  function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
+  function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+
   var EASE_OUT = 'cubic-bezier(0.23,1,0.32,1)';
   var EASE_INOUT = 'cubic-bezier(0.77,0,0.175,1)';
   var EASE_POP = 'cubic-bezier(0.34,1.56,0.64,1)';
 
-  var _lastHoleKey = '';
-  var _lastCommunityCount = 0;
+  var _lastHoleKey = null;
+  var _lastCommunityCount = null;
   var _prevAllIn = null, _prevHandNo = null;
   var _raiseSlider = null;
   var _fsRaiseSlider = null;
@@ -21,6 +24,7 @@
   var _lastSelf = 0;
   var _lastWinner = null;
   var _container = null;
+  var _wasConnected = false;
   var _lastSeatCount = 0;
   var _lastSelfIdx = -1;
   var _lastActionSig = '';
@@ -117,6 +121,7 @@
     'body.gn-fs #txFsMyCards .tx-fs-card-wrap .pc-card.tx-win-card{transform:translateY(-6px) scale(1.05);}',
     'body.gn-fs #txFsFx{position:absolute;inset:0;pointer-events:none;z-index:12;overflow:hidden;}',
     'body.gn-fs .tx-fs-fly-chips{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;flex-direction:column-reverse;align-items:center;pointer-events:none;}',
+    '.tx-fly-chip{position:fixed;left:0;top:0;width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f6d27e,#c8a45c);border:2px dashed #fffdf8;box-shadow:0 2px 6px rgba(0,0,0,0.4);pointer-events:none;z-index:920;}',
     'body.gn-fs #txFsRight{position:relative;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:8px;padding:10px 8px;background:linear-gradient(90deg,rgba(10,16,13,0) 0%,rgba(10,16,13,0.72) 18%,rgba(10,16,13,0.90) 100%);z-index:8;min-width:0;}',
     'body.gn-fs #txFsTurnNote{margin-bottom:auto;padding:8px;border-radius:12px;background:rgba(255,253,248,0.08);border:1px solid rgba(255,253,248,0.12);font-size:12px;font-weight:700;text-align:center;color:rgba(255,253,248,0.82);line-height:1.3;}',
     'body.gn-fs #txFsTurnNote.is-mine{background:rgba(200,164,92,0.18);border-color:rgba(244,204,98,0.45);color:#f4cc62;}',
@@ -175,6 +180,11 @@
   function isReduced() {
     if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function setAvatar(el, av, cls, who) {
+    if (window.AvatarUI) window.AvatarUI.set(el, av, cls, who);
+    else if (el && el.textContent !== av) el.textContent = av;
   }
 
   function escHtml(str) {
@@ -275,8 +285,12 @@
       return;
     }
     var start = performance.now();
-    var dur = duration || 600;
+    var dur = duration || 360;
     function step(now) {
+      if (_wasConnected && (!_container || !_container.isConnected)) {
+        delete _numTweens[key];
+        return;
+      }
       var t = Math.min((now - start) / dur, 1);
       var eased = 1 - Math.pow(1 - t, 3);
       el.textContent = String(Math.round(from + (to - from) * eased));
@@ -288,6 +302,28 @@
       }
     }
     _numTweens[key] = requestAnimationFrame(step);
+  }
+
+  function flyWrapChip(fromEl, toEl, duration) {
+    if (!fromEl || !toEl || typeof fromEl.animate !== 'function' || isReduced()) return;
+    var host = document.body || _container;
+    if (!host) return;
+    var chip = document.createElement('div');
+    chip.className = 'tx-fly-chip';
+    host.appendChild(chip);
+    var fr = typeof fromEl.getBoundingClientRect === 'function' ? fromEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    var tr = typeof toEl.getBoundingClientRect === 'function' ? toEl.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    var fx = fr.left + (fr.width || 0) / 2;
+    var fy = fr.top + (fr.height || 0) / 2;
+    var tx = tr.left + (tr.width || 0) / 2;
+    var ty = tr.top + (tr.height || 0) / 2;
+    var anim = chip.animate([
+      { transform: 'translate(' + fx + 'px,' + fy + 'px) translate(-50%,-50%) scale(0.9)', opacity: 0.95 },
+      { transform: 'translate(' + tx + 'px,' + ty + 'px) translate(-50%,-50%) scale(1)', opacity: 1 }
+    ], { duration: duration || 300, easing: EASE_OUT, fill: 'both' });
+    var done = function() { if (chip.parentNode) chip.remove(); };
+    anim.onfinish = done;
+    anim.oncancel = done;
   }
 
   function buildChipPileHtml(amount) {
@@ -788,7 +824,7 @@
       seatEl.classList.toggle('is-winner', isWinner);
 
       var avEl = document.getElementById('txFsAvatar' + i);
-      if (avEl) avEl.textContent = meta.avatar || meta.initial;
+      if (avEl) setAvatar(avEl, meta.avatar || meta.initial, 'fill', { index: i, name: meta.name });
       var nmEl = document.getElementById('txFsName' + i);
       if (nmEl) nmEl.textContent = i === selfIdx ? (meta.name + ' (' + _t('you') + ')') : meta.name;
 
@@ -796,7 +832,7 @@
       var targetChips = chips[i] || 0;
       if (chipsEl) {
         if (!skipAnim && prevSnap && s.handNumber === prevSnap.handNumber && targetChips !== (prevSnap.chips[i] || 0)) {
-          rollNumber('chips_' + i, chipsEl, prevSnap.chips[i] || 0, targetChips, 600);
+          rollNumber('chips_' + i, chipsEl, prevSnap.chips[i] || 0, targetChips, 360);
         } else if (!_numTweens['chips_' + i]) {
           chipsEl.textContent = String(targetChips);
         }
@@ -932,7 +968,7 @@
     var potValEl = document.getElementById('txFsPotVal');
     if (potValEl) {
       if (!skipAnim && prevSnap && dispPot !== prevSnap.displayPot) {
-        rollNumber('pot', potValEl, prevSnap.displayPot, dispPot, 600);
+        rollNumber('pot', potValEl, prevSnap.displayPot, dispPot, 360);
       } else if (!_numTweens.pot) {
         potValEl.textContent = String(dispPot);
       }
@@ -1043,14 +1079,14 @@
         }
       }
 
-      // 5. Winner: pot chips slide to winner (400ms ease-in-out)
+      // 5. Winner: pot chips slide to winner (340ms ease-in-out)
       if (winner != null && prevSnap.winner == null && _fsGeometry) {
         var winList = (s.showdownWinners && s.showdownWinners.length) ? s.showdownWinners : [winner];
         var winDelay = sweptAnyBet ? 180 : 0;
         for (var wl = 0; wl < winList.length; wl++) {
           var wSeat = winList[wl];
           if (_fsGeometry.seatPos[wSeat]) {
-            spawnFlyingChips(_fsGeometry.potPos, _fsGeometry.seatPos[wSeat], Math.max(20, prevSnap.displayPot || 40), 400, winDelay, EASE_INOUT);
+            spawnFlyingChips(_fsGeometry.potPos, _fsGeometry.seatPos[wSeat], Math.max(20, prevSnap.displayPot || 40), 340, winDelay, EASE_INOUT);
             var wCard = document.querySelector('#txFsSeat' + wSeat + ' .tx-fs-seat-card');
             if (wCard && typeof wCard.animate === 'function' && !isReduced()) {
               wCard.animate([
@@ -1099,8 +1135,8 @@
       if (typeof window.injectStylesOnce === 'function') {
         window.injectStylesOnce('txFsStyles', STYLES);
       }
-      _lastHoleKey = '';
-      _lastCommunityCount = 0;
+      _lastHoleKey = null;
+      _lastCommunityCount = null;
       _prevAllIn = null;
       _prevHandNo = null;
       _raiseSlider = null;
@@ -1113,12 +1149,16 @@
       _lastState = null;
       _lastWinner = null;
       _container = container;
+      _wasConnected = !!(container && container.isConnected);
       _lastSeatCount = 0;
       _lastSelfIdx = -1;
       _lastActionSig = '';
       _fsGeometry = null;
       Object.keys(_numTweens).forEach(function(k) { cancelAnimationFrame(_numTweens[k]); });
       _numTweens = {};
+      if (document.querySelectorAll) {
+        document.querySelectorAll('.tx-fly-chip').forEach(function(el) { el.remove(); });
+      }
       clearEventCard();
 
       container.innerHTML =
@@ -1190,6 +1230,7 @@
       _lastSelf = playerIndex;
       _lastWinner = winner;
       _container = container;
+      if (container && container.isConnected) _wasConnected = true;
       window._txState = s;
       window._txSelf = playerIndex;
 
@@ -1198,6 +1239,10 @@
         _prev = cloneSnapshot(s, playerIndex);
         return;
       }
+
+      var prevSnap = _prev;
+      var skipAnim = _skipNextAnim || !prevSnap;
+      _skipNextAnim = false;
 
       var curAllIn = s.allIn || [];
       if (_prevAllIn === null || s.handNumber !== _prevHandNo || _prevAllIn.length !== curAllIn.length) {
@@ -1219,6 +1264,48 @@
       this.renderActions(s, playerIndex, winner);
       if (s.showdownHands && s.showdownHands.length > 0) this.renderShowdown(s, playerIndex);
       else { var sd = document.getElementById('txShowdown'); if (sd) sd.style.display = 'none'; }
+
+      if (!skipAnim && prevSnap && s.handNumber === prevSnap.handNumber && !isReduced()) {
+        var wrapPotEl = document.getElementById('txPotVal');
+        var curPot = s.pot || 0;
+        if (wrapPotEl && curPot !== prevSnap.pot) {
+          rollNumber('wrap_pot', wrapPotEl, prevSnap.pot, curPot, 360);
+        }
+        var chipsArr = s.chips || [];
+        var myChipsEl = document.getElementById('txMyChipsVal');
+        if (myChipsEl && (chipsArr[playerIndex] || 0) !== (prevSnap.chips[playerIndex] || 0)) {
+          rollNumber('wrap_my_chips', myChipsEl, prevSnap.chips[playerIndex] || 0, chipsArr[playerIndex] || 0, 360);
+        }
+        for (var ci = 0; ci < chipsArr.length; ci++) {
+          if (ci === playerIndex) continue;
+          var oppEl = document.getElementById('txOppChips' + ci);
+          if (oppEl && (chipsArr[ci] || 0) !== (prevSnap.chips[ci] || 0)) {
+            rollNumber('wrap_opp_' + ci, oppEl, prevSnap.chips[ci] || 0, chipsArr[ci] || 0, 360);
+          }
+        }
+        var betsArr = s.bets || [];
+        var potTargetEl = document.getElementById('txPot');
+        if (potTargetEl) {
+          for (var bi = 0; bi < betsArr.length; bi++) {
+            if ((betsArr[bi] || 0) > (prevSnap.bets[bi] || 0)) {
+              var fromSeat = bi === playerIndex
+                ? document.getElementById('txChips')
+                : document.querySelector('#txOpponents [data-tx-seat="' + bi + '"]');
+              flyWrapChip(fromSeat, potTargetEl, 300);
+            }
+          }
+        }
+        if (winner != null && prevSnap.winner == null && potTargetEl) {
+          var winList = (s.showdownWinners && s.showdownWinners.length) ? s.showdownWinners : [winner];
+          for (var wi = 0; wi < winList.length; wi++) {
+            var wSeat = winList[wi];
+            var toSeat = wSeat === playerIndex
+              ? document.getElementById('txChips')
+              : document.querySelector('#txOpponents [data-tx-seat="' + wSeat + '"]');
+            flyWrapChip(potTargetEl, toSeat, 340);
+          }
+        }
+      }
       _prev = cloneSnapshot(s, playerIndex);
     },
 
@@ -1254,16 +1341,19 @@
         if (isSB && !isFolded) blindTag = ' SB';
 
         html +=
-          '<div class="' + (isActive ? 'is-active-turn' : '') + '" style="text-align:center;padding:6px 10px;background:var(--bg);border-radius:12px;' +
+          '<div class="' + (isActive ? 'is-active-turn' : '') + '" data-tx-seat="' + i + '" style="text-align:center;padding:6px 10px;background:var(--bg);border-radius:12px;' +
           (isActive ? '' : 'border:1px solid var(--border);') +
           (isFolded || isOut ? 'opacity:0.5;' : '') + (isOut ? 'filter:grayscale(1);' : '') + '">' +
           '<div style="font-size:12px;font-weight:600;">' + escHtml(name) + blindTag + '</div>' +
-          '<div style="font-size:11px;color:var(--text-muted);">$' + (chips[i] || 0) + '</div>' +
+          '<div style="font-size:11px;color:var(--text-muted);">$<span id="txOppChips' + i + '">' + (chips[i] || 0) + '</span></div>' +
           (bets[i] > 0 ? '<div style="font-size:11px;color:var(--accent);font-weight:600;">' + _t('tx_bet') + bets[i] + '</div>' : '') +
           '<div>' + statusTag + '</div>' +
           '</div>';
       }
-      el.innerHTML = html;
+      if (el._txOppHtml !== html) {
+        el._txOppHtml = html;
+        el.innerHTML = html;
+      }
     },
 
     renderCommunity: function(s) {
@@ -1279,9 +1369,12 @@
           html += cardBackSpan();
         }
       }
-      el.innerHTML = html;
+      if (el._txCardsHtml !== html) {
+        el._txCardsHtml = html;
+        el.innerHTML = html;
+      }
       // Reveal animation for newly dealt community cards (flop/turn/river)
-      if (communityCards.length > _lastCommunityCount && window.Motion) {
+      if (_lastCommunityCount !== null && communityCards.length > _lastCommunityCount && window.Motion && !isReduced()) {
         var faces = el.children;
         for (var k = _lastCommunityCount; k < communityCards.length; k++) {
           if (faces[k]) window.Motion.pop(faces[k]);
@@ -1293,17 +1386,26 @@
       if (phaseEl) phaseEl.textContent = phaseLabel(s.phase);
 
       var potEl = document.getElementById('txPot');
-      if (potEl) potEl.textContent = _t('tx_pot') + (s.pot || 0);
+      if (potEl) {
+        var pv = potEl.querySelector('#txPotVal');
+        if (!pv) {
+          potEl.innerHTML = art(escHtml(_t('tx_pot'))) + '<span id="txPotVal">' + (s.pot || 0) + '</span>';
+        } else if (!_numTweens.wrap_pot) {
+          pv.textContent = String(s.pot || 0);
+        }
+      }
     },
 
     renderHoleCards: function(s, selfIdx) {
       var el = document.getElementById('txHoleCards');
       if (!el) return;
       var holeCards = s.holeCards || (s.hands && s.hands[selfIdx]) || [];
-      if (holeCards.length === 0) { el.innerHTML = ''; return; }
+      if (holeCards.length === 0) { el.innerHTML = ''; el._txHoleKey = null; return; }
 
       var key = holeCards.map(function(c) { return c.id; }).join(',');
-      var html = '<div style="font-size:12px;color:var(--text-muted);text-align:center;">' + _t('tx_your_hand') + '</div>' + window.CardUI.group(holeCards, { size: 'lg', deal: key !== _lastHoleKey });
+      if (el._txHoleKey === key) return; // same two cards: a rebuild would cut the deal animation short
+      el._txHoleKey = key;
+      var html = '<div style="font-size:12px;color:var(--text-muted);text-align:center;">' + _t('tx_your_hand') + '</div>' + window.CardUI.group(holeCards, { size: 'lg', deal: _lastHoleKey !== null && key !== _lastHoleKey && !isReduced() });
       _lastHoleKey = key;
       el.innerHTML = html;
     },
@@ -1316,13 +1418,20 @@
       var isAllIn = (s.allIn || [])[selfIdx];
       var isFolded = (s.folded || [])[selfIdx];
       var isOut = (s.out || [])[selfIdx];
-      var text = _t('tx_your_chips') + myChips;
-      if (myBet > 0) text += _t('tx_bet_appendix') + myBet + ')';
-      if (isAllIn) text = 'ALL IN! 💎 ' + _t('tx_all_in_text');
-      if (isFolded) text = _t('tx_folded');
-      if (isOut) text = _t('tx_you_out');
-      if (s.handNumber) text = _t('tx_hand_no').replace('%s', s.handNumber) + ' · ' + text;
-      el.textContent = text;
+      var prefix = s.handNumber ? escHtml(_t('tx_hand_no').replace('%s', s.handNumber) + ' · ') : '';
+      if (isOut) { el.innerHTML = prefix + escHtml(_t('tx_you_out')); el.removeAttribute('data-chips-state'); return; }
+      if (isFolded) { el.innerHTML = prefix + escHtml(_t('tx_folded')); el.removeAttribute('data-chips-state'); return; }
+      if (isAllIn) { el.innerHTML = prefix + 'ALL IN! ' + gIcon('allin') + ' ' + escHtml(_t('tx_all_in_text')); el.removeAttribute('data-chips-state'); return; }
+      var cState = (s.handNumber || 0) + ':' + myBet;
+      var valEl = el.querySelector('#txMyChipsVal');
+      if (valEl && el.getAttribute('data-chips-state') === cState) {
+        if (!_numTweens.wrap_my_chips) valEl.textContent = String(myChips);
+        return;
+      }
+      el.setAttribute('data-chips-state', cState);
+      var html = prefix + art(escHtml(_t('tx_your_chips'))) + '<span id="txMyChipsVal">' + myChips + '</span>';
+      if (myBet > 0) html += escHtml(_t('tx_bet_appendix') + myBet + ')');
+      el.innerHTML = html;
     },
 
     renderActions: function(s, selfIdx, winner) {
@@ -1376,7 +1485,7 @@
         var isWinner = (s.showdownWinners && s.showdownWinners.length ? s.showdownWinners.indexOf(h.player) >= 0 : s.showdownWinner === h.player);
 
         html += '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;' + (isWinner ? 'background:#fef9e7;border-radius:8px;padding:8px;' : '') + '">';
-        html += '<span style="font-size:13px;font-weight:600;">' + (isMe ? '⭐' : '') + escHtml(name) + '</span>';
+        html += '<span style="font-size:13px;font-weight:600;">' + (isMe ? gIcon('star') : '') + escHtml(name) + '</span>';
         html += '<span style="font-size:11px;color:var(--text-muted);">' + handType + '</span>';
         html += '<div style="display:flex;gap:3px;">';
         for (var j = 0; j < h.cards.length; j++) {

@@ -10,6 +10,7 @@
   var _handBox = [];           // tiles kept in hand during manipulate
   var _sel = {};               // selected tile ids (across all boxes + hand)
   var _manipInit = false;      // whether boxes have been seeded for this manipulate session
+  var _manipHistory = [];      // local step-by-step undo stack while rearranging in manipulate
   var _sortByNum = false;      // hand sort mode: false = colour then number (server order), true = number first
   var _prevBroken = null;
 
@@ -77,7 +78,7 @@
     '.rk-hand-wrap::after{content:"";position:absolute;left:8px;right:8px;bottom:6px;height:4px;border-radius:2px;background:rgba(0,0,0,.25);}' +
     '.rk-hand{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;min-height:var(--hh);padding-top:8px;}' +
     '.rk-hand .rk-tile{width:var(--hw);height:var(--hh);}.rk-hand .rk-tile .rk-num{font-size:var(--hf);}' +
-    '.rk-actions{display:flex;gap:8px;justify-content:center;flex-wrap:nowrap;}.rk-actions .btn{flex:1 1 0;width:auto;min-width:0;max-width:240px;min-height:44px;padding:8px 6px;font-size:15px;border-radius:12px;white-space:nowrap;}' +
+    '.rk-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;}.rk-actions .btn{flex:1 1 0;width:auto;min-width:0;max-width:240px;min-height:44px;padding:8px 6px;font-size:15px;border-radius:12px;white-space:nowrap;}' +
     '.rk-ws-label{width:100%;font-size:12px;color:#e9d9a8;font-weight:600;}' +
     '.rk-boxes{display:flex;flex-wrap:wrap;gap:14px 10px;width:100%;}' +
     '.rk-box{display:flex;flex-wrap:wrap;gap:3px;padding:6px;min-width:52px;min-height:calc(var(--th) + 12px);background:rgba(0,0,0,.18);border-radius:10px;border:2px solid rgba(255,255,255,.15);align-items:center;cursor:pointer;position:relative;transition:border-color .15s,box-shadow .15s;box-sizing:border-box;}' +
@@ -89,8 +90,23 @@
     '.rk-box-tag{position:absolute;top:-9px;left:6px;background:#8a8270;color:#fff;font-size:9px;padding:1px 6px;border-radius:8px;font-weight:600;}' +
     '.rk-box.ok .rk-box-tag{background:#3f8a57;}.rk-box.bad .rk-box-tag{background:#d9473a;}' +
     '@media(hover:hover){.rk-table-set[data-set]:hover{border-color:#e9d9a8;}.rk-hand .rk-tile:hover:not(.selected){transform:translateY(-3px);}}' +
-    '@media(max-width:600px){.rk-game{--tw:30px;--th:42px;--tf:17px;--hw:36px;--hh:50px;--hf:20px;gap:6px;}.rk-table-area{padding:14px 8px 8px;gap:14px 8px;}.rk-hand-wrap{padding:8px 6px 12px;}.rk-hand{gap:4px;}}' +
-    '@media(max-width:380px){.rk-game{--tw:26px;--th:38px;--tf:15px;--hw:31px;--hh:44px;--hf:18px;}.rk-hand{gap:3px;}}';
+    '@media(max-width:600px){.rk-game{--tw:30px;--th:42px;--tf:17px;--hw:36px;--hh:50px;--hf:20px;gap:6px;}.rk-table-area{padding:14px 8px 8px;gap:14px 8px;}.rk-hand-wrap{padding:8px 6px 12px;}.rk-hand{gap:4px;}.rk-actions{flex-wrap:wrap;gap:6px;}.rk-actions .btn{flex:1 1 auto;font-size:13px;padding:6px 8px;min-width:70px;max-width:none;}}' +
+    '@media(max-width:380px){.rk-game{--tw:26px;--th:38px;--tf:15px;--hw:31px;--hh:44px;--hf:18px;}.rk-hand{gap:3px;}}' +
+    // Phone held sideways: opponents | table | buttons, with the rack across the bottom
+    '@media (orientation:landscape) and (max-height:539px){' +
+      '.rk-game{--tw:30px;--th:42px;--tf:17px;--hw:min(40px,calc((100vw - 102px) / 14 - 4px));--hh:48px;--hf:21px;display:grid;gap:6px;grid-template-columns:minmax(112px,150px) minmax(0,1fr) minmax(140px,190px);grid-template-rows:auto minmax(0,1fr) auto auto;' +
+        'grid-template-areas:"opps table status" "opps table actions" "info table actions" "hand hand hand";min-height:220px;}' +
+      '.rk-game:has(#rkHand .rk-tile:nth-child(17)){--hw:31px;--hh:42px;--hf:18px;}' +
+      '.rk-opponents{grid-area:opps;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;gap:4px;min-height:0;overflow-y:auto;}' +
+      '.rk-opp{padding:1px 8px 1px 4px;gap:6px;flex:none;min-width:0;}.rk-opp .rk-opp-name{font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.rk-opp .rk-opp-count{height:24px;font-size:12px;}' +
+      '.rk-info{grid-area:info;flex-wrap:wrap;gap:4px;padding:0;}.rk-info .rk-break{font-size:11px;padding:2px 8px;}.rk-info #rkSortBtn{margin-left:0;flex:1 1 100%;}' +
+      '.rk-table-area{grid-area:table;min-height:0;padding:12px 8px 8px;gap:12px 8px;}' +
+      '.rk-status{grid-area:status;font-size:12px;min-height:0;}' +
+      // one row that scrolls: a second row would push the rack over the buttons (top padding: a picked tile rises 10px)
+      '.rk-hand-wrap{grid-area:hand;min-width:0;padding:0 10px 8px;}.rk-hand{gap:4px;padding:11px 2px 4px;flex-wrap:nowrap;justify-content:safe center;overflow-x:auto;scrollbar-width:none;}.rk-hand .rk-tile{flex:none;}' +
+      '.rk-actions{grid-area:actions;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px;align-content:start;}' +
+      '.rk-actions .btn{min-height:36px;min-width:0;max-width:none;padding:2px 4px;font-size:12px;line-height:1.15;white-space:normal;}' +
+    '}';
 
   var COLOR_CSS = {
     black: 'rk-tile-black', blue: 'rk-tile-blue',
@@ -101,6 +117,7 @@
     init: function(container) {
       injectStylesOnce('rkStyles', STYLES);
       _prevBroken = null;
+      _landed = null;
       if (drawTracker) drawTracker.reset();
       selectedTiles = {};
       _targetSet = null;
@@ -108,23 +125,19 @@
       _handBox = [];
       _sel = {};
       _manipInit = false;
+      _manipHistory = [];
       container.innerHTML =
         '<div class="rk-game">' +
           '<div class="rk-opponents" id="rkOpps"></div>' +
           '<div class="rk-info">' +
             '<span class="rk-break" id="rkBreakBadge" style="display:none"></span>' +
             '<span class="rk-pool-info" id="rkPoolInfo">' + _tf('rk_pool', 0) + '</span>' +
-            '<button class="btn btn-outline btn-sm" id="rkSortBtn" style="min-height:36px;padding:2px 12px;font-size:12px;">' + _t('rk_sort') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="rkSortBtn" style="min-height:40px;padding:2px 12px;font-size:12px;white-space:nowrap;">' + _t('rk_sort') + '</button>' +
           '</div>' +
           '<div class="rk-table-area" id="rkTable"><div class="rk-empty">' + _t('rk_table_placeholder') + '</div></div>' +
           '<div class="rk-status" id="rkStatus"></div>' +
           '<div class="rk-hand-wrap" id="rkHandWrap"><div class="rk-hand" id="rkHand"></div></div>' +
-          '<div class="rk-actions" id="rkActions">' +
-            '<button class="btn btn-primary btn-sm" id="rkPlayBtn">' + _t('rk_play') + '</button>' +
-            '<button class="btn btn-accent btn-sm" id="rkManipBtn" style="display:none">' + _t('rk_manipulate') + '</button>' +
-            '<button class="btn btn-outline btn-sm" id="rkEndTurnBtn" style="display:none">' + _t('rk_end_turn') + '</button>' +
-            '<button class="btn btn-outline btn-sm" id="rkDrawBtn">' + _t('rk_draw_end') + '</button>' +
-          '</div>' +
+          '<div class="rk-actions" id="rkActions"></div>' +
         '</div>';
 
       fitHeight(container);
@@ -137,35 +150,7 @@
         if (window.rkLastState) renderHand(window.rkLastState.s, window.rkLastState.i);
       });
 
-      // Play button
-      document.getElementById('rkPlayBtn').addEventListener('click', function() {
-        var ids = Object.keys(selectedTiles);
-if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
-        var data = { tileIds: ids };
-        if (ids.length === 1 && _targetSet !== null) {
-          data.targetSet = _targetSet;
-        }
-        selectedTiles = {};
-        _targetSet = null;
-        window.makeGameMove(data);
-      });
-
-      // Manipulate button
-      document.getElementById('rkManipBtn').addEventListener('click', function() {
-        window.makeGameMove({ action: 'start_manipulate' });
-      });
-
-      // End turn button
-      document.getElementById('rkEndTurnBtn').addEventListener('click', function() {
-        window.makeGameMove({ endTurn: true });
-      });
-
-      // Draw button
-      document.getElementById('rkDrawBtn').addEventListener('click', function() {
-        selectedTiles = {};
-        _targetSet = null;
-        window.makeGameMove({ pass: true });
-      });
+      ensureActionButtons();
     },
 
     render: function(state, container, playerIndex, winner) {
@@ -191,6 +176,7 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
         renderManipulate(state, playerIndex);
       } else {
         _manipInit = false; // leaving manipulate; reseed next time
+        _manipHistory = [];
         renderInfo(state, playerIndex);
         renderTable(state, playerIndex);
         renderHand(state, playerIndex);
@@ -231,7 +217,16 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
     _boxes = (state.table || []).map(function(set){ return set.slice(); });
     _handBox = (state.hands[selfIdx] || []).slice();
     _sel = {};
+    _manipHistory = [];
     _manipInit = true;
+  }
+
+  function snapshotManip() {
+    return {
+      boxes: _boxes.map(function(b) { return b.slice(); }),
+      hand: _handBox.slice(),
+      sel: Object.assign({}, _sel)
+    };
   }
 
   function moveSelectedTo(target) { // target: 'hand' or a box index
@@ -287,7 +282,11 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
               if (Object.keys(_sel).length > 0 && !_sel[id] && targetBox) {
                 var target = targetBox.dataset.hand ? 'hand' : parseInt(targetBox.dataset.box, 10);
                 if (target === 'hand' || !isNaN(target)) {
-                  if (moveSelectedTo(target)) renderManipulate(state, selfIdx);
+                  var snapTile = snapshotManip();
+                  if (moveSelectedTo(target)) {
+                    _manipHistory.push(snapTile);
+                    renderManipulate(state, selfIdx);
+                  }
                   return;
                 }
               }
@@ -300,17 +299,31 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
         var boxEls = tableEl.querySelectorAll('.rk-box[data-box]');
         for (var k = 0; k < boxEls.length; k++) {
           (function(el, idx) {
-            el.addEventListener('click', function() { if (moveSelectedTo(idx)) renderManipulate(state, selfIdx); });
+            el.addEventListener('click', function() {
+              var snapBox = snapshotManip();
+              if (moveSelectedTo(idx)) {
+                _manipHistory.push(snapBox);
+                renderManipulate(state, selfIdx);
+              }
+            });
           })(boxEls[k], parseInt(boxEls[k].dataset.box));
         }
         var newBox = tableEl.querySelector('.rk-box-new');
         if (newBox) newBox.addEventListener('click', function() {
+          var snapNew = snapshotManip();
           _boxes.push([]);
           moveSelectedTo(_boxes.length - 1);
+          _manipHistory.push(snapNew);
           renderManipulate(state, selfIdx);
         });
         var handDrop = tableEl.querySelector('.rk-handbox');
-        if (handDrop) handDrop.addEventListener('click', function() { if (moveSelectedTo('hand')) renderManipulate(state, selfIdx); });
+        if (handDrop) handDrop.addEventListener('click', function() {
+          var snapHand = snapshotManip();
+          if (moveSelectedTo('hand')) {
+            _manipHistory.push(snapHand);
+            renderManipulate(state, selfIdx);
+          }
+        });
       }
     }
 
@@ -321,8 +334,11 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
 
     var actEl = document.getElementById('rkActions');
     if (actEl) {
+      var manipUndoLabel = window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步';
+      var canManipUndo = _manipHistory.length > 0;
       actEl.innerHTML =
         '<button class="btn btn-accent btn-sm" id="rkSubmitBtn">' + _t('rk_submit') + '</button>' +
+        '<button class="btn btn-outline btn-sm" id="rkManipUndoBtn"' + (canManipUndo ? '' : ' disabled style="opacity:0.45"') + '>' + manipUndoLabel + '</button>' +
         '<button class="btn btn-outline btn-sm" id="rkCancelBtn">' + _t('rk_cancel') + '</button>';
       if (state.currentPlayer === selfIdx) {
         document.getElementById('rkSubmitBtn').addEventListener('click', function() {
@@ -333,10 +349,20 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
           if (groups.length === 0) { showToast(_t('rk_min_one_group')); return; }
           window.makeGameMove({ action: 'submit', groups: groups.map(function(b){ return b.slice(); }) });
           _manipInit = false;
+          _manipHistory = [];
+        });
+        document.getElementById('rkManipUndoBtn').addEventListener('click', function() {
+          if (_manipHistory.length === 0) return;
+          var prev = _manipHistory.pop();
+          _boxes = prev.boxes;
+          _handBox = prev.hand;
+          _sel = prev.sel || {};
+          renderManipulate(state, selfIdx);
         });
         document.getElementById('rkCancelBtn').addEventListener('click', function() {
           window.makeGameMove({ action: 'cancel' });
           _manipInit = false;
+          _manipHistory = [];
         });
       }
     }
@@ -375,7 +401,14 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
         if (state.hasBroken && state.hasBroken[selfIdx]) {
           badge.className = 'rk-break done'; badge.textContent = _t('rk_broken_done');
         } else {
-          badge.className = 'rk-break need'; badge.textContent = _t('rk_need_break');
+          var pendingPts = (state.currentPlayer === selfIdx && state.meldPending && typeof state.meldPending.score === 'number')
+            ? state.meldPending.score : 0;
+          badge.className = 'rk-break need';
+          if (pendingPts > 0 || state.currentPlayer === selfIdx) {
+            badge.textContent = (window.__ACTIVE_LANG === 'en' ? 'Break ' : '破冰 ') + pendingPts + '/30';
+          } else {
+            badge.textContent = _t('rk_need_break');
+          }
         }
       }
     }
@@ -384,10 +417,35 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
   }
 
   // ---- TABLE RENDER ----
+  // Tiles that were not on the table last time drop into place with a small bounce. The table is
+  // rebuilt on every broadcast, so each tile keeps the time it landed and picks its drop up there.
+  var _landed = null; // tile id -> when it landed (0: already there), null before the first render
+  var LAND_MS = 320;
+  function landTiles(el, state) {
+    var before = _landed, now = Date.now(), n = 0;
+    _landed = {};
+    collectIds(state.table || [], []).forEach(function(id) {
+      _landed[id] = before ? (before[id] === undefined ? now + Math.min(n++, 7) * 40 : before[id]) : 0;
+    });
+    if (!window.Motion || Motion.reduced()) return;
+    var tiles = el.querySelectorAll('.rk-tile[data-id]');
+    for (var i = 0; i < tiles.length; i++) {
+      var at = _landed[tiles[i].getAttribute('data-id')];
+      if (!at || now - at >= LAND_MS || typeof tiles[i].animate !== 'function') continue;
+      var anim = tiles[i].animate([
+        { opacity: 0, transform: 'translateY(-14px) scale(.8)' },
+        { opacity: 1, transform: 'translateY(2px) scale(1.04)', offset: 0.65 },
+        { opacity: 1, transform: 'none' }
+      ], { duration: LAND_MS, delay: Math.max(0, at - now), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+      if (now > at) anim.currentTime = now - at;
+    }
+  }
+
   function renderTable(state, selfIdx) {
     var el = document.getElementById('rkTable');
     if (!el) return;
     if (!state.table || state.table.length === 0) {
+      _landed = {};
       el.innerHTML = '<div class="rk-empty">' + _t('rk_table_placeholder') + '</div>';
       return;
     }
@@ -405,17 +463,17 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
       html += '</div>';
     }
     el.innerHTML = html;
+    landTiles(el, state);
 
     // Attach click handlers for table sets (target selection for 1-tile add)
     if (isMyTurn && selCount === 1) {
       var sets = el.querySelectorAll('.rk-table-set[data-set]');
       for (var i = 0; i < sets.length; i++) {
         (function(el, idx) {
-          el.addEventListener('click', function(e) {
-            // Don't trigger if clicking on a tile inside
-            if (e.target.closest('.rk-tile')) return;
+          el.addEventListener('click', function() {
             _targetSet = (_targetSet === idx) ? null : idx;
             renderTable(state, selfIdx);
+            renderActions(state, selfIdx);
           });
         })(sets[i], parseInt(sets[i].dataset.set));
       }
@@ -455,9 +513,12 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
             } else {
               selectedTiles[tile.id] = true;
             }
+            if (Object.keys(selectedTiles).length !== 1) _targetSet = null;
             // Re-render to update selection and table target availability
             renderHand(state, selfIdx);
             renderTable(state, selfIdx);
+            renderActions(state, selfIdx);
+            renderStatus(state, selfIdx);
           });
         })(tiles[j], hand[j]);
       }
@@ -471,8 +532,10 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
     if (!actions || document.getElementById('rkPlayBtn')) return;
     actions.innerHTML =
       '<button class="btn btn-primary btn-sm" id="rkPlayBtn">' + _t('rk_play') + '</button>' +
-      '<button class="btn btn-accent btn-sm" id="rkManipBtn">' + _t('rk_manipulate_short') + '</button>' +
-      '<button class="btn btn-outline btn-sm" id="rkEndTurnBtn">' + _t('rk_end_turn') + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="rkUndoBtn" style="display:none" disabled>' + (window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步') + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="rkResetBtn" style="display:none" disabled>' + _t('rk_reset') + '</button>' +
+      '<button class="btn btn-accent btn-sm" id="rkManipBtn" style="display:none">' + (window.GameIcons ? window.GameIcons.inHtml(_t('rk_manipulate')) : _t('rk_manipulate')) + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="rkEndTurnBtn" style="display:none">' + _t('rk_end_turn') + '</button>' +
       '<button class="btn btn-outline btn-sm" id="rkDrawBtn">' + _t('rk_draw_end') + '</button>';
     document.getElementById('rkPlayBtn').addEventListener('click', function() {
       var ids = Object.keys(selectedTiles);
@@ -480,6 +543,21 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
       var data = { tileIds: ids };
       if (ids.length === 1 && _targetSet !== null) data.targetSet = _targetSet;
       selectedTiles = {}; _targetSet = null; window.makeGameMove(data);
+    });
+    document.getElementById('rkUndoBtn').addEventListener('click', function() {
+      selectedTiles = {};
+      _targetSet = null;
+      window.makeGameMove({ action: 'undo' });
+    });
+    document.getElementById('rkResetBtn').addEventListener('click', function() {
+      selectedTiles = {};
+      _targetSet = null;
+      if (window.rkLastState) {
+        renderTable(window.rkLastState.s, window.rkLastState.i);
+        renderHand(window.rkLastState.s, window.rkLastState.i);
+        renderActions(window.rkLastState.s, window.rkLastState.i);
+        renderStatus(window.rkLastState.s, window.rkLastState.i);
+      }
     });
     document.getElementById('rkManipBtn').addEventListener('click', function() { window.makeGameMove({ action: 'start_manipulate' }); });
     document.getElementById('rkEndTurnBtn').addEventListener('click', function() { window.makeGameMove({ endTurn: true }); });
@@ -491,6 +569,8 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
     var handWrap = document.getElementById('rkHandWrap');
     if (handWrap) handWrap.style.display = '';
     var playBtn = document.getElementById('rkPlayBtn');
+    var undoBtn = document.getElementById('rkUndoBtn');
+    var resetBtn = document.getElementById('rkResetBtn');
     var manipBtn = document.getElementById('rkManipBtn');
     var endBtn = document.getElementById('rkEndTurnBtn');
     var drawBtn = document.getElementById('rkDrawBtn');
@@ -498,19 +578,33 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
     var isMyTurn = state.currentPlayer === selfIdx && state.winner === null;
     var hasPlayed = state.playedThisTurn && state.playedThisTurn[selfIdx];
     var hasTable = state.table && state.table.length > 0;
+    var selCount = Object.keys(selectedTiles).length;
+    var canUndo = isMyTurn && Array.isArray(state.undoStack) && state.undoStack.length > 0;
 
     if (playBtn) {
       playBtn.style.display = isMyTurn ? '' : 'none';
-      var selCount = Object.keys(selectedTiles).length;
       playBtn.disabled = !isMyTurn || selCount === 0;
       playBtn.style.opacity = (isMyTurn && selCount > 0) ? '' : '0.45';
+    }
+    if (undoBtn) {
+      undoBtn.style.display = isMyTurn ? '' : 'none';
+      undoBtn.disabled = !canUndo;
+      undoBtn.style.opacity = canUndo ? '' : '0.45';
+      undoBtn.textContent = window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步';
+    }
+    if (resetBtn) {
+      resetBtn.style.display = isMyTurn ? '' : 'none';
+      var hasSel = selCount > 0 || _targetSet !== null;
+      resetBtn.disabled = !isMyTurn || !hasSel;
+      resetBtn.style.opacity = (isMyTurn && hasSel) ? '' : '0.45';
     }
     var sortBtn = document.getElementById('rkSortBtn');
     if (sortBtn) {
       var en = window.__ACTIVE_LANG === 'en';
       sortBtn.textContent = _t('rk_sort') + ' (' + (_sortByNum ? (en ? 'Num' : '数字') : (en ? 'Color' : '颜色')) + ')';
     }
-    if (manipBtn) manipBtn.style.display = (isMyTurn && hasTable) ? '' : 'none';
+    var broken = state.requireBreak === false || !!(state.hasBroken && state.hasBroken[selfIdx]);
+    if (manipBtn) manipBtn.style.display = (isMyTurn && hasTable && broken) ? '' : 'none';
     if (endBtn) endBtn.style.display = (isMyTurn && hasPlayed) ? '' : 'none';
     if (drawBtn) drawBtn.style.display = (isMyTurn && !hasPlayed) ? '' : 'none';
 
@@ -532,11 +626,17 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
       var pts = 0;
       var myHand = (state.hands && state.hands[selfIdx]) || [];
       for (var si = 0; si < myHand.length; si++) {
-        if (selectedTiles[myHand[si].id]) pts += (myHand[si].joker ? 30 : (myHand[si].num || 0));
+        if (selectedTiles[myHand[si].id]) pts += ((myHand[si].wild || myHand[si].joker) ? 30 : (myHand[si].num || 0));
       }
-      var baseTxt = (state.requireBreak && state.hasBroken && !state.hasBroken[selfIdx])
-        ? _t('rk_break_requirement')
-        : _t('rk_turn_prompt');
+      var pendingPts = (state.meldPending && typeof state.meldPending.score === 'number') ? state.meldPending.score : 0;
+      var baseTxt;
+      if (state.requireBreak && state.hasBroken && !state.hasBroken[selfIdx]) {
+        baseTxt = pendingPts > 0
+          ? ((window.__ACTIVE_LANG === 'en' ? 'Break ' : '破冰 ') + pendingPts + '/30')
+          : _t('rk_break_requirement');
+      } else {
+        baseTxt = _t('rk_turn_prompt');
+      }
       el.textContent = selIds.length > 0 ? (baseTxt + ' · ' + (window.__ACTIVE_LANG === 'en' ? ('Selected ' + selIds.length + ' (' + pts + ' pts)') : ('已选 ' + selIds.length + ' 张 · ' + pts + ' 分'))) : baseTxt;
     } else {
       el.textContent = _t('rk_waiting');
@@ -547,7 +647,10 @@ if (ids.length === 0) { showToast(_t('rk_select_tiles_first')); return; }
   function fitHeight(container) {
     var game = container.querySelector('.rk-game');
     if (!game || !window.boardFit) return;
-    game.style.height = Math.max(420, Math.floor(window.boardFit(container).h)) + 'px';
+    var sideways = window.innerHeight < 540 && window.innerWidth > window.innerHeight;
+    var fit = window.boardFit(container);
+    game.style.height = Math.max(sideways ? 220 : 420, Math.floor(fit.h)) + 'px';
+    game.style.width = sideways ? Math.floor(fit.w) + 'px' : ''; // #boardArea shrinks to its content
   }
 
   function showToast(msg) {

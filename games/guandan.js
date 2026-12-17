@@ -128,6 +128,7 @@ function startRound(state, isFirst) {
   state.hands = hands;
 
   clearTrick(state);
+  state.seenCards = [];
   state.finishedOrder = [];
   state.roundResult = null;
   state.lastTribute = null;
@@ -136,6 +137,7 @@ function startRound(state, isFirst) {
   state.tributeLeader = -1;
   state.roundEndDeadline = null;
   state.currentTurnDeadline = null;
+  state.continueReady = [];
 
   if (isFirst || !Array.isArray(state.lastFinishOrder) || state.lastFinishOrder.length !== 4) {
     state.phase = 'playing';
@@ -229,6 +231,7 @@ exports.createState = function () {
     lastPlayPlayer: -1,
     passed: [false, false, false, false],
     seatPlays: [null, null, null, null],
+    seenCards: [],
     finishedOrder: [],
     lastFinishOrder: null,
     teamLevels: [0, 0],
@@ -240,6 +243,7 @@ exports.createState = function () {
     turnTime: DEFAULT_TIME,
     currentTurnDeadline: null,
     roundEndDeadline: null,
+    continueReady: [],
     currentRound: 1,
     pendingTribute: null,
     tributeLeader: -1,
@@ -261,6 +265,22 @@ exports.initGame = function (state) {
   state.lastFinishOrder = null;
   startRound(state, true);
 };
+
+function isBotSeat(state, idx) {
+  if (!state || !state._botSeats) return false;
+  if (Array.isArray(state._botSeats)) return state._botSeats.includes(idx);
+  if (typeof state._botSeats.has === 'function') return state._botSeats.has(idx);
+  return !!state._botSeats[idx];
+}
+
+function allContinueReady(state) {
+  for (let i = 0; i < 4; i++) {
+    if (!(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function isLeading(state, idx) {
   return !state.lastPlay || state.lastPlay.player === idx;
@@ -337,10 +357,12 @@ function endRound(state, lastFinisher) {
   if (matchOver) {
     state.phase = 'matchEnd';
     state.roundEndDeadline = null;
+    state.continueReady = [];
     state.winner = matchWinTeam === 0 ? -2 : -3;
     state.winners = matchWinTeam === 0 ? [0, 2] : [1, 3];
   } else {
     state.phase = 'roundEnd';
+    state.continueReady = [false, false, false, false];
     state.roundEndDeadline = Date.now() + ROUND_END_MS;
   }
 }
@@ -399,8 +421,16 @@ exports.handleMove = function (data, state, playerIndex) {
 
   if (state.phase === 'roundEnd') {
     if (data.action === 'next_round') {
-      state.currentRound += 1;
-      startRound(state, false);
+      if (!Array.isArray(state.continueReady) || state.continueReady.length !== 4) {
+        state.continueReady = [false, false, false, false];
+      }
+      if (playerIndex >= 0 && playerIndex < 4) {
+        state.continueReady[playerIndex] = true;
+      }
+      if (allContinueReady(state)) {
+        state.currentRound += 1;
+        startRound(state, false);
+      }
       return null;
     }
     return 'gd_click_next_round';
@@ -509,6 +539,8 @@ exports.handleMove = function (data, state, playerIndex) {
   state.lastPlayPlayer = playerIndex;
   state.passed = [false, false, false, false];
   state.seatPlays[playerIndex] = { cards: playedCards, play: play };
+  if (!Array.isArray(state.seenCards)) state.seenCards = [];
+  for (let i = 0; i < playedCards.length; i++) state.seenCards.push(playedCards[i].id);
 
   if (state.hands[playerIndex].length === 0) {
     state.finishedOrder.push(playerIndex);
@@ -532,6 +564,15 @@ exports.getPendingActors = function (state) {
     for (let i = 0; i < state.pendingTribute.length; i++) {
       const t = state.pendingTribute[i];
       if (!t.back) actors.push(t.to);
+    }
+    return actors;
+  }
+  if (state.phase === 'roundEnd') {
+    const actors = [];
+    for (let i = 0; i < 4; i++) {
+      if (!(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+        actors.push(i);
+      }
     }
     return actors;
   }
@@ -565,7 +606,9 @@ exports.getPhaseDeadline = function (state) {
 exports.onTimeout = function (state) {
   if (!state || (state.winner !== null && state.winner !== undefined)) return null;
   if (state.phase === 'roundEnd') {
-    return exports.handleMove({ action: 'next_round' }, state, 0);
+    state.currentRound += 1;
+    startRound(state, false);
+    return null;
   }
   if (state.phase === 'returnTribute' && Array.isArray(state.pendingTribute)) {
     const pending = exports.getPendingActors(state);
@@ -600,6 +643,7 @@ exports.playerView = function (state, playerIndex) {
   if (state.roundEndDeadline && state.phase === 'roundEnd') {
     view.roundEndMsLeft = Math.max(0, state.roundEndDeadline - Date.now());
   }
+  view.continueReady = Array.isArray(state.continueReady) ? state.continueReady.slice() : [];
   return view;
 };
 

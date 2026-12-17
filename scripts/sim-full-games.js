@@ -9,6 +9,8 @@
  *   node scripts/sim-full-games.js --quick              # 1 run per game, tight limits (used by tests)
  *   node scripts/sim-full-games.js uno --seed=1234      # reproduce: base seed (run i uses seed+i)
  *   node scripts/sim-full-games.js --out=path.md        # write a markdown table
+ *   node scripts/sim-full-games.js --leave --players=4  # a second person leaves mid-game (every other run
+ *                                                       # on their own turn); the game must still finish
  *
  * How it works
  *  - Each run spawns `node -r <this file> server.js` on a random free port. When loaded via -r with
@@ -56,14 +58,19 @@ const fs = require('fs');
 const net = require('net');
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
+const { toBotState } = require('../mcp/bot-state'); // per-seat view -> the state its bot reads
 
 const ROOT = path.resolve(__dirname, '..');
 
 // ---------------------------------------------------------------- config
 // sizes: seat counts cycled over the runs. maxMs: real-time cap for one run (default --max-time).
+// maxSteps: message cap for one run (default --max-steps).
 const CONFIG = {
   '2048': { sizes: [1, 2] },
+  // Realtime at ~30 broadcasts per second: a game to 7 takes several thousand game_state messages.
+  airhockey: { sizes: [2], maxSteps: 30000 },
   battleship: { sizes: [2] },
+  bubblegulp: { sizes: [2, 4], options: [{ minutes: 2 }], maxSteps: 20000 },
   bigtwo: { sizes: [4, 3] },
   blackjack: { sizes: [4, 1], options: [{ rounds: 5 }] },
   checkers: { sizes: [2] },
@@ -90,6 +97,7 @@ const CONFIG = {
   numberbomb: { sizes: [3, 2] },
   oldmaid: { sizes: [4, 3] },
   pool: { sizes: [2], options: [{}, { variant: 'snooker' }] },
+  minigolf: { sizes: [3, 1, 6], options: [{}, { holes: 3 }, { holes: 6 }] },
   reversi: { sizes: [2] },
   rummikub: { sizes: [3, 2] },
   sanguo: { sizes: [5, 4] },
@@ -112,19 +120,22 @@ const flag = (name, def) => {
   return a ? a.slice(name.length + 3) : def;
 };
 const QUICK = argv.includes('--quick');
+const NIGHTMARE = flag('difficulty', null) === 'nightmare'; // its bots think ~0.35 real seconds per move: at x20 a 20 s turn timer runs out on them
 const OPT = {
   runs: Number(flag('runs', QUICK ? 1 : 5)),
-  speed: Number(flag('speed', 20)),
+  speed: Number(flag('speed', NIGHTMARE ? 5 : 20)),
   stuck: Number(flag('stuck', QUICK ? 6 : 20)),
-  maxTime: Number(flag('max-time', QUICK ? 14 : 120)),
+  maxTime: Number(flag('max-time', QUICK ? 14 : NIGHTMARE ? 420 : 120)),
   maxSteps: Number(flag('max-steps', 6000)),
   jobs: Number(flag('jobs', 4)),
   seed: Number(flag('seed', 1000)),
   out: flag('out', null),
   verbose: argv.includes('--verbose'),
+  leave: argv.includes('--leave'),
+  players: Number(flag('players', 0)), // seat count for every run, clamped to what the game allows
   difficulty: flag('difficulty', null), // easy|normal|hard: sets room option `difficulty` for every game
 };
-if (OPT.difficulty !== null && !['easy', 'normal', 'hard'].includes(OPT.difficulty)) {
+if (OPT.difficulty !== null && !['easy', 'normal', 'hard', 'nightmare'].includes(OPT.difficulty)) {
   console.error('--difficulty must be easy, normal or hard');
   process.exit(2);
 }
@@ -142,27 +153,6 @@ function loadMods() {
     if (!f.endsWith('.js')) continue;
     try { botMods[f.replace(/\.js$/, '')] = require(path.join(ROOT, 'bots', f)); } catch (e) { /* reported at run time */ }
   }
-}
-
-// ---------------------------------------------------------------- view -> bot state (from mcp/server.js)
-function toBotState(game, v, me) {
-  const s = Object.assign({}, v);
-  const unknown = (n) => new Array(n || 0).fill(null);
-  if (game === 'hearts' && Array.isArray(v.handSizes)) {
-    s.hands = v.handSizes.map((n, i) => (i === me ? v.myHand || [] : unknown(n)));
-    s.passSubmissions = v.myPassCards ? { [me]: v.myPassCards } : {};
-  } else if (game === 'texas' && Array.isArray(v.opponentHoleCounts)) {
-    s.hands = v.opponentHoleCounts.map((n, i) => (i === me ? v.holeCards || [] : unknown(n)));
-  } else if (game === 'battleship' && v.myShips) {
-    s.ships = []; s.shots = [];
-    s.ships[me] = v.myShips; s.ships[1 - me] = [];
-    s.shots[me] = v.myShots || []; s.shots[1 - me] = [];
-  } else if (game === '2048' && v.board) {
-    s.boards = []; s.boards[me] = v.board;
-  } else if (game === 'oldmaid' && Array.isArray(v.hands)) {
-    s.hands = v.hands.map((h, i) => (i === me || !Array.isArray(h) ? h : h.map(() => ({ id: '?', rank: '?' }))));
-  }
-  return s;
 }
 
 function sudokuHint(v) { // sudoku's bot reads the hidden solution; solve the visible board instead
@@ -276,6 +266,7 @@ class Client {
     if (m.roomId) this.roomId = m.roomId;
     if (m.players) this.players = m.players;
     if (m.phase) this.phase = m.phase;
+    if (m.type === 'seat_taken_over') this.takenOver = true;
     if ('match' in m) this.match = m.match;
     if (m.type === 'error') { this.errors.push({ code: m.code || null, message: m.message, move: this.lastMoves[this.lastMoves.length - 1] }); this.lastErrAt = Date.now(); }
     if (m.state !== undefined && (m.type === 'game_started' || m.type === 'game_state' || m.type === 'room_joined')) {
@@ -350,10 +341,10 @@ function stderrIssues(text) {
 async function runOnce(game, runIdx, seed) {
   const cfg = CONFIG[game] || { sizes: [2] };
   const gm = gameMods[game], bm = botMods[game];
-  const n = cfg.sizes[runIdx % cfg.sizes.length];
+  const n = OPT.players ? Math.min(gm.maxPlayers, Math.max(gm.minPlayers || 2, OPT.players)) : cfg.sizes[runIdx % cfg.sizes.length];
   const roomOptions = Object.assign({}, (cfg.options && cfg.options[runIdx % cfg.options.length]) || {}, OPT.difficulty ? { difficulty: OPT.difficulty } : {});
   const hasBot = !!bm;
-  const humans = hasBot && cfg.humans !== 'all' ? 1 : n;
+  const humans = hasBot && cfg.humans !== 'all' ? (OPT.leave ? 2 : 1) : n;
   const rng = mulberry32(seed ^ 0x9e3779b9);
   const res = { game, run: runIdx, seed, players: n, humans, options: roomOptions, ok: false, reason: '', steps: 0, myMoves: 0, ms: 0 };
   const t0 = Date.now();
@@ -404,6 +395,19 @@ async function runOnce(game, runIdx, seed) {
       return true; // simultaneous / race games
     };
     const realtime = !!(gm && gm.realtime);
+    // --leave: the last person taps "leave" after a few steps. The host then waits until the seat is
+    // free, or a short game would be over before anything happens.
+    const leaver = OPT.leave ? clients[clients.length - 1] : null;
+    const leaveStep = realtime ? 50 + rng() * 500 : 1 + rng() * rng() * 20;
+    const leaveOnTurn = runIdx % 2 === 1;
+    const seatFreed = () => host.takenOver || !host.players.some((p) => p.index === leaver.seat);
+    const maybeLeave = () => {
+      if (!leaver || res.left || host.steps < leaveStep || (leaveOnTurn && !myTurn(leaver))) return;
+      res.left = { step: host.steps, phase: leaver.view && leaver.view.phase, onTurn: myTurn(leaver) };
+      leaver.send('leave_room');
+      clients.splice(clients.indexOf(leaver), 1);
+      setTimeout(() => leaver.close(), 20);
+    };
     const issueNotes = new Set();
 
     const act = (c) => {
@@ -451,7 +455,8 @@ async function runOnce(game, runIdx, seed) {
     const deadline = t0 + (cfg.maxMs || OPT.maxTime * 1000);
     while (true) {
       await sleep(25);
-      for (const c of clients) act(c);
+      if (!res.left || seatFreed()) for (const c of clients) act(c);
+      maybeLeave();
       const over = isOverState(host.view) || !!(cfg.done && host.view && cfg.done(host.view));
       if (over) { reason = 'over'; break; }
       if (cfg.noEnd && ctx.finished) { reason = 'over'; res.note = 'no end state in game design; drew 12 cards then stopped'; break; }
@@ -460,11 +465,15 @@ async function runOnce(game, runIdx, seed) {
       if (clients.some((c) => c.closed)) { reason = 'socket-closed'; break; }
       const now = Date.now();
       if (clients.every((c) => now - c.sigAt > OPT.stuck * 1000)) { reason = 'stuck'; break; }
-      if (host.steps > OPT.maxSteps) { reason = 'max-steps'; break; }
+      if (host.steps > (cfg.maxSteps || OPT.maxSteps)) { reason = 'max-steps'; break; }
       if (now > deadline) { reason = 'timeout'; break; }
     }
     res.reason = reason;
     res.ok = reason === 'over';
+    if (leaver) {
+      res.takenOver = host.takenOver;
+      if (!res.left || !seatFreed()) res.note = 'finished before the seat was freed: proves nothing';
+    }
     res.steps = host.steps;
     const v = host.view || {};
     res.winner = v.winner !== undefined ? v.winner : (v.winners || null);
@@ -569,7 +578,7 @@ async function main() {
         r = await runOnce(j.game, j.i, j.seed);
       }
       results.get(j.game).push(r);
-      console.log((r.ok ? 'ok   ' : 'FAIL ') + j.game.padEnd(18) + ' run' + j.i + ' n=' + r.players + ' steps=' + r.steps + ' ' + (r.ms / 1000).toFixed(1) + 's' + (r.ok ? '' : ' ' + r.reason + (r.error ? ': ' + r.error.slice(0, 150) : '') + ' seed=' + r.seed));
+      console.log((r.ok ? 'ok   ' : 'FAIL ') + j.game.padEnd(18) + ' run' + j.i + ' n=' + r.players + ' steps=' + r.steps + ' ' + (r.ms / 1000).toFixed(1) + 's' + (r.left ? ' left@' + r.left.step + (r.left.phase ? ' ' + r.left.phase : '') + (r.left.onTurn ? ' (own turn)' : '') + (r.takenOver ? ' bot took over' : '') : '') + (OPT.leave && r.note ? ' ' + r.note : '') + (r.ok ? ' winner=' + JSON.stringify(r.winner) : ' ' + r.reason + (r.error ? ': ' + r.error.slice(0, 150) : '') + ' seed=' + r.seed));
       if (OPT.verbose && r.stderr && r.stderr.length) for (const s of r.stderr.slice(0, 5)) console.log('     stderr x' + s.n + ': ' + s.line);
     }
   }

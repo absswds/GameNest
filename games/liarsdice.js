@@ -3,7 +3,7 @@
 const FACE_ORDER = [2, 3, 4, 5, 6, 1];
 const START_DICE_CHOICES = [3, 4, 5];
 const TURN_TIME_CHOICES = [0, 15, 20, 30];
-const REVEAL_MS = 5000;
+const REVEAL_MS = 8000;
 
 function readOptions(opts) {
   const o = opts || {};
@@ -90,11 +90,34 @@ function startRound(state, starter) {
   state.currentBid = null;
   state.bidHistory = [];
   state.lastReveal = null;
+  state.continueReady = [];
   state.dice = state.diceCounts.map((c) => rollDice(c));
   state.phase = 'playing';
   state.roundStarter = starter;
   state.currentPlayer = starter;
   setTurnTimer(state);
+}
+
+function isBotSeat(state, idx) {
+  if (!state || !state._botSeats) return false;
+  if (Array.isArray(state._botSeats)) return state._botSeats.includes(idx);
+  if (typeof state._botSeats.has === 'function') return state._botSeats.has(idx);
+  return !!state._botSeats[idx];
+}
+
+function isContinueRequired(state, idx) {
+  return Array.isArray(state.diceCounts) && (state.diceCounts[idx] || 0) > 0;
+}
+
+function allContinueReady(state) {
+  const n = Array.isArray(state.diceCounts) ? state.diceCounts.length : 0;
+  for (let i = 0; i < n; i++) {
+    if (!isContinueRequired(state, i)) continue;
+    if (!(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function createState() {
@@ -113,6 +136,7 @@ function createState() {
     currentBid: null,
     bidHistory: [],
     lastReveal: null,
+    continueReady: [],
     phaseDeadline: 0,
     winner: null,
   };
@@ -136,8 +160,17 @@ function handleMove(move, state, playerIndex) {
   if (playerIndex < 0 || playerIndex >= n) return 'ld_invalid_action';
 
   if (move.type === 'next') {
+    if (state.phase === 'playing') return null;
     if (state.phase !== 'reveal') return 'ld_wrong_phase';
-    startRound(state, state.nextStarter);
+    if (!Array.isArray(state.continueReady) || state.continueReady.length !== n) {
+      state.continueReady = new Array(n).fill(false);
+    }
+    if (isContinueRequired(state, playerIndex)) {
+      state.continueReady[playerIndex] = true;
+    }
+    if (allContinueReady(state)) {
+      startRound(state, state.nextStarter);
+    }
     return null;
   }
 
@@ -198,10 +231,12 @@ function handleMove(move, state, playerIndex) {
     if (aliveCount <= 1) {
       state.winner = lastAlive;
       state.phase = 'ended';
+      state.continueReady = [];
       state.currentPlayer = -1;
       state.phaseDeadline = 0;
     } else {
       state.phase = 'reveal';
+      state.continueReady = new Array(n).fill(false);
       state.nextStarter = state.diceCounts[loser] > 0 ? loser : nextAlive(state.diceCounts, loser);
       state.currentPlayer = -1;
       state.phaseDeadline = Date.now() + REVEAL_MS;
@@ -215,6 +250,24 @@ function handleMove(move, state, playerIndex) {
 function getCurrentActor(state) {
   if (state.phase === 'playing') return state.currentPlayer;
   return -1;
+}
+
+function getPendingActors(state) {
+  if (!state || (state.winner !== null && state.winner !== undefined)) return [];
+  if (state.phase === 'playing') {
+    return state.currentPlayer >= 0 ? [state.currentPlayer] : [];
+  }
+  if (state.phase === 'reveal') {
+    const n = Array.isArray(state.diceCounts) ? state.diceCounts.length : 0;
+    const pending = [];
+    for (let i = 0; i < n; i++) {
+      if (isContinueRequired(state, i) && !(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+        pending.push(i);
+      }
+    }
+    return pending;
+  }
+  return [];
 }
 
 function setCurrentActor(state, idx) {
@@ -286,6 +339,7 @@ function playerView(state, playerIndex) {
   return Object.assign({}, state, {
     dice: maskedDice,
     lastReveal,
+    continueReady: Array.isArray(state.continueReady) ? state.continueReady.slice() : [],
     turnMsLeft,
   });
 }
@@ -300,6 +354,7 @@ module.exports = {
   playerView,
   getCurrentActor,
   setCurrentActor,
+  getPendingActors,
   getPhaseDeadline,
   onTimeout,
   botFallback,

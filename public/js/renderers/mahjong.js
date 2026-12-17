@@ -52,6 +52,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   var _autoDiscard = false;       // client-side 自动摸打 toggle
   var _autoDiscardTimer = null;
   var _autoDiscardKey = null;
+  var _chowPicking = false;       // 吃牌多组合选择器开关
 
   // ---- 牌面离屏缓存 + 动画状态 ----
   var _tileCache = new Map();
@@ -360,6 +361,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     return !!(document.body && document.body.classList.contains('gn-fs'));
   }
 
+  function isZh() {
+    if (window.__ACTIVE_LANG) return window.__ACTIVE_LANG === 'zh';
+    return typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '');
+  }
+
   // i18n helper (mirrors other renderers: _t(key) with hardcoded fallback).
   function t(key, fallback) {
     var v = window._t ? window._t(key) : key;
@@ -534,6 +540,14 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     'body.gn-fs .mj-status:empty{display:none;}' +
     'body.gn-fs .mj-bar{position:absolute;right:calc(env(safe-area-inset-right,0px) + 58px);bottom:var(--mj-actions-bottom,86px);z-index:16;display:flex;flex-direction:row;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:10px;min-height:0;height:auto;padding:0;background:transparent;border:0;max-width:calc(100% - 120px);overflow:visible;}' +
     'body.gn-fs .mj-bar:empty{display:none;}' +
+    '.mj-chow-chooser{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:6px 10px;border-radius:14px;background:rgba(12,28,20,.92);border:1.5px solid rgba(62,184,112,.72);box-shadow:0 8px 22px rgba(0,0,0,.4);max-width:100%;}' +
+    'body:not(.gn-fs) .mj-bar.is-choosing{display:none;}' +
+    'body.gn-fs .mj-chow-chooser{position:absolute;right:calc(env(safe-area-inset-right,0px) + 58px);bottom:calc(var(--mj-actions-bottom,86px) + 82px);z-index:22;max-width:calc(100% - 120px);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);}' +
+    '.mj-chow-opt{display:inline-flex;align-items:center;gap:3px;padding:5px 7px;border-radius:10px;border:1.5px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);cursor:pointer;min-height:44px;transition:transform .1s,border-color .12s,background .12s;}' +
+    '.mj-chow-opt:active{transform:scale(.95);}' +
+    '.mj-chow-opt:hover{border-color:#3eb870;background:rgba(62,184,112,.22);}' +
+    '.mj-chow-cancel{width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}' +
+    '.mj-mini-tile.claimed{border-color:#3eb870;box-shadow:0 0 0 1.5px #3eb870,0 2px 6px rgba(62,184,112,.45);}' +
     'body.gn-fs .mj-bar .mj-btn{padding:10px 20px;font-size:15px;border-radius:999px;white-space:nowrap;text-align:center;min-height:44px;min-width:44px;box-shadow:0 6px 18px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.2);}' +
     '@keyframes mjWinGlow{0%,100%{box-shadow:0 0 22px rgba(255,204,77,.85),0 0 38px rgba(224,60,60,.55),0 6px 16px rgba(0,0,0,.45);}50%{box-shadow:0 0 30px rgba(255,220,100,1),0 0 50px rgba(235,70,70,.78),0 6px 18px rgba(0,0,0,.5);}}' +
     'body.gn-fs .mj-bar .mj-btn.mj-claim-btn{width:72px;height:72px;padding:0;border-radius:50%;font-size:24px;font-weight:900;display:inline-flex;align-items:center;justify-content:center;letter-spacing:0;border:2px solid rgba(255,255,255,.28);flex-shrink:0;}' +
@@ -622,13 +636,18 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         container.style.display = 'flex';
         container.style.flexDirection = 'column';
         container.style.flex = '1';
+        var _mjInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('mahjong-sichuan') : null;
+        var _mjLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+        var _mjCat = window.__LANG && window.__LANG[_mjLang] && window.__LANG[_mjLang].catalog && window.__LANG[_mjLang].catalog['mahjong-sichuan'];
+        var _mjLabel = (_mjInfo && _mjInfo.name) || (_mjCat && _mjCat.name) || (isZh() ? '麻将' : 'Mahjong');
         container.innerHTML = '' +
           '<div class="mj-wrap">' +
             '<div class="mj-status" id="mjStatus"></div>' +
             '<div class="mj-board" id="mjBoard" style="position:relative;flex:1;min-height:0;width:100%;">' +
-              '<canvas id="mjCanvas" style="position:relative;z-index:1;"></canvas>' +
+              '<canvas id="mjCanvas" role="img" aria-label="' + escapeHtml(_mjLabel) + '" style="position:relative;z-index:1;"></canvas>' +
             '</div>' +
             '<div class="mj-bar" id="mjActions"></div>' +
+            '<div class="mj-chow-chooser" id="mjChowChooser" style="display:none"></div>' +
             '<div class="mj-fs-only mj-fs-win-panel" id="mjWinPanel" style="display:none"></div>' +
             '<div class="mj-fs-only mj-fs-wild-badge" id="mjWildBadge" style="display:none"></div>' +
             '<div class="mj-fs-only mj-fs-wild-card" id="mjWildCard" style="display:none"></div>' +
@@ -751,6 +770,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         _scoreFloatRoundKey = null;
         _autoDiscard = false;
         _autoDiscardKey = null;
+        _chowPicking = false;
         clearTileCache();
         if (_wildcardTimer) { clearTimeout(_wildcardTimer); _wildcardTimer = null; }
         _localTurnKey = null;
@@ -916,7 +936,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           // Let everyone see the hands knocked down first, then show the settlement panel
           _settleAt = nowMs() + SETTLE_DELAY_MS;
           setTimeout(function() {
-            if (canvas && canvas.isConnected && _state && _state.phase === 'over') draw();
+            if (canvas && canvas.isConnected && _state && _state.phase === 'over') {
+              draw();
+              syncFsOverlays();
+            }
           }, SETTLE_DELAY_MS + 30);
         } else if (!state || state.phase !== 'over' || skipAnim) {
           _settleAt = 0;
@@ -929,6 +952,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           _drawPulse = 0;
         }
 
+        if (!state || state.phase !== 'claim' || (_prevSnapshot && _prevSnapshot.lastDiscardId !== curSnap.lastDiscardId)) {
+          _chowPicking = false;
+        }
         _prevSnapshot = curSnap;
         if (is3DActive()) {
           if (_claimEffects.length > 0 || _scoreFloats.length > 0) startAnimLoop();
@@ -1909,7 +1935,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     TILE_FONT_SAMPLE: TILE_FONT_SAMPLE
   };
 
-  function renderTileFaceSprite(rw, rh, slabH, tile, hlCode, isWild, dpr, rot, simplified) {
+  function renderTileFaceSprite(rw, rh, slabH, tile, hlCode, isWild, dpr, rot, simplified, isVoid) {
     var pad = 2;
     var cw = rw + pad * 2;
     var ch = rh + slabH + pad * 2;
@@ -2030,12 +2056,19 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       c.restore();
     }
 
-    // 状态高亮（叠在图案上方，确保悬停 / 新摸 / 最新弃牌清晰可见）
+    // 定缺牌（四川缺门）：淡红底染色（即使被悬停或新摸也保留红色提示）
+    if (isVoid) {
+      c.fillStyle = 'rgba(231,76,60,.18)';
+      roundRectCtx(c, x, y, rw, rh, r);
+      c.fill();
+    }
+
+    // 状态高亮（叠在图案上方，确保悬停 / 新摸 / 最新弃牌 / 缺门清晰可见）
     if (hlCode === 1) {
       c.fillStyle = 'rgba(245,200,80,.14)';
       roundRectCtx(c, x, y, rw, rh, r);
       c.fill();
-      c.strokeStyle = '#d4a843';
+      c.strokeStyle = isVoid ? '#e74c3c' : '#d4a843';
       c.lineWidth = 2.4;
       roundRectCtx(c, x + 0.5, y + 0.5, rw - 1, rh - 1, r);
       c.stroke();
@@ -2043,7 +2076,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       c.fillStyle = 'rgba(6,182,212,.15)';
       roundRectCtx(c, x, y, rw, rh, r);
       c.fill();
-      c.strokeStyle = '#06b6d4';
+      c.strokeStyle = isVoid ? '#e74c3c' : '#06b6d4';
       c.lineWidth = 2.4;
       roundRectCtx(c, x + 0.5, y + 0.5, rw - 1, rh - 1, r);
       c.stroke();
@@ -2055,6 +2088,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       c.lineWidth = 1.8;
       roundRectCtx(c, x + 0.5, y + 0.5, rw - 1, rh - 1, r);
       c.stroke();
+    } else if (hlCode === 4 || isVoid) {
+      c.strokeStyle = '#e74c3c';
+      c.lineWidth = 2.2;
+      roundRectCtx(c, x + 0.5, y + 0.5, rw - 1, rh - 1, r);
+      c.stroke();
     }
 
     return { canvas: off, pad: pad, drawW: cw, drawH: ch };
@@ -2064,9 +2102,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   // preventing cache thrashing and native Skia/GPU backing-store OOM during round-end animations.
   function drawTileFace(x, y, w, h, tile, highlight, opts) {
     if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) || w < 2 || h < 2) return;
-    // highlight: 0/false = none, 1/true/'hover' = 金色悬停, 2/'drawn' = 青蓝新摸, 3/'last' = 橙色最新弃牌
+    // highlight: 0/false = none, 1/true/'hover' = 金色悬停, 2/'drawn' = 青蓝新摸, 3/'last' = 橙色最新弃牌, 4/'void' = 红色缺门
+    var isVoid = !!(opts && opts.isVoid);
     var hlCode = (highlight === 2 || highlight === 'drawn') ? 2
       : (highlight === 3 || highlight === 'last') ? 3
+      : (highlight === 4 || highlight === 'void') ? 4
       : (highlight === 1 || highlight === true || highlight === 'hover') ? 1 : 0;
     var rw = clamp(w, 6, 160);
     var rh = clamp(h, 6, 220);
@@ -2090,10 +2130,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       bucket = 'sm'; baseW = 40; baseH = 44; baseSlabH = 6;
     }
 
-    var key = 'F|' + tileCacheKey(tile) + '|' + bucket + '|' + hlCode + '|' + (isWild ? 1 : 0) + '|' + (simplified ? 1 : 0) + '|' + rot + '|' + dprKey;
+    var key = 'F|' + tileCacheKey(tile) + '|' + bucket + '|' + hlCode + '|' + (isWild ? 1 : 0) + '|' + (isVoid ? 1 : 0) + '|' + (simplified ? 1 : 0) + '|' + rot + '|' + dprKey;
     var entry = getTileCache(key);
     if (!entry) {
-      entry = renderTileFaceSprite(baseW, baseH, baseSlabH, tile, hlCode, isWild, cacheDpr, rot, simplified);
+      entry = renderTileFaceSprite(baseW, baseH, baseSlabH, tile, hlCode, isWild, cacheDpr, rot, simplified, isVoid);
       entry.baseW = baseW;
       entry.baseH = baseH;
       putTileCache(key, entry);
@@ -3548,7 +3588,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         ctx.fill();
         ctx.restore();
       }
-      drawTileFace(drawX, drawY, tw, th, tile, hover ? 1 : (isDrawn ? 2 : 0), { shadow: true, lift: lift, slabRatio: 0.12 });
+      var fsVoidSuit = (!isCantonese() && _state.voidSuit) ? _state.voidSuit[_playerIndex] : null;
+      var fsIsVoid = !!(fsVoidSuit && tile && tile.k === fsVoidSuit);
+      drawTileFace(drawX, drawY, tw, th, tile, hover ? 1 : (isDrawn ? 2 : (fsIsVoid ? 4 : 0)), { shadow: true, lift: lift, slabRatio: 0.12, isVoid: fsIsVoid });
       if (isDrawn) {
         ctx.save();
         ctx.fillStyle = '#06b6d4';
@@ -3632,11 +3674,16 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       ctx.stroke();
       ctx.restore();
 
-      ctx.fillStyle = '#fff';
-      ctx.font = (av.isEmoji ? '' : 'bold ') + '20px system-ui,"Microsoft YaHei",sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(av.text, avX, avY + 1);
+      // the picture stays inside the ring; text until the atlas has loaded (then draw() runs again)
+      if (!window.AvatarUI || !window.AvatarUI.draw(ctx, av.text, avX, avY, avR - 1, { index: s, name: getSeatName(s) }, draw)) {
+        // an avatar id is not something to read: show the name's first letter meanwhile
+        var avText = window.AvatarUI && window.AvatarUI.isId(av.text) ? String(getSeatName(s)).trim().charAt(0).toUpperCase() : av.text;
+        ctx.fillStyle = '#fff';
+        ctx.font = (av.isEmoji ? '' : 'bold ') + '20px system-ui,"Microsoft YaHei",sans-serif';
+        ctx.fillText(avText, avX, avY + 1);
+      }
 
       // 庄 / Dealer 角标
       if (isDealer) {
@@ -3940,8 +3987,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         ctx.fill();
         ctx.restore();
       }
-      var hl = hover ? 1 : (isDrawn ? 2 : 0);
-      drawTileFace(drawX, drawY, tw, th, hand[i], hl, { shadow: true, lift: lift, slabRatio: 0.12 });
+      var handVoidSuit = (!isCantonese() && _state.voidSuit) ? _state.voidSuit[_playerIndex] : null;
+      var handIsVoid = !!(handVoidSuit && hand[i] && hand[i].k === handVoidSuit);
+      var hl = hover ? 1 : (isDrawn ? 2 : (handIsVoid ? 4 : 0));
+      drawTileFace(drawX, drawY, tw, th, hand[i], hl, { shadow: true, lift: lift, slabRatio: 0.12, isVoid: handIsVoid });
       // 新摸角标”新”
       if (isDrawn) {
         ctx.save();
@@ -4685,6 +4734,8 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     if (!bar) return;
     bar.innerHTML = '';
     if (status) status.classList.remove('mj-status-mine');
+    if (!_state || _state.phase !== 'claim') _chowPicking = false;
+    syncChowChooser();
     if (!_state) return;
     var me = _playerIndex;
     var fs = isFs();
@@ -4808,11 +4859,15 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           bar.appendChild(btn(label, typeCls + (extra ? ' ' + extra : ''), fn));
         }
         if (claims.indexOf('chow') >= 0) addClaimBtn(t('mj_chow', '吃'), 'chow', 'window._mjChow()');
+        else _chowPicking = false;
         if (claims.indexOf('pung') >= 0) addClaimBtn(t('mj_pung', '碰'), 'pung', 'window._mjPung()');
         if (claims.indexOf('kong') >= 0) addClaimBtn(t('mj_kong', '杠'), 'kong', 'window._mjKong()');
         if (claims.indexOf('win') >= 0) addClaimBtn(t('mj_win', '胡'), 'win', 'window._mjWin()');
         addClaimBtn(t('mj_pass', '过'), 'pass', 'window._mjPass()');
+        syncChowChooser();
       } else {
+        _chowPicking = false;
+        syncChowChooser();
         // 无操作可执行：自动跳过（不需要显示"过"按钮）
         // 但给玩家一个视觉反馈：短暂显示弃牌信息
         status.textContent = tileLabel(_state.lastDiscard) + t('mj_no_action', ' — 无操作');
@@ -5287,6 +5342,10 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   }
 
   function syncFsOverlays() {
+    var settleVisible = isFs() && !!(_state && _state.phase === 'over' && nowMs() >= _settleAt);
+    if (settleVisible && _activePanel) _activePanel = null;
+    var fsTools = document.getElementById('mjFsTools');
+    if (fsTools) fsTools.style.display = settleVisible ? 'none' : '';
     var tenpaiBtn = document.getElementById('mjTenpaiBtn');
     if (tenpaiBtn) {
       var ready = false;
@@ -5359,6 +5418,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     for (var key in counts) {
       if (counts[key] >= 4) {
         var parts = key.split(':');
+        if (isVoidSuit(parts[0])) continue;
         return { k: parts[0], n: parseInt(parts[1], 10) };
       }
     }
@@ -5475,6 +5535,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   }
 
   // 定缺是否已满足（手里没有缺门花色）
+  function isVoidSuit(suit) {
+    var vs = !isCantonese() && _state.voidSuit && _state.voidSuit[_playerIndex];
+    return !!vs && vs === suit;
+  }
+
   function voidSatisfied(hand) {
     var vs = _state.voidSuit && _state.voidSuit[_playerIndex];
     if (!vs) return true;
@@ -5504,10 +5569,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     // 胡（需满足定缺：手里不能有缺门花色）
     var testHand = hand.concat([ld]);
     if (huCheckSimple(testHand, _state.melds[_playerIndex]) && voidSatisfied(hand)) claims.push('win');
-    // 杠（手中有 3 张）
-    if (mc >= 3) claims.push('kong');
-    // 碰（手中有 2 张）
-    if (mc >= 2) claims.push('pung');
+    // 杠（手中有 3 张）、碰（手中有 2 张）；缺门花色不能碰杠
+    if (mc >= 3 && !isVoidSuit(ld.k)) claims.push('kong');
+    if (mc >= 2 && !isVoidSuit(ld.k)) claims.push('pung');
     // 吃（广东：只能吃上家，且能组成顺子）
     if (canChow()) {
       var n = _state._playerCount || 4;
@@ -5544,31 +5608,244 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     return -1;
   }
 
+  function findChowOptionsClient(hand, tile) {
+    if (!Array.isArray(hand) || !tile || tile.k === 'feng' || tile.k === 'jian') return [];
+    var k = tile.k, n = tile.n;
+    var opts = [];
+    var tryPair = function(a, b) {
+      var ta = hand.find(function(t) { return t.k === k && t.n === a; });
+      var tb = hand.find(function(t) { return t.k === k && t.n === b; });
+      if (ta && tb) {
+        var seq = [ta, tile, tb].sort(function(x, y) { return x.n - y.n; });
+        opts.push({ pair: [ta, tb], seq: seq, ids: [ta.id, tb.id] });
+      }
+    };
+    if (n - 2 >= 1) tryPair(n - 2, n - 1);
+    if (n - 1 >= 1 && n + 1 <= 9) tryPair(n - 1, n + 1);
+    if (n + 2 <= 9) tryPair(n + 1, n + 2);
+    return opts;
+  }
+
+  function syncChowChooser() {
+    var box = document.getElementById('mjChowChooser');
+    if (!box) return;
+    // Outside fullscreen the chooser takes the action bar's place, or it lands below the fold.
+    var bar = document.getElementById('mjActions');
+    if (bar) bar.classList.remove('is-choosing');
+    if (!_chowPicking || !_state || _state.phase !== 'claim' || !_state.lastDiscard) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    var opts = findChowOptionsClient(_state.hands[_playerIndex], _state.lastDiscard);
+    if (opts.length <= 1) {
+      _chowPicking = false;
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    var html = '';
+    var claimedId = _state.lastDiscard.id;
+    for (var i = 0; i < opts.length; i++) {
+      var seq = opts[i].seq;
+      var tilesHtml = '';
+      for (var j = 0; j < seq.length; j++) {
+        tilesHtml += miniTileHtml(seq[j], seq[j].id === claimedId ? 'claimed' : '');
+      }
+      html += '<button type="button" class="mj-chow-opt" data-chow-idx="' + i + '" onclick="window._mjChowPick(' + i + ')">' + tilesHtml + '</button>';
+    }
+    html += '<button type="button" class="mj-chow-cancel" aria-label="' + escapeHtml(t('cancel', isZh() ? '取消' : 'Cancel')) + '" onclick="window._mjChowCancel()">×</button>';
+    box.innerHTML = html;
+    box.style.display = 'flex';
+    if (bar) bar.classList.add('is-choosing');
+  }
+
+  var FAN_EN = {
+    '清一色': 'Pure Suit',
+    '混一色': 'Half Flush',
+    '七对': 'Seven Pairs',
+    '对对和': 'All Pungs',
+    '断幺': 'All Simples',
+    '自摸': 'Self-Draw',
+    '海底捞': 'Last Tile',
+    '杠上花': 'Kong Win',
+    '大三元': 'Big 3 Dragons',
+    '大四喜': 'Big 4 Winds',
+    '十三幺': '13 Orphans',
+    '百搭': 'Wildcard',
+    '平胡': 'Common Hand',
+    '杠': 'Kong',
+    '根': 'Root',
+    '封顶': 'Max Cap',
+    '被自摸': 'Self-Draw Paid',
+    '点炮': 'Dealt In',
+    '刮风下雨': 'Kong Rain',
+    '花猪': 'Flower Pig',
+    '大叫': 'Not Ready',
+  };
+
+  function localizeFanName(name) {
+    if (name === 'mj_buytile_wind') return t('mj_buytile_wind', isZh() ? '风花' : 'Wind');
+    if (name === 'mj_buytile_jian') return t('mj_buytile_jian', isZh() ? '箭花' : 'Dragon');
+    if (isZh()) return name;
+    return FAN_EN[name] || name;
+  }
+
+  function buildAllPlayerBreakdowns(state) {
+    if (!state || !Array.isArray(state.hands)) return [];
+    var n = state.hands.length;
+    if (Array.isArray(state.roundBreakdown) && state.roundBreakdown.length === n) {
+      return state.roundBreakdown;
+    }
+    var out = [];
+    for (var i = 0; i < n; i++) out.push({ items: [], fan: 0, total: 0, isWinner: false });
+    var winner = (typeof state.winner === 'number' && state.winner >= 0 && state.winner < n) ? state.winner : -1;
+    var wi = state.winInfo;
+    if (winner >= 0 && wi) {
+      var totalFan = typeof wi.fan === 'number' ? wi.fan : 1;
+      var selfDraw = !(wi.from >= 0);
+      var payersCount = selfDraw ? Math.max(1, n - 1) : 1;
+      var wItems = [];
+      if (Array.isArray(wi.details)) {
+        for (var di = 0; di < wi.details.length; di++) {
+          wItems.push({ name: wi.details[di].name, value: wi.details[di].fan, unit: 'fan' });
+        }
+      }
+      if (Array.isArray(wi.buyDetails) && wi.buyDetails.length > 0) {
+        for (var bi = 0; bi < wi.buyDetails.length; bi++) {
+          wItems.push({ name: wi.buyDetails[bi], value: 1, unit: 'fan' });
+        }
+      }
+      if (wItems.length === 0) {
+        wItems.push({ name: wi.type || '平胡', value: totalFan, unit: 'fan' });
+      }
+      out[winner].isWinner = true;
+      out[winner].fan = totalFan;
+      out[winner].items = wItems;
+      out[winner].total = (Array.isArray(state.roundScores) && typeof state.roundScores[winner] === 'number')
+        ? state.roundScores[winner] : (totalFan * payersCount);
+      for (var p = 0; p < n; p++) {
+        if (p === winner) continue;
+        if (selfDraw || wi.from === p) {
+          var pt = (Array.isArray(state.roundScores) && typeof state.roundScores[p] === 'number')
+            ? state.roundScores[p] : -totalFan;
+          out[p].items.push({ name: selfDraw ? '被自摸' : '点炮', value: -totalFan, unit: 'pts', to: winner });
+          out[p].total = pt;
+        }
+      }
+    } else if (Array.isArray(state.roundScores)) {
+      for (var s = 0; s < n; s++) {
+        if (typeof state.roundScores[s] === 'number') out[s].total = state.roundScores[s];
+      }
+    }
+    return out;
+  }
+
+  function measureTextW(str, fontPx) {
+    if (ctx && typeof ctx.measureText === 'function') {
+      try {
+        var w = ctx.measureText(str).width;
+        if (isFinite(w) && w > 0) return w;
+      } catch (e) {}
+    }
+    return String(str || '').length * fontPx * 0.72;
+  }
+
+  function formatBreakdownLines(bd, maxTextW, fontPx) {
+    if (!bd || (!bd.isWinner && (!bd.items || bd.items.length === 0))) return [];
+    var parts = [];
+    var items = bd.items || [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var nm = localizeFanName(it.name);
+      if (it.name === '封顶') {
+        parts.push(nm + ' ' + it.value + t('mj_fan_unit', '番'));
+      } else if (it.unit === 'fan') {
+        parts.push(nm + ' +' + it.value + t('mj_fan_unit', '番'));
+      } else {
+        parts.push(nm + ' ' + (it.value > 0 ? '+' : '') + it.value + (isZh() ? '分' : ''));
+      }
+    }
+    var totLabel = '';
+    if (bd.isWinner) {
+      totLabel = (isZh() ? '共 ' : 'Total ') + bd.fan + t('mj_fan_unit', '番');
+      if (typeof bd.total === 'number' && bd.total !== 0) {
+        totLabel += ' (' + (bd.total > 0 ? '+' : '') + bd.total + (isZh() ? '分' : '') + ')';
+      }
+    } else if (typeof bd.total === 'number') {
+      totLabel = (isZh() ? '共 ' : 'Total ') + (bd.total > 0 ? '+' : '') + bd.total + (isZh() ? '分' : '');
+    }
+    if (totLabel) parts.push(totLabel);
+    if (!parts.length) return [];
+
+    if (ctx) ctx.font = fontPx + 'px system-ui,"Microsoft YaHei",sans-serif';
+    var lines = [];
+    var cur = '';
+    for (var pi = 0; pi < parts.length; pi++) {
+      var seg = parts[pi];
+      var cand = cur ? (cur + ' · ' + seg) : seg;
+      if (!cur || measureTextW(cand, fontPx) <= maxTextW) {
+        cur = cand;
+      } else {
+        lines.push(cur);
+        cur = seg;
+        if (lines.length >= 3) break;
+      }
+    }
+    if (cur && lines.length < 3) lines.push(cur);
+    else if (cur && lines.length === 3 && totLabel && lines[2].indexOf(totLabel) < 0) {
+      lines[2] = lines[2] + ' · ' + totLabel;
+    }
+    return lines;
+  }
+
   function getScorePanelMetrics() {
     var hasBuy = Array.isArray(_state.buyTiles) && _state.buyTiles.length > 0;
     var playerCount = _state.hands.length;
     var compact = isFs() && H < 460;
-    var panelW = Math.min(380, W - 40);
-    var rowH = compact ? 26 : 36;
-    var listStart = compact ? 74 : 100;
-    var buyH = hasBuy ? (compact ? 48 : 60) : 0;
-    var btnBlock = compact ? 78 : 100;
-    var panelH = listStart + (playerCount > 0 ? playerCount * rowH : 240) + buyH + btnBlock;
+    var panelW = compact ? Math.min(540, W - 40) : Math.min(440, W - 32);
+    var listStart = compact ? 64 : 92;
+    var buyH = hasBuy ? (compact ? 44 : 58) : 0;
+    var btnBlock = compact ? 68 : 88;
+    var subFontPx = compact ? 10 : 11;
+    var mainH = compact ? 20 : 24;
+    var subLineH = compact ? 13 : 15;
+    var breakdowns = buildAllPlayerBreakdowns(_state);
+    var rows = [];
+    var rowsTotalH = 0;
+    for (var i = 0; i < playerCount; i++) {
+      var bd = breakdowns[i] || null;
+      var lines = formatBreakdownLines(bd, panelW - 44, subFontPx);
+      var rH = mainH + (lines.length > 0 ? (lines.length * subLineH + 4) : 4);
+      rows.push({ bd: bd, lines: lines, rowH: rH, mainH: mainH, subLineH: subLineH });
+      rowsTotalH += rH;
+    }
+    if (playerCount === 0) rowsTotalH = 140;
+    var panelH = listStart + rowsTotalH + buyH + btnBlock;
+    if (panelH > H - 12 && H > 120) {
+      var excess = panelH - (H - 12);
+      var trimStart = Math.min(12, Math.floor(excess * 0.4));
+      listStart = Math.max(48, listStart - trimStart);
+      btnBlock = Math.max(58, btnBlock - (excess - trimStart));
+      panelH = listStart + rowsTotalH + buyH + btnBlock;
+    }
     var px = (W - panelW) / 2;
-    var py = Math.max(8, (H - panelH) / 2);
+    var py = Math.max(6, Math.min(H - panelH - 6, (H - panelH) / 2));
     return {
       hasBuy: hasBuy,
       compact: compact,
       panelW: panelW,
       panelH: panelH,
-      rowH: rowH,
       listStart: listStart,
+      rows: rows,
+      rowsTotalH: rowsTotalH,
+      subFontPx: subFontPx,
       px: px,
       py: py,
-      nextY: py + panelH - (compact ? 74 : 90),
-      nextH: compact ? 30 : 36,
-      subY: py + panelH - (compact ? 36 : 42),
-      subH: compact ? 26 : 28
+      nextY: py + panelH - (compact ? 64 : 84),
+      nextH: compact ? 28 : 34,
+      subY: py + panelH - (compact ? 32 : 40),
+      subH: compact ? 24 : 28
     };
   }
 
@@ -5685,6 +5962,8 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   function drawScorePanel() {
     if (!_state || _state.phase !== 'over') return;
     if (nowMs() < _settleAt) return;
+    var fsToolsEl = isFs() && document.getElementById('mjFsTools');
+    if (fsToolsEl && fsToolsEl.style.display !== 'none') syncFsOverlays();
     var sm = getScorePanelMetrics();
     var panelW = sm.panelW;
     var panelH = sm.panelH;
@@ -5692,6 +5971,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     var py = sm.py;
 
     ctx.save();
+    ctx.textBaseline = 'alphabetic';
     // 半透明遮罩
     ctx.fillStyle = 'rgba(0,0,0,.65)';
     ctx.fillRect(0, 0, W, H);
@@ -5722,20 +6002,22 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     // 结果状态条：胡 / 未胡 / 平局（流局）
     var iWon = winnerList.indexOf(_playerIndex) >= 0;
     var resultText = winnerList.length === 0 ? t('mj_result_draw', '流局 · 平局')
-      : (iWon ? t('mj_result_win', '你胡了！') : t('mj_result_lose', '本局未胡'));
+      : (iWon ? t('mj_result_win', '你胡了！') : t('mj_result_lose', '你没胡'));
     ctx.fillStyle = iWon ? '#e05050' : 'rgba(255,255,255,.72)';
     ctx.font = 'bold ' + (sm.compact ? 13 : 14) + 'px system-ui,"Microsoft YaHei",sans-serif';
     ctx.fillText(resultText, W / 2, py + (sm.compact ? 56 : 78));
 
-    // 玩家列表
+    // 玩家列表（含每家番数/得分明细与合计）
     var cumScore = _state.cumulativeScore || [0,0,0,0];
     var dealerIdx = _state.dealerIndex || 0;
-    ctx.font = (sm.compact ? 13 : 14) + 'px system-ui,"Microsoft YaHei",sans-serif';
     var roundScores = _state.roundScores;
+    var curY = py + sm.listStart;
     for (var i = 0; i < _state.hands.length; i++) {
-      var yy = py + sm.listStart + i * sm.rowH;
+      var rm = sm.rows[i] || { lines: [], rowH: 26, mainH: 20, subLineH: 13 };
+      var yy = curY;
       var isDealer = (i === dealerIdx);
       var isWinner = winnerList.indexOf(i) >= 0;
+      ctx.font = (sm.compact ? 13 : 14) + 'px system-ui,"Microsoft YaHei",sans-serif';
       ctx.fillStyle = isWinner ? '#e05050' : (isDealer ? '#c8a45c' : 'rgba(255,255,255,.85)');
       ctx.textAlign = 'left';
       var pName = (window.gamePlayers && window.gamePlayers[i] && window.gamePlayers[i].name) || (t('mj_player', '玩家') + (i + 1));
@@ -5747,20 +6029,30 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       ctx.fillStyle = 'rgba(255,255,255,.85)';
       ctx.fillText((cumScore[i] || 0) + t('mj_score', '分'), px + panelW - 20, yy);
       // 本局变动（紧贴累计分左侧）
-      if (roundScores && typeof roundScores[i] === 'number' && roundScores[i] !== 0) {
-        var delta = roundScores[i];
+      var delta = (roundScores && typeof roundScores[i] === 'number') ? roundScores[i]
+        : (rm.bd && typeof rm.bd.total === 'number' ? rm.bd.total : 0);
+      if (delta !== 0) {
         var deltaText = (delta > 0 ? '+' : '') + Math.round(delta * 10) / 10;
         ctx.fillStyle = delta > 0 ? '#51cf66' : '#ff6b6b';
         ctx.font = '12px system-ui,"Microsoft YaHei",sans-serif';
         ctx.fillText(deltaText, px + panelW - 70, yy);
-        ctx.font = (sm.compact ? 13 : 14) + 'px system-ui,"Microsoft YaHei",sans-serif';
       }
+      // 每家明细小字行
+      if (rm.lines.length > 0) {
+        ctx.textAlign = 'left';
+        ctx.font = sm.subFontPx + 'px system-ui,"Microsoft YaHei",sans-serif';
+        ctx.fillStyle = isWinner ? 'rgba(255,216,138,.9)' : 'rgba(255,255,255,.65)';
+        for (var li = 0; li < rm.lines.length; li++) {
+          ctx.fillText(rm.lines[li], px + 22, yy + rm.mainH - 4 + li * rm.subLineH);
+        }
+      }
+      curY += rm.rowH;
     }
 
     // 买马（广东）：胡牌后从牌尾买的牌 + 加番
     var buyTiles = _state.buyTiles;
     if (Array.isArray(buyTiles) && buyTiles.length > 0) {
-      var byY = py + sm.listStart + _state.hands.length * sm.rowH + 4;
+      var byY = py + sm.listStart + sm.rowsTotalH + 4;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(255,255,255,.65)';
       ctx.font = '12px system-ui,"Microsoft YaHei",sans-serif';
@@ -5814,10 +6106,37 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   // 调试用：暴露内部状态到全局（便于 F12 Console 排查）
   window._mjGetState = function() { return _state; };
   window._mjGetPlayerIndex = function() { return _playerIndex; };
+  window._mjGetPlayerBreakdowns = function() { return _state ? buildAllPlayerBreakdowns(_state) : []; };
+  window._mjFindChowOptions = function() {
+    if (!_state || !_state.lastDiscard || !_state.hands) return [];
+    return findChowOptionsClient(_state.hands[_playerIndex], _state.lastDiscard);
+  };
   window._mjWin = function() { if (window.makeGameMove) window.makeGameMove({ type: 'win' }); };
-  window._mjPass = function() { if (window.makeGameMove) window.makeGameMove({ type: 'pass' }); };
+  window._mjPass = function() { _chowPicking = false; if (window.makeGameMove) window.makeGameMove({ type: 'pass' }); };
   window._mjChow = function() {
-    // 吃：广东才有。取最近的能吃组合（简化：让服务器校验，这里只发 type）
-    if (window.makeGameMove) window.makeGameMove({ type: 'chow', tiles: [] });
+    if (!_state || _state.phase !== 'claim' || !_state.lastDiscard) return;
+    var opts = findChowOptionsClient(_state.hands[_playerIndex], _state.lastDiscard);
+    if (!opts.length) return;
+    if (opts.length === 1) {
+      _chowPicking = false;
+      syncChowChooser();
+      if (window.makeGameMove) window.makeGameMove({ type: 'chow', tiles: opts[0].ids });
+      return;
+    }
+    _chowPicking = !_chowPicking;
+    drawControls();
+  };
+  window._mjChowPick = function(idx) {
+    if (!_state || _state.phase !== 'claim' || !_state.lastDiscard) return;
+    var opts = findChowOptionsClient(_state.hands[_playerIndex], _state.lastDiscard);
+    var pick = opts[idx];
+    if (!pick) return;
+    _chowPicking = false;
+    syncChowChooser();
+    if (window.makeGameMove) window.makeGameMove({ type: 'chow', tiles: pick.ids });
+  };
+  window._mjChowCancel = function() {
+    _chowPicking = false;
+    drawControls();
   };
 })();

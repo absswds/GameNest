@@ -193,6 +193,7 @@ exports.createState = () => {
     passed: [],
     lastPlay: null,
     lastPlayPlayer: -1,
+    seenCards: [],
     winner: null,
     scores: [],
     cumulativeScore: null,
@@ -224,6 +225,7 @@ exports.initGame = function(state, playerCount) {
   state.passed = new Array(playerCount).fill(false);
   state.lastPlay = null;
   state.lastPlayPlayer = -1;
+  state.seenCards = [];
   state.winner = null;
   state.scores = new Array(playerCount).fill(0);
   state.roundResult = null;
@@ -289,6 +291,8 @@ exports.handleMove = (data, state, playerIndex) => {
   state.lastPlay = { player: playerIndex, cards: played.map(c => ({ ...c })), play: check.play };
   state.lastPlayPlayer = playerIndex;
   state.passed = new Array(state.hands.length).fill(false);
+  if (!Array.isArray(state.seenCards)) state.seenCards = [];
+  for (const c of played) state.seenCards.push(c.id);
 
   if (state.hands[playerIndex].length === 0) {
     state.winner = playerIndex;

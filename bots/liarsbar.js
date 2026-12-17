@@ -1,7 +1,9 @@
 const { botName } = require('./lib/bot-name');
-const { getDifficulty } = require('./lib/difficulty');
+const { getDifficulty, isNightmare } = require('./lib/difficulty');
+const { sampleSearch, dealInto } = require('./lib/sample-search');
 
 exports.name = 'liarsbar';
+exports.nightmare = true;
 
 // Deck: 3 ranks x 8 copies, 4 wild, 1 ghost = 29 cards. Valid = theme rank or wild.
 const DECK_SIZE = 29;
@@ -73,12 +75,88 @@ function shouldSuspect(state, me, hand, myValid, diff) {
   return gain + forced > loss;
 }
 
+// ---- Nightmare: guess every hand and every face-down claim so that they explain the claims made ----
+const WORLD_DECK = [];
+for (const rank of ['J', 'Q', 'K']) for (const suit of ['s', 'h', 'd', 'c']) for (const k of [0, 1]) WORLD_DECK.push({ rank, suit, id: rank + suit + '-' + k });
+for (let i = 0; i < 4; i++) WORLD_DECK.push({ rank: '★', suit: 'wild', id: 'wild-' + i });
+WORLD_DECK.push({ rank: '👻', suit: 'ghost', id: 'ghost' });
+
+// What a sensible player lays down: matching cards first, then wilds, the ghost, and junk last
+function layOrder(card, theme) {
+  return card.rank === theme ? 0 : card.suit === 'wild' ? 1 : card.suit === 'ghost' ? 2 : 3;
+}
+
+// One guess plus how well it explains the claims (1 = everybody played sensibly)
+function guessTable(state, me) {
+  const mine = new Set(state.hands[me].map((c) => c.id));
+  const claims = (state.pileClaims || []).map((c) => ({ seat: c.playerIndex, k: c.count || c.cardIds.length }));
+  const held = state.hands.map((h, i) => (i === me ? 0 : h.length));
+  claims.forEach((c) => { held[c.seat] += c.k; });
+  const dealt = dealInto(WORLD_DECK.filter((c) => !mine.has(c.id)), held);
+  const pile = [];
+  let last = [], fit = 1;
+  for (const { seat, k } of claims) {
+    const from = dealt[seat].sort((a, b) => layOrder(a, state.themeRank) - layOrder(b, state.themeRank));
+    last = from.splice(0, k);
+    const good = last.filter((c) => layOrder(c, state.themeRank) <= 1).length;
+    if (good < k) fit *= k === 1 ? 0.8 : 0.12; // a lone bluff is common, a big one is not
+    else if (k < 3 && from.length && layOrder(from[0], state.themeRank) === 0) fit *= 0.35; // would have laid that one too
+    pile.push(...last);
+  }
+  return { hands: dealt.map((h, i) => (i === me ? state.hands[me].slice() : h)), pile, last, fit };
+}
+
+function guessWorld(state, me) {
+  const tries = Array.from({ length: 10 }, () => guessTable(state, me));
+  let r = Math.random() * tries.reduce((t, x) => t + x.fit, 0), at = 0;
+  while (at < tries.length - 1 && (r -= tries[at].fit) > 0) at++;
+  const g = tries[at];
+  const { hands, pileCards, lastPlayedCards, pileClaims, _bulletChamber, revealedPile, ...open } = state;
+  return Object.assign(structuredClone(open), {
+    hands: g.hands, pileCards: g.pile, lastPlayedCards: g.last.slice(), revealedPile: null,
+    pileClaims: pileClaims.map((c) => ({ playerIndex: c.playerIndex, cardIds: [], claimedRank: c.claimedRank })),
+    _bulletChamber: state.firedShots.map((f) => Math.min(6, f + 1 + Math.floor(Math.random() * (6 - f)))),
+    _options: Object.assign({}, state._options, { difficulty: 'hard' }),
+  });
+}
+
+// Every way to lay 1-3 cards, told apart by what the cards are worth this round
+function layings(hand, theme) {
+  const groups = [[], [], [], []];
+  for (const c of hand) groups[layOrder(c, theme)].push(c.id);
+  const out = [];
+  for (let a = 0; a <= Math.min(3, groups[0].length); a++)
+    for (let b = 0; a + b <= 3 && b <= groups[1].length; b++)
+      for (let g = 0; a + b + g <= 3 && g <= groups[2].length; g++)
+        for (let j = 0; a + b + g + j <= 3 && j <= groups[3].length; j++)
+          if (a + b + g + j) out.push({ action: 'play', cardIds: [].concat(groups[0].slice(0, a), groups[1].slice(0, b), groups[2].slice(0, g), groups[3].slice(0, j)) });
+  return out;
+}
+
+function nightmareMove(state, me, bots) {
+  const moves = layings(state.hands[me], state.themeRank);
+  if (state.lastClaimant >= 0 && state.lastClaimant !== me) moves.unshift({ action: 'suspect' });
+  return sampleSearch({
+    game: require('../games/liarsbar'), bots, me, moves,
+    deal: () => guessWorld(state, me),
+    done: (s) => s.winner !== null || !s.alive[me],
+    reward: (s) => (s.winner === me ? 1 : 0),
+    budgetMs: (state._options && state._options.botMs) || 300,
+    maxWorlds: 4000,
+  }).move;
+}
+
 exports.createBot = function (playerIndex) {
+  let world = null;
   return {
     name: botName(playerIndex, 'zh'),
     playerIndex: playerIndex,
     getMove: function (state) {
       const hand = state.hands[playerIndex] || [];
+      if (isNightmare(state) && state.phase === 'playing' && hand.length) {
+        if (!world) world = state.hands.map((_, i) => exports.createBot(i));
+        return nightmareMove(state, playerIndex, world);
+      }
 
       if (state.phase === 'shooting' && state.currentShooter === playerIndex) {
         return { action: 'shoot' };

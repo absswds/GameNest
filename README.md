@@ -4,14 +4,14 @@
 
 # GameNest
 
-**41 offline LAN board, card, mahjong, party, and real-time games — one phone or PC hosts, everyone else scans a QR code and plays in the browser.**
+**47 offline LAN board, card, mahjong, party, sports, and real-time games — one phone or PC hosts, everyone else scans a QR code and plays in the browser.**
 
-🚀 **[Live Demo](https://gamenest-4kww.onrender.com)** · 📦 **[Download APK / Windows EXE](https://github.com/absswds/GameNest/releases/latest)** · 📖 **[简体中文](README.zh-CN.md)**
+🚀 **[Live Demo](https://play.jntmkun.cv)** · 📦 **[Download APK / Windows EXE](https://github.com/absswds/GameNest/releases/latest)** · 📖 **[简体中文](README.zh-CN.md)**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/absswds/GameNest/actions/workflows/ci.yml/badge.svg)](https://github.com/absswds/GameNest/actions/workflows/ci.yml)
 [![Android APK](https://github.com/absswds/GameNest/actions/workflows/android-apk.yml/badge.svg)](https://github.com/absswds/GameNest/actions/workflows/android-apk.yml)
-[![Games](https://img.shields.io/badge/Games-41-blue.svg)](#game-catalog)
+[![Games](https://img.shields.io/badge/Games-47-blue.svg)](#game-catalog)
 [![Offline](https://img.shields.io/badge/Network-LAN%20%2F%20Offline-orange.svg)](#highlights)
 
 </div>
@@ -21,10 +21,10 @@
 ## Highlights
 
 - **100% offline-ready**: Runs over a phone hotspot or local WiFi with zero internet, zero accounts, and zero ads.
-- **Host once, play anywhere**: Host from an Android APK, a Windows standalone `.exe`, or Node.js. Players just scan a QR code, enter a room code, or tap the LAN room list in any browser.
-- **41 games & 3-tier AI**: Covers board, poker, mahjong, party, social deduction, puzzle races, and real-time battles — with Easy / Normal / Hard bots plus solo practice modes.
+- **Host once, play anywhere**: Host from an Android APK, a Windows standalone `.exe`, or Node.js. Players just scan a QR code, enter a room code, or tap the LAN room list in any browser. An Android host can switch apps or lock the screen: the room stays online, and the notification shows whose turn it is.
+- **47 games & per-bot AI**: Covers board, poker, mahjong, party, social deduction, puzzle races, sports, and real-time battles — with per-seat Easy / Normal / Hard bots (plus Nightmare in 20 strategy and card games), solo practice modes, and 20 illustrated animal avatars.
 - **True hidden info & instant resume**: Hands and secret roles are sent only to their owner. If you lock your phone or close the tab, the lobby resume card puts you right back in your seat.
-- **Bilingual & zero-build stack**: Full Chinese & English UI with built-in rules tutorials, built on Express 4, `ws`, and vanilla JS so adding a game is straightforward.
+- **Bilingual, light & dark, zero-build stack**: Full Chinese & English UI with built-in animated rule demos & tutorials, built on Express 4, `ws`, and vanilla JS so adding a game is straightforward.
 - **AI agents can play too**: Optional MCP server (`mcp/`) lets Claude, Cursor, Codex, and other agents join any room as a normal player. See [mcp/README.md](mcp/README.md).
 
 ## Screenshots
@@ -67,7 +67,7 @@
 ### Option 1: Ready-to-run builds (No Node.js needed)
 
 - **Android / Windows**: Download the latest APK or `GameNest-Windows.exe` from [GitHub Releases](https://github.com/absswds/GameNest/releases/latest).
-- **Try online**: Open the **[Live Demo](https://gamenest-4kww.onrender.com)** right in your browser.
+- **Try online**: Open the **[Live Demo](https://play.jntmkun.cv)** right in your browser.
 
 ### Option 2: Run from source (Node.js 18+)
 
@@ -86,10 +86,10 @@ Open `http://localhost:3000` on the host machine, and let friends on the same Wi
 | --- | :---: | --- |
 | **Board Games** | 9 | Tic Tac Toe, Gomoku, Chinese Chess, Chess, Checkers, Connect Four, Reversi, Go 9x9, Battleship |
 | **Cards & Tiles** | 12 | Texas Hold'em, Dou Dizhu, Run Fast, Guandan, Mahjong (Sichuan & Cantonese), Big Two, Hearts, Blackjack, Davinci Code, Rummikub, Liar's Bar, Three Kingdoms Showdown |
-| **Party** | 12 | Monopoly, Flight Chess (Ludo), UNO, Exploding Kittens, Werewolf, Who Is the Undercover, Draw & Guess, Quick Quiz, Liars Dice, Old Maid, Number Bomb, Truth or Dare |
+| **Party** | 15 | Monopoly, Flight Chess (Ludo), UNO, Exploding Kittens, Werewolf, Who Is the Undercover, Draw & Guess, Quick Quiz, Liars Dice, Old Maid, Number Bomb, Truth or Dare, Reflex Party, Charades, Mystery Soup |
 | **Puzzle** | 5 | Sheep Tile, 24 Game, Sudoku, 2048, Minesweeper Race |
-| **Real-time** | 2 | Suika Battle, Snake Battle |
-| **Sports** | 1 | Pool (Chinese 8-Ball & Snooker) |
+| **Real-time** | 3 | Suika Battle, Snake Battle, Bubble Gulp |
+| **Sports** | 3 | Pool (Chinese 8-Ball & Snooker), Air Hockey, Mini Golf |
 
 ## Commands
 

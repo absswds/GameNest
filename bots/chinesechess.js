@@ -4,9 +4,11 @@
 const ROWS = 10, COLS = 9;
 
 const { botName } = require('./lib/bot-name');
-const { getDepth, pickFor } = require('./lib/difficulty');
+const { getDepth, isNightmare, pickFor } = require('./lib/difficulty');
+const { chooseMove: chooseNightmareMove } = require('./lib/xiangqi-engine');
 
 exports.name = 'chinesechess';
+exports.nightmare = true;
 
 // Piece values for evaluation
 const PIECE_VALUES = {
@@ -304,6 +306,19 @@ exports.createBot = (playerIndex) => ({
 
     if (moves.length === 0) return null;
 
+    if (isNightmare(state)) {
+      const nm = chooseNightmareMove(state, side);
+      if (nm && moves.some(m =>
+        m.fromRow === nm.fromRow && m.fromCol === nm.fromCol &&
+        m.toRow === nm.toRow && m.toCol === nm.toCol
+      )) {
+        return {
+          from: { row: nm.fromRow, col: nm.fromCol },
+          to: { row: nm.toRow, col: nm.toCol },
+        };
+      }
+    }
+
     // Order by capture value
     moves.sort((a, b) => {
       const ca = board[a.toRow][a.toCol] ? (PIECE_VALUES[board[a.toRow][a.toCol].type] || 0) : 0;
@@ -314,15 +329,22 @@ exports.createBot = (playerIndex) => ({
     const depth = getDepth(state, DEPTHS);
     const seen = state._seen || {};
     const enemy = 1 - side;
-    const cands = [];
-    for (const move of moves) {
-      const cap = applyMove(board, move);
-      let val = minimax(board, depth - 1, -Infinity, Infinity, false, side);
-      // Don't shuffle back into positions that already happened (avoids endless repetition)
-      val -= 40 * (seen[require('../games/chinesechess').positionKey(board, enemy)] || 0);
-      undoMove(board, move, cap);
-      cands.push({ move, score: val });
-    }
+    const deadline = performance.now() + MAX_MS;
+    const scoreAll = (d, until) => {
+      const list = [];
+      for (const move of moves) {
+        if (performance.now() > until) return null;
+        const cap = applyMove(board, move);
+        let val = minimax(board, d - 1, -Infinity, Infinity, false, side);
+        // Don't shuffle back into positions that already happened (avoids endless repetition)
+        val -= 40 * (seen[require('../games/chinesechess').positionKey(board, enemy)] || 0);
+        undoMove(board, move, cap);
+        list.push({ move, score: val });
+      }
+      return list;
+    };
+    const shallow = scoreAll(depth - 1, Infinity);
+    const cands = scoreAll(depth, deadline) || shallow;
 
     const bestMove = pickFor(state, cands, PICK);
 
@@ -335,4 +357,5 @@ exports.createBot = (playerIndex) => ({
 
 // calibrated 2026-10-28 (scripts/bot-tier-eval.js --calibrate, lossK 4): all tiers search depth 3, weaker tiers sample hotter
 const DEPTHS = { easy: 3, normal: 3, hard: 3 };
+const MAX_MS = 1500; // only slow phones get here: they play the one-ply-shallower scores
 const PICK = { temp: { easy: 1000, normal: 120 }, lossK: { easy: 4, normal: 4 } };

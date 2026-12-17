@@ -76,8 +76,7 @@ function startNewRound(state) {
   state.lastPlayedCards = [];
   state.phase = 'playing';
 
-  state.currentPlayer = nextAlive(state, state.roundStarter || 0);
-  state.roundStarter = state.currentPlayer;
+  state.currentPlayer = state.roundStarter;
 }
 
 exports.createState = () => {
@@ -171,7 +170,7 @@ exports.handleMove = (data, state, playerIndex) => {
       return null;
     }
 
-    state.roundStarter = nextAlive(state, state.lastClaimant);
+    state.roundStarter = nextAlive(state, state.lastClaimant); // the seat after whoever was challenged leads
     startNewRound(state);
     return null;
   }

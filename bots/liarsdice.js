@@ -1,4 +1,5 @@
-const { pickFor } = require('./lib/difficulty');
+const { pickFor, isNightmare } = require('./lib/difficulty');
+const { sampleSearch } = require('./lib/sample-search');
 
 // Calibrated 2026-11-22 with scripts/bot-tier-eval.js liarsdice --calibrate --dup:
 // hard beats temp 13 about 68% and temp 45 about 98% of 40 games.
@@ -114,12 +115,54 @@ function buildCandidates(state, playerIndex) {
   return cands;
 }
 
+// Nightmare: guess the other cups so that they fit the bids made so far, then play the round out.
+// How many dice a player holds of the faces they have been bidding says how well a guess fits.
+function guessDice(state, me) {
+  const n = state.diceCounts.length;
+  const roll = (k) => Array.from({ length: k }, () => 1 + Math.floor(Math.random() * 6));
+  const dice = state.diceCounts.map((k, i) => (i === me ? state.dice[me].slice() : null));
+  for (let p = 0; p < n; p++) {
+    if (p === me) continue;
+    const faces = [...new Set((state.bidHistory || []).filter((b) => b.player === p).slice(-2).map((b) => b.face))];
+    const tries = Array.from({ length: faces.length ? 8 : 1 }, () => roll(state.diceCounts[p]));
+    const ws = tries.map((d) => Math.exp(0.7 * faces.reduce((s, f) => s + countOwnMatching(d, f, state.onesWildNow), 0)));
+    let r = Math.random() * ws.reduce((a, b) => a + b, 0), at = 0;
+    while (at < tries.length - 1 && (r -= ws[at]) > 0) at++;
+    dice[p] = tries[at];
+  }
+  return dice;
+}
+
+function nightmareMove(state, me, bots) {
+  const game = require('../games/liarsdice');
+  const cands = buildCandidates(state, me).sort((a, b) => b.score - a.score).slice(0, 10);
+  const alive = state.diceCounts.filter((c) => c > 0).length;
+  const { dice, lastReveal, ...open } = state;
+  return sampleSearch({
+    game, bots, me,
+    moves: cands.map((c) => c.move),
+    deal: () => Object.assign(structuredClone(open), {
+      dice: guessDice(state, me), lastReveal: null,
+      _options: Object.assign({}, state._options, { difficulty: 'hard' }),
+    }),
+    done: (s) => s.phase !== 'playing',
+    reward: (s) => (s.lastReveal.loser === me ? -1 : 1 / (alive - 1)),
+    budgetMs: (state._options && state._options.botMs) || 250,
+    maxWorlds: 1500,
+  }).move;
+}
+
 function createBot(playerIndex) {
+  let bots = null;
   return {
     getMove(state) {
       if (!state) return null;
       if (state.phase === 'reveal') return { type: 'next' };
       if (state.phase !== 'playing') return null;
+      if (isNightmare(state) && Array.isArray(state.dice[playerIndex]) && state.dice[playerIndex].length) {
+        if (!bots) bots = state.diceCounts.map((_, i) => createBot(i));
+        return nightmareMove(state, playerIndex, bots);
+      }
       const cands = buildCandidates(state, playerIndex);
       return pickFor(state, cands, PICK);
     },
@@ -128,5 +171,6 @@ function createBot(playerIndex) {
 
 module.exports = {
   name: 'liarsdice',
+  nightmare: true,
   createBot,
 };

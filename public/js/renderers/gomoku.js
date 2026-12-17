@@ -6,11 +6,58 @@
   var _listenerAttached = false;
   var _lastState = null;  // remember last board so resize() can redraw
   var _prevBoard = null;
+  var _prevMoveLen = null;
   var _lastMove = null;   // {row, col} derived by diffing boards (state has no lastMove)
-  var _anim = null;       // {row, col, start}
+  var _anim = null;       // {row, col, start, dur}
+  var _lastMovePulse = null; // {row, col, start, dur}
+  var _rafId = null;
   var _hover = null;      // {row, col} desktop placement preview
   var _myTurn = false;
   var _myColor = 0;
+  var _prevTurn = null;
+  var _tapHintDismissed = false;
+
+  var PLACE_DUR = 220;
+  var PULSE_DUR = 180;
+
+  function nowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+  }
+
+  function isReduced() {
+    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+  }
+
+  function stopAnim() {
+    _anim = null;
+    _lastMovePulse = null;
+    if (_rafId) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(_rafId);
+      _rafId = null;
+    }
+  }
+
+  function ensureTick() {
+    if (_rafId || isReduced() || !canvas || canvas.isConnected === false) return;
+    if ((_anim || _lastMovePulse) && typeof requestAnimationFrame === 'function') {
+      _rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function boardsEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var r = 0; r < SIZE; r++) {
+      if (!b[r]) return false;
+      for (var c = 0; c < SIZE; c++) {
+        if (a[r][c] !== b[r][c]) return false;
+      }
+    }
+    return true;
+  }
+
+  function isCoarsePointer() {
+    return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  }
 
   function isForbiddenCell(state, row, col) {
     if (!state || !_myTurn || _myColor !== 0 || !Array.isArray(state.forbidden)) return false;
@@ -22,30 +69,47 @@
 
   window.gameRenderers.set('gomoku', {
     init: function(container) {
-      container.innerHTML = '<div class="gomoku-wrap" id="gomokuWrap"><div id="gomokuRenjuBadge" style="display:none;text-align:center;font-size:12px;font-weight:700;color:#c0392b;margin-bottom:6px;"></div><canvas id="gomokuCanvas"></canvas></div>';
+      var _gkInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('gomoku') : null;
+      var _gkLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+      var _gkCat = window.__LANG && window.__LANG[_gkLang] && window.__LANG[_gkLang].catalog && window.__LANG[_gkLang].catalog.gomoku;
+      var _gkLabel = String((_gkInfo && _gkInfo.name) || (_gkCat && _gkCat.name) || (_gkLang === 'en' ? 'Gomoku' : '五子棋')).replace(/"/g, '&quot;');
+      container.innerHTML = '<div class="gomoku-wrap" id="gomokuWrap"><div id="gomokuRenjuBadge" style="display:none;text-align:center;font-size:12px;font-weight:700;color:#c0392b;margin-bottom:6px;"></div><canvas id="gomokuCanvas" role="img" aria-label="' + _gkLabel + '"></canvas></div>';
       canvas = document.getElementById('gomokuCanvas');
-      _prevBoard = null; _lastMove = null; _hover = null;
+      stopAnim();
+      _lastState = null; _prevBoard = null; _prevMoveLen = null; _lastMove = null; _hover = null; _prevTurn = null; _tapHintDismissed = false;
       resize();
       canvas.addEventListener('click', function(e) {
         var cell = cellAt(e);
-        if (!cell) return;
+        if (!cell) {
+          if (_hover) { _hover = null; if (_lastState) draw(_lastState); }
+          return;
+        }
         // Touch screens: cells are ~23px, too small for a one-tap commit. First tap previews
         // the stone, tapping the same intersection again places it.
-        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && _myTurn) {
+        if (isCoarsePointer() && _myTurn) {
+          var isTaken = _lastState && _lastState.board[cell.row][cell.col] !== null;
+          var isForb = _lastState && isForbiddenCell(_lastState, cell.row, cell.col);
+          if (isTaken || isForb) {
+            _hover = null;
+            if (window.showToast) window.showToast(_t(isTaken ? 'toast_cell_taken' : 'gk_forbidden_move'));
+            if (_lastState) draw(_lastState);
+            return;
+          }
           var same = _hover && _hover.row === cell.row && _hover.col === cell.col;
           if (!same) {
-            _hover = _lastState && _lastState.board[cell.row][cell.col] === null ? cell : null;
-            if (!_hover && window.showToast) window.showToast(_t('toast_cell_taken'));
+            _hover = cell;
             if (_lastState) draw(_lastState);
             return;
           }
           _hover = null;
+          _tapHintDismissed = true;
+          if (_lastState) draw(_lastState);
         }
         window.makeGameMove({ row: cell.row, col: cell.col });
       });
       canvas.addEventListener('mousemove', function(e) {
         // A tap fires a compatibility mousemove before click; it must not arm the preview.
-        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
+        if (isCoarsePointer()) return;
         var cell = _myTurn ? cellAt(e) : null;
         if (cell && _lastState && (_lastState.board[cell.row][cell.col] !== null || isForbiddenCell(_lastState, cell.row, cell.col))) cell = null;
         var changed = (cell && (!_hover || _hover.row !== cell.row || _hover.col !== cell.col)) || (!cell && _hover);
@@ -53,31 +117,84 @@
         if (changed && _lastState) draw(_lastState);
       });
       canvas.addEventListener('mouseleave', function() {
+        if (isCoarsePointer()) return;
         if (_hover) { _hover = null; if (_lastState) draw(_lastState); }
       });
       if (!_listenerAttached) {
         window.addEventListener('resize', function() { resize(); });
         window.addEventListener('orientationchange', function() { setTimeout(resize, 100); });
+        document.addEventListener('click', function(e) {
+          if (!isCoarsePointer()) return;
+          if (!_hover || !canvas || !canvas.isConnected) return;
+          if (e.target === canvas) return;
+          _hover = null;
+          if (_lastState) draw(_lastState);
+        });
         _listenerAttached = true;
       }
     },
     render: function(state, container, playerIndex, winner) {
+      if (!canvas || !state || !state.board) return;
+      var mh = state.moveHistory || [];
+      var ts = nowMs();
+      var reduced = isReduced();
+      var isFirst = _prevMoveLen === null || !_prevBoard;
+      var isUndoOrReset = !isFirst && (mh.length < _prevMoveLen || (mh.length === 0 && _prevMoveLen > 0));
+      var isJump = !isFirst && (mh.length - _prevMoveLen > 1);
+      var isSingleMove = !isFirst && mh.length === _prevMoveLen + 1;
       var boardChanged = false;
-      if (_prevBoard) {
-        for (var r = 0; r < SIZE; r++) {
-          for (var c = 0; c < SIZE; c++) {
-            if (_prevBoard[r][c] === null && state.board[r][c] !== null) {
-              boardChanged = true;
-              _lastMove = { row: r, col: c };
-              _anim = { row: r, col: c, start: performance.now() };
+
+      if (isFirst || isUndoOrReset || isJump) {
+        stopAnim();
+        var lm = mh.length > 0 ? mh[mh.length - 1] : null;
+        if (lm && Number.isInteger(lm.row) && Number.isInteger(lm.col)) {
+          _lastMove = { row: lm.row, col: lm.col };
+        } else {
+          _lastMove = null;
+        }
+      } else if (isSingleMove) {
+        var placed = null;
+        var lastEntry = mh[mh.length - 1];
+        if (lastEntry && Number.isInteger(lastEntry.row) && Number.isInteger(lastEntry.col) &&
+            _prevBoard[lastEntry.row] && _prevBoard[lastEntry.row][lastEntry.col] === null &&
+            state.board[lastEntry.row] && state.board[lastEntry.row][lastEntry.col] !== null) {
+          placed = { row: lastEntry.row, col: lastEntry.col };
+        } else {
+          for (var r = 0; r < SIZE && !placed; r++) {
+            for (var c = 0; c < SIZE; c++) {
+              if (_prevBoard[r][c] === null && state.board[r][c] !== null) {
+                placed = { row: r, col: c };
+                break;
+              }
             }
           }
         }
+        if (placed) {
+          boardChanged = true;
+          _lastMove = placed;
+          stopAnim();
+          if (!reduced) {
+            _anim = { row: placed.row, col: placed.col, start: ts, dur: PLACE_DUR };
+            _lastMovePulse = { row: placed.row, col: placed.col, start: ts + PLACE_DUR, dur: PULSE_DUR };
+          }
+        }
+      } else if (!boardsEqual(_prevBoard, state.board)) {
+        stopAnim();
+        _lastMove = null;
       }
+
+      if (reduced) stopAnim();
+
+      _prevMoveLen = mh.length;
       _prevBoard = state.board.map(function(row) { return row.slice(); });
+      var turnChanged = _prevTurn !== null && _prevTurn !== state.currentPlayer;
+      _prevTurn = state.currentPlayer;
       _myTurn = state.winner === null && state.currentPlayer === playerIndex;
       _myColor = playerIndex;
-      if (!_myTurn || boardChanged) _hover = null;
+      if (!_myTurn || boardChanged || turnChanged ||
+          (_hover && (state.board[_hover.row][_hover.col] !== null || isForbiddenCell(state, _hover.row, _hover.col)))) {
+        _hover = null;
+      }
       var rBadge = document.getElementById('gomokuRenjuBadge');
       if (rBadge) {
         var renjuOn = !!(state._options && (state._options.renju === true || state._options.renju === 'true'));
@@ -85,14 +202,16 @@
         if (renjuOn) rBadge.textContent = typeof _t === 'function' ? _t('gk_renju_badge') : '禁手已开';
       }
       _lastState = state;
-      if (_anim && !(window.Motion && window.Motion.reduced())) animate(); else { _anim = null; draw(state); }
+      draw(state, ts);
+      if (!reduced) ensureTick();
     }
   });
 
   function cellAt(e) {
     var rect = canvas.getBoundingClientRect();
-    var x = e.clientX - rect.left;
-    var y = e.clientY - rect.top;
+    var scale = rect.width > 0 ? (boardW / rect.width) : 1;
+    var x = (e.clientX - rect.left) * scale;
+    var y = (e.clientY - rect.top) * scale;
     var col = Math.round((x - padding) / cellSize);
     var row = Math.round((y - padding) / cellSize);
     if (row < 0 || row >= SIZE || col < 0 || col >= SIZE) return null;
@@ -100,11 +219,22 @@
     return { row: row, col: col };
   }
 
-  function animate() {
-    if (!_anim || !_lastState) return;
-    draw(_lastState);
-    if (performance.now() - _anim.start < 220) requestAnimationFrame(animate);
-    else { _anim = null; draw(_lastState); }
+  function tick(now) {
+    _rafId = null;
+    if (!canvas || canvas.isConnected === false) {
+      stopAnim();
+      return;
+    }
+    var ts = typeof now === 'number' ? now : nowMs();
+    if (isReduced()) {
+      stopAnim();
+      if (_lastState) draw(_lastState, ts);
+      return;
+    }
+    if (_anim && ts - _anim.start >= _anim.dur) _anim = null;
+    if (_lastMovePulse && ts - _lastMovePulse.start >= _lastMovePulse.dur) _lastMovePulse = null;
+    if (_lastState) draw(_lastState, ts);
+    ensureTick();
   }
 
   function resize() {
@@ -125,8 +255,8 @@
     boardW = size;
     padding = boardW / (SIZE + 1);
     cellSize = (boardW - padding * 2) / (SIZE - 1);
-    // Setting canvas.width/height clears the canvas — redraw the last board
-    if (_lastState) draw(_lastState);
+    // Setting canvas.width/height clears the canvas — redraw the last board (a running animation carries on)
+    if (_lastState) draw(_lastState, nowMs());
   }
 
   function roundRect(x, y, w, h, r) {
@@ -196,8 +326,9 @@
     return null;
   }
 
-  function draw(state) {
-    if (!ctx) return;
+  function draw(state, now) {
+    if (!ctx || !canvas) return;
+    var ts = typeof now === 'number' ? now : nowMs();
     var w = boardW;
     drawWood(w);
 
@@ -227,17 +358,44 @@
         var cx = padding + col * cellSize;
         var cy = padding + row * cellSize;
         var radius = baseR;
-        if (_anim && _anim.row === row && _anim.col === col) {
-          var t = Math.min((performance.now() - _anim.start) / 220, 1);
+        if (_anim && _anim.row === row && _anim.col === col && ts - _anim.start < _anim.dur) {
+          var t = Math.max(0, Math.min((ts - _anim.start) / _anim.dur, 1));
           radius = baseR * (0.6 + 0.4 * (1 - Math.pow(1 - t, 3)));
         }
         stone(cx, cy, radius, state.board[row][col] === 0);
       }
     }
 
-    if (_hover && state.board[_hover.row][_hover.col] === null && !isForbiddenCell(state, _hover.row, _hover.col)) {
-      stone(padding + _hover.col * cellSize, padding + _hover.row * cellSize, baseR, _myColor === 0, 0.35);
+    if (_lastMovePulse) {
+      var lpElapsed = ts - _lastMovePulse.start;
+      if (lpElapsed >= 0 && lpElapsed < _lastMovePulse.dur) {
+        var lpP = lpElapsed / _lastMovePulse.dur;
+        var lpE = 1 - Math.pow(1 - lpP, 2);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(218, 165, 65, ' + (0.82 * (1 - lpP)).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(2, cellSize * 0.08) * (1 - 0.35 * lpP);
+        ctx.beginPath();
+        ctx.arc(padding + _lastMovePulse.col * cellSize, padding + _lastMovePulse.row * cellSize, cellSize * (0.44 + 0.28 * lpE), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
+
+    var hasGhost = !!(_hover && _myTurn && state.board[_hover.row][_hover.col] === null && !isForbiddenCell(state, _hover.row, _hover.col));
+    if (hasGhost) {
+      var gx = padding + _hover.col * cellSize;
+      var gy = padding + _hover.row * cellSize;
+      stone(gx, gy, baseR, _myColor === 0, 0.4);
+      ctx.save();
+      ctx.strokeStyle = '#c8a45c';
+      ctx.lineWidth = Math.max(1.5, cellSize * 0.08);
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.arc(gx, gy, baseR + 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (window.setStageHint) window.setStageHint(isCoarsePointer() && hasGhost && !_tapHintDismissed ? _t('board_tap_again') : '');
 
     if (_myTurn && _myColor === 0 && Array.isArray(state.forbidden) && state.forbidden.length > 0) {
       ctx.save();

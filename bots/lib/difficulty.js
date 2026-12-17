@@ -1,8 +1,15 @@
 // bots/lib/difficulty.js
 // Read difficulty option from state and map to depth or heuristic behavior.
 
+// 'nightmare' reads as 'hard' here, so a bot without a nightmare mode just plays its hard game.
+// A bot that has one exports `nightmare: true` and asks isNightmare(state).
 function getDifficulty(state) {
-  return (state && state._options && state._options.difficulty) || 'normal';
+  const d = (state && state._options && state._options.difficulty) || 'normal';
+  return d === 'nightmare' ? 'hard' : d;
+}
+
+function isNightmare(state) {
+  return !!(state && state._options && state._options.difficulty === 'nightmare');
 }
 
 function getDepth(state, depthMap) {
@@ -75,4 +82,4 @@ function pickFor(state, cands, opts) {
   return pickByDifficulty(cands, diff, opts2);
 }
 
-module.exports = { getDepth, getDifficulty, isEasy, isHard, maybeBlunder, pickByDifficulty, pickFor };
+module.exports = { getDepth, getDifficulty, isNightmare, isEasy, isHard, maybeBlunder, pickByDifficulty, pickFor };

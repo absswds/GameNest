@@ -1,3 +1,5 @@
+// Liar's Dice (大话骰 / 吹牛骰) — CardTable deep mahogany tavern table with opponent
+// seats + bid bubbles, center current bid / reveal dice grid, and bottom dice + picker dock.
 (function () {
   var STYLE_ID = 'ld-renderer-styles';
   var FACE_ORDER = [2, 3, 4, 5, 6, 1];
@@ -11,87 +13,118 @@
   };
 
   var STYLES = [
-    '.ld-board { display:flex; flex-direction:column; gap:10px; max-width:760px; margin:0 auto; padding:8px; box-sizing:border-box; }',
-    '.ld-topbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; background:var(--surface, #1e293b); border:1px solid var(--border, #334155); border-radius:12px; padding:8px 12px; }',
-    '.ld-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; font-weight:600; }',
-    '.ld-pill { display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:600; background:rgba(148,163,184,0.16); color:var(--text, #f8fafc); }',
-    '.ld-pill--wild { background:rgba(245,158,11,0.2); color:#fbbf24; border:1px solid rgba(245,158,11,0.35); }',
-    '.ld-pill--used { background:rgba(239,68,68,0.16); color:#f87171; }',
-    '.ld-turn { font-size:13px; font-weight:700; color:var(--text, #f8fafc); }',
-    '.ld-turn--mine { color:#34d399; }',
-    '.ld-timer-wrap { width:100%; height:5px; border-radius:999px; background:rgba(148,163,184,0.2); overflow:hidden; }',
-    '.ld-timer-fill { height:100%; border-radius:999px; background:linear-gradient(90deg, #38bdf8, #34d399); transition:width 0.1s linear; }',
-    '.ld-timer-fill--low { background:linear-gradient(90deg, #f97316, #ef4444); }',
-    '.ld-seats { display:grid; grid-template-columns:repeat(auto-fit, minmax(112px, 1fr)); gap:8px; }',
-    '.ld-seat { display:flex; flex-direction:column; gap:4px; padding:8px 10px; border-radius:10px; background:var(--surface, #1e293b); border:1px solid var(--border, #334155); transition:border-color 0.2s, box-shadow 0.2s, opacity 0.2s; }',
-    '.ld-seat--active { border-color:#38bdf8; box-shadow:0 0 0 2px rgba(56,189,248,0.25); }',
-    '.ld-seat--out { opacity:0.45; }',
-    '.ld-seat-head { display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:13px; font-weight:600; }',
-    '.ld-seat-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
-    '.ld-cup-row { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-muted, #94a3b8); }',
-    '.ld-cup-icon { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:6px; background:rgba(56,189,248,0.14); font-size:13px; }',
-    '.ld-seat-tag { font-size:11px; font-weight:700; color:#fbbf24; }',
-    '.ld-left-col { display:flex; flex-direction:column; gap:10px; }',
-    '.ld-arena { background:radial-gradient(circle at top, rgba(16,185,129,0.14), rgba(15,23,42,0.65)); border:1px solid var(--border, #334155); border-radius:14px; padding:14px; display:flex; flex-direction:column; align-items:center; gap:10px; }',
-    '.ld-current-bid { display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; }',
-    '.ld-bid-qty { font-size:30px; font-weight:800; line-height:1; letter-spacing:-0.02em; }',
-    '.ld-bid-x { font-size:20px; font-weight:700; color:var(--text-muted, #94a3b8); }',
-    '.ld-bid-by { font-size:13px; color:var(--text-muted, #94a3b8); text-align:center; }',
-    '.ld-history { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; }',
-    '.ld-hist-chip { display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:999px; font-size:11px; background:rgba(15,23,42,0.55); border:1px solid rgba(148,163,184,0.2); color:var(--text-muted, #cbd5e1); }',
-    '.ld-die { display:inline-grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 1fr); gap:2px; padding:5px; width:42px; height:42px; border-radius:9px; background:#f8fafc; border:2px solid #cbd5e1; box-sizing:border-box; box-shadow:0 2px 6px rgba(0,0,0,0.28); flex-shrink:0; }',
-    '.ld-die--lg { width:48px; height:48px; padding:6px; border-radius:10px; }',
-    '.ld-die--sm { width:30px; height:30px; padding:3px; border-radius:6px; gap:1px; }',
-    '.ld-die--xs { width:22px; height:22px; padding:2px; border-radius:5px; gap:1px; border-width:1px; }',
-    '.ld-die--match { border-color:#10b981; background:#ecfdf5; box-shadow:0 0 0 2px rgba(16,185,129,0.45); }',
-    '.ld-die--wild { border-color:#f59e0b; background:#fffbeb; box-shadow:0 0 0 2px rgba(245,158,11,0.45); }',
-    '.ld-die--dim { opacity:0.42; }',
-    '.ld-pip { width:100%; height:100%; border-radius:50%; background:transparent; }',
-    '.ld-pip--on { background:#0f172a; }',
-    '.ld-die--one .ld-pip--on { background:#dc2626; }',
-    '.ld-reveal-banner { font-size:15px; font-weight:700; text-align:center; }',
-    '.ld-reveal-sub { font-size:13px; color:var(--text-muted, #cbd5e1); text-align:center; }',
-    '.ld-reveal-grid { width:100%; display:flex; flex-direction:column; gap:6px; }',
-    '.ld-reveal-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-radius:9px; background:rgba(15,23,42,0.55); border:1px solid rgba(148,163,184,0.18); }',
-    '.ld-reveal-row--loser { border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.12); }',
-    '.ld-reveal-name { font-size:13px; font-weight:600; min-width:80px; }',
-    '.ld-reveal-dice { display:flex; flex-wrap:wrap; gap:5px; justify-content:flex-end; }',
-    '.ld-mine { background:var(--surface, #1e293b); border:1px solid var(--border, #334155); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:10px; }',
-    '.ld-mine-head { display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:600; }',
-    '.ld-my-dice { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; min-height:46px; }',
-    '.ld-controls { display:flex; flex-direction:column; gap:10px; }',
-    '.ld-picker-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }',
-    '.ld-qty-box { display:inline-flex; align-items:center; gap:8px; background:rgba(15,23,42,0.45); padding:4px 8px; border-radius:10px; border:1px solid var(--border, #334155); }',
-    '.ld-step-btn { min-width:44px; min-height:44px; border-radius:8px; border:1px solid var(--border, #475569); background:var(--surface-2, #334155); color:var(--text, #f8fafc); font-size:20px; font-weight:700; cursor:pointer; }',
-    '.ld-step-btn:disabled { opacity:0.35; cursor:not-allowed; }',
-    '.ld-qty-val { min-width:34px; text-align:center; font-size:22px; font-weight:800; }',
-    '.ld-face-grid { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; flex:1; }',
-    '.ld-face-btn { min-width:46px; min-height:46px; padding:4px; border-radius:10px; border:2px solid transparent; background:rgba(15,23,42,0.45); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:border-color 0.15s, transform 0.12s; }',
-    '.ld-face-btn--sel { border-color:#38bdf8; background:rgba(56,189,248,0.18); transform:translateY(-1px); }',
-    '.ld-actions { display:flex; gap:10px; flex-wrap:wrap; }',
-    '.ld-act-btn { flex:1; min-width:130px; min-height:46px; font-size:15px; font-weight:700; border-radius:10px; cursor:pointer; }',
-    '.ld-btn-challenge { background:#ef4444; color:#fff; border:none; }',
-    '.ld-btn-challenge:disabled { opacity:0.4; cursor:not-allowed; }',
-    '.ld-btn-next { min-height:44px; min-width:160px; font-weight:700; }',
-    '@media (orientation: landscape) and (max-height: 540px) {',
-    '  .ld-board { display:grid; grid-template-columns:1fr 1.15fr; grid-template-rows:auto 1fr; gap:8px; max-width:960px; padding:6px; }',
-    '  .ld-topbar { grid-column:1 / -1; padding:6px 10px; }',
-    '  .ld-seats { grid-template-columns:repeat(auto-fit, minmax(96px, 1fr)); gap:6px; }',
-    '  .ld-arena { padding:10px; gap:6px; }',
-    '  .ld-mine { padding:9px; gap:8px; justify-content:space-between; }',
-    '  .ld-die { width:36px; height:36px; padding:4px; }',
-    '  .ld-die--sm { width:26px; height:26px; }',
-    '  .ld-face-btn { min-width:44px; min-height:44px; }',
+    '#ldWrap.ct.th-mahogany { --ct-hi: #743329; --ct-mid: #4d1f19; --ct-lo: #290e0c; }',
+    '#ldWrap .ct-seats { gap: 4px; }',
+    '#ldWrap .ct-seat { gap: 2px; flex: 1 1 0; max-width: 112px; }',
+    '#ldWrap .ct-ava { width: 42px; height: 42px; font-size: 23px; }',
+    '#ldWrap .ct-count { border-radius: 6px; background: linear-gradient(145deg, #3a201b, #1d0d0a); min-width: 21px; height: 26px; font-size: 12.5px; right: -12px; bottom: -4px; }',
+    '#ldWrap .ct-count.is-low { background: linear-gradient(145deg, #d9523f, #a82c1e); }',
+    '#ldWrap .ct-name { font-size: 11.5px; margin-top: 2px; }',
+    '#ldWrap .ct-tag { font-size: 10.5px; padding: 1px 7px; }',
+    '#ldWrap .ld-seat-bid { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; background: rgba(0,0,0,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); font-size: 11px; font-weight: 800; color: rgba(255,255,255,.88); font-variant-numeric: tabular-nums; }',
+    '#ldWrap .ld-seat-bid.is-current { background: rgba(240,197,104,.22); box-shadow: inset 0 0 0 1px rgba(240,197,104,.75); color: #fde68a; }',
+
+    '#ldWrap .ct-center { gap: 8px; min-height: 92px; }',
+    '#ldWrap .ld-meta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }',
+    '#ldWrap .ld-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(0,0,0,.3); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); color: rgba(255,255,255,.92); }',
+    '#ldWrap .ld-pill--wild { background: rgba(245,158,11,.24); color: #fde68a; box-shadow: inset 0 0 0 1px rgba(245,158,11,.55); }',
+    '#ldWrap .ld-pill--used { background: rgba(239,68,68,.24); color: #fecaca; box-shadow: inset 0 0 0 1px rgba(239,68,68,.45); }',
+    '#ldWrap .ld-timer-wrap { width: min(260px, 84%); height: 5px; border-radius: 999px; background: rgba(0,0,0,.34); overflow: hidden; }',
+    '#ldWrap .ld-timer-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f6d27e, #34d399); transition: width 0.1s linear; }',
+    '#ldWrap .ld-timer-fill--low { background: linear-gradient(90deg, #f97316, #ef4444); }',
+
+    '#ldWrap .ld-bid-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 18px; }',
+    '#ldWrap .ld-current-bid { display: flex; align-items: center; justify-content: center; gap: 8px; }',
+    '#ldWrap .ld-bid-qty { font-size: 32px; font-weight: 900; line-height: 1; color: #fde68a; font-variant-numeric: tabular-nums; }',
+    '#ldWrap .ld-bid-unit { font-size: 18px; font-weight: 800; color: rgba(255,255,255,.88); }',
+    '#ldWrap .ld-bid-by { font-size: 12.5px; color: rgba(255,255,255,.84); text-align: center; }',
+
+    '.ld-die { display: inline-grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2px; padding: 5px; width: 38px; height: 38px; border-radius: 8px; background: #fffdf8; border: 2px solid #d6cfc2; box-sizing: border-box; box-shadow: 0 2px 6px rgba(0,0,0,.35); flex-shrink: 0; }',
+    '.ld-die--lg { width: 46px; height: 46px; padding: 6px; border-radius: 10px; }',
+    '.ld-die--sm { width: 26px; height: 26px; padding: 3px; border-radius: 6px; gap: 1px; border-width: 1.5px; }',
+    '.ld-die--xs { width: 18px; height: 18px; padding: 2px; border-radius: 4px; gap: 1px; border-width: 1px; }',
+    '.ld-die--match { border-color: #34d399; background: #ecfdf5; box-shadow: 0 0 0 2px rgba(52,211,153,.55); }',
+    '.ld-die--wild { border-color: #fbbf24; background: #fffbeb; box-shadow: 0 0 0 2px rgba(251,191,36,.55); }',
+    '.ld-die--dim { opacity: 0.42; }',
+    '.ld-pip { width: 100%; height: 100%; border-radius: 50%; background: transparent; }',
+    '.ld-pip--on { background: #1c1917; }',
+    '.ld-die--one .ld-pip--on { background: #dc2626; }',
+
+    '#ldWrap .ld-reveal-banner { font-size: 14px; font-weight: 800; color: #fde68a; text-align: center; }',
+    '#ldWrap .ld-reveal-sub { font-size: 12px; color: rgba(255,255,255,.84); text-align: center; }',
+    '#ldWrap .ld-reveal-grid { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 5px; }',
+    '#ldWrap .ld-reveal-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; border-radius: 10px; background: rgba(0,0,0,.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }',
+    '#ldWrap .ld-reveal-row--loser { background: rgba(220,38,38,.25); box-shadow: inset 0 0 0 1px rgba(248,113,113,.65); }',
+    '#ldWrap .ld-reveal-name { font-size: 12.5px; font-weight: 700; min-width: 64px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '#ldWrap .ld-reveal-dice { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }',
+
+    '#ldWrap .ct-hand { padding-top: 2px; }',
+    '#ldWrap .ct-hand:empty { display: none; }',
+    '#ldWrap .ld-mine-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }',
+    '#ldWrap .ld-mine-label { font-size: 12px; font-weight: 700; color: rgba(255,255,255,.8); }',
+    '#ldWrap .ld-my-dice { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }',
+    '#ldWrap .ld-picker-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding-top: 6px; }',
+    '#ldWrap .ld-qty-box { display: inline-flex; align-items: center; gap: 6px; background: rgba(0,0,0,.28); padding: 3px 6px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }',
+    '#ldWrap .ld-step-btn { min-width: 44px; min-height: 44px; border-radius: 9px; border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 20px; font-weight: 800; cursor: pointer; }',
+    '#ldWrap .ld-step-btn:disabled { opacity: .35; cursor: not-allowed; }',
+    '#ldWrap .ld-qty-val { min-width: 28px; text-align: center; font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; color: #fde68a; }',
+    '#ldWrap .ld-face-grid { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }',
+    '#ldWrap .ld-face-btn { min-width: 44px; min-height: 44px; padding: 4px; border-radius: 10px; border: 2px solid transparent; background: rgba(0,0,0,.28); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: border-color 0.15s, transform 0.12s; }',
+    '#ldWrap .ld-face-btn--sel { border-color: #f0c568; background: rgba(240,197,104,.22); transform: translateY(-1px); }',
+    '#ldWrap .ld-face-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }',
+
+    '#ldWrap .ct-actions .btn { min-height: 44px; }',
+
+    '@container (min-width: 700px) {',
+    '  #ldWrap .ct-ava { width: 52px; height: 52px; font-size: 28px; }',
+    '  #ldWrap .ct-name { font-size: 13px; }',
+    '  #ldWrap .ld-my-dice .ld-die { width: 42px; height: 42px; }',
+    '  #ldWrap .ld-die--lg { width: 50px; height: 50px; }',
     '}',
+
+    '@media (orientation: landscape) and (max-height: 540px) {',
+    '  #ldWrap .ct-in { padding: 6px 10px; gap: 4px; }',
+    '  #ldWrap .ct-seats.arc .ct-seat:first-child, #ldWrap .ct-seats.arc .ct-seat:last-child { margin-top: 0; }',
+    '  #ldWrap .ct-seats.around .ct-seat.at-top { gap: 20px; max-width: none; }',
+    '  #ldWrap .ct-ava { width: 32px; height: 32px; font-size: 18px; }',
+    '  #ldWrap .ct-count { min-width: 18px; height: 22px; font-size: 11px; right: -12px; }',
+    '  #ldWrap .ct-name { font-size: 11px; margin-top: 1px; }',
+    '  #ldWrap .ld-seat-bid { font-size: 10px; padding: 1px 5px; }',
+    '  #ldWrap .ct-center { min-height: 56px; gap: 4px; }',
+    '  #ldWrap .ld-bid-card { flex-direction: row; padding: 5px 14px; gap: 12px; }',
+    '  #ldWrap .ld-bid-qty { font-size: 24px; }',
+    '  #ldWrap .ld-bid-unit { font-size: 15px; }',
+    '  #ldWrap .ld-die--lg { width: 36px; height: 36px; padding: 4px; }',
+    '  #ldWrap .ld-reveal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; max-width: 560px; }',
+    '  #ldWrap .ld-reveal-row { padding: 3px 8px; }',
+    '  #ldWrap .ld-reveal-row .ld-die--sm { width: 20px; height: 20px; padding: 2px; border-radius: 5px; }',
+    '  #ldWrap .ct-hand { padding-top: 2px; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; }',
+    '  #ldWrap .ld-mine-label { display: none; }',
+    '  #ldWrap .ld-my-dice { gap: 4px; flex-wrap: nowrap; }',
+    '  #ldWrap .ld-my-dice .ld-die { width: 30px; height: 30px; padding: 3px; border-radius: 6px; }',
+    '  #ldWrap .ld-picker-row { padding-top: 0; gap: 6px; flex-wrap: nowrap; }',
+    '  #ldWrap .ld-step-btn { min-width: 38px; min-height: 38px; font-size: 17px; }',
+    '  #ldWrap .ld-face-btn { min-width: 38px; min-height: 38px; padding: 3px; }',
+    '  #ldWrap .ld-face-btn .ld-die--sm { width: 24px; height: 24px; }',
+    '  #ldWrap .ld-qty-val { font-size: 17px; min-width: 22px; }',
+    '  #ldWrap .ct-actions .btn { min-height: 38px; }',
+    '}',
+
+    '@media (prefers-reduced-motion: reduce) {',
+    '  #ldWrap .ld-face-btn, #ldWrap .ld-timer-fill { transition: none; }',
+    '}'
   ].join('\n');
 
   var curState = null;
   var curContainer = null;
-  var curPlayerIndex = 0;
+  var table = null;
+  var curPlayerIndex = -1;
   var selQty = 1;
   var selFace = 2;
   var lastBidKey = '';
   var prevKey = '';
+  var prevRound = null;
+  var prevPhase = null;
   var deadlineKey = '';
   var localDeadline = 0;
   var totalMs = 20000;
@@ -114,11 +147,16 @@
   }
 
   function esc(str) {
-    return String(str == null ? '' : str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+    return window.CardTable && window.CardTable.esc
+      ? window.CardTable.esc(str)
+      : String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+      });
+  }
+
+  function isReducedMotion() {
+    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
   function faceRank(f) {
@@ -165,8 +203,8 @@
   }
 
   function updateTimerBar() {
-    if (!curContainer || !localDeadline) return;
-    var fill = curContainer.querySelector('.ld-timer-fill');
+    if (!table || !table.center || !localDeadline) return;
+    var fill = table.center.querySelector('.ld-timer-fill');
     if (!fill) return;
     var left = Math.max(0, localDeadline - Date.now());
     var pct = totalMs > 0 ? Math.min(100, (left / totalMs) * 100) : 0;
@@ -192,30 +230,61 @@
     }
   }
 
-  function draw() {
-    var state = curState;
-    var container = curContainer;
-    if (!state || !container) return;
-    stopTimer();
-
-    var myIdx = curPlayerIndex;
-    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
-    var n = counts.length;
-    var totalDice = counts.reduce(function (a, b) { return a + b; }, 0);
-    var isMyTurn = state.phase === 'playing' && state.currentPlayer === myIdx && (counts[myIdx] || 0) > 0;
-
-    var dKey = state.phase + ':' + state.round + ':' + state.currentPlayer + ':' + (state.bidHistory ? state.bidHistory.length : 0);
-    if (dKey !== deadlineKey) {
-      deadlineKey = dKey;
-      if (state.turnMsLeft && state.turnMsLeft > 0) {
-        localDeadline = Date.now() + state.turnMsLeft;
-        totalMs = state.phase === 'reveal' ? 5000 : ((state.turnTime || 20) * 1000);
-        if (state.turnMsLeft > totalMs) totalMs = state.turnMsLeft;
-      } else {
-        localDeadline = 0;
-        totalMs = 0;
+  function lastBidBySeat(state) {
+    var map = {};
+    var hist = Array.isArray(state.bidHistory) ? state.bidHistory : [];
+    for (var i = 0; i < hist.length; i++) {
+      if (hist[i] && typeof hist[i].player === 'number') {
+        map[hist[i].player] = hist[i];
       }
     }
+    if (state.currentBid && typeof state.currentBid.player === 'number') {
+      map[state.currentBid.player] = state.currentBid;
+    }
+    return map;
+  }
+
+  function renderSeats(state, selfIdx) {
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    var n = counts.length;
+    var cr = Array.isArray(state.continueReady) ? state.continueReady : [];
+    var lastBids = lastBidBySeat(state);
+    var order = window.CardTable.order(n, selfIdx);
+
+    window.CardTable.me(table, selfIdx, selfIdx >= 0 && !(counts[selfIdx] > 0));
+    window.CardTable.seats(table, order.map(function (idx) {
+      var c = counts[idx] || 0;
+      var active = state.phase === 'playing' && state.currentPlayer === idx;
+      var lastB = lastBids[idx];
+      var isCurrent = !!(state.currentBid && state.currentBid.player === idx && state.phase === 'playing');
+      var sub = lastB
+        ? '<span class="ld-seat-bid' + (isCurrent ? ' is-current' : '') + '">' + lastB.qty + '&times;' + dieHtml(lastB.face, 'ld-die--xs') + '</span>'
+        : '';
+      var tag = '';
+      var tagKind = '';
+      if (c <= 0) {
+        tag = t('ld_out');
+        tagKind = 'red';
+      } else if (state.phase === 'reveal' && cr[idx]) {
+        tag = '✓';
+        tagKind = 'gold';
+      }
+      return {
+        index: idx,
+        count: c,
+        low: 1,
+        active: active,
+        out: c <= 0,
+        sub: sub,
+        tag: tag,
+        tagKind: tagKind
+      };
+    }));
+  }
+
+  function renderCenter(state) {
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    var totalDice = counts.reduce(function (a, b) { return a + b; }, 0);
 
     var wildClass = 'ld-pill';
     var wildText = '';
@@ -229,49 +298,18 @@
       wildText = t('ld_ones_wild_used');
     }
 
-    var turnText = '';
-    if (state.phase === 'playing') {
-      turnText = isMyTurn ? t('your_turn') : tf('ld_waiting_turn', esc(playerName(state.currentPlayer)));
-    } else if (state.phase === 'reveal') {
-      turnText = t('ld_phase_reveal');
-    } else if (state.phase === 'ended') {
-      turnText = tf('ld_winner_banner', esc(playerName(state.winner)));
+    var parts = [];
+    parts.push(
+      '<div class="ld-meta">' +
+        '<span class="ld-pill">' + esc(tf('ld_round_n', state.round || 1)) + '</span>' +
+        '<span class="ld-pill">' + esc(tf('ld_total_dice_n', totalDice)) + '</span>' +
+        '<span class="' + wildClass + '">' + esc(wildText) + '</span>' +
+      '</div>'
+    );
+    if (localDeadline) {
+      parts.push('<div class="ld-timer-wrap"><div class="ld-timer-fill" style="width:100%"></div></div>');
     }
 
-    var topHtml =
-      '<div class="ld-topbar">' +
-        '<div class="ld-meta">' +
-          '<span class="ld-pill">' + tf('ld_round_n', state.round || 1) + '</span>' +
-          '<span class="ld-pill">' + tf('ld_total_dice_n', totalDice) + '</span>' +
-          '<span class="' + wildClass + '">' + esc(wildText) + '</span>' +
-        '</div>' +
-        '<div class="ld-turn' + (isMyTurn ? ' ld-turn--mine' : '') + '">' + turnText + '</div>' +
-        (localDeadline ? '<div class="ld-timer-wrap"><div class="ld-timer-fill" style="width:100%"></div></div>' : '') +
-      '</div>';
-
-    var seatsHtml = '<div class="ld-seats">';
-    for (var step = 1; step < n; step++) {
-      var idx = (myIdx + step) % n;
-      var c = counts[idx] || 0;
-      var active = state.phase === 'playing' && state.currentPlayer === idx;
-      var isBidder = state.currentBid && state.currentBid.player === idx;
-      var sCls = 'ld-seat' + (active ? ' ld-seat--active' : '') + (c <= 0 ? ' ld-seat--out' : '');
-      seatsHtml +=
-        '<div class="' + sCls + '">' +
-          '<div class="ld-seat-head">' +
-            '<span class="ld-seat-name">' + esc(playerName(idx)) + '</span>' +
-            (c <= 0 ? '<span class="ld-seat-tag">' + t('ld_out') + '</span>' : '') +
-          '</div>' +
-          '<div class="ld-cup-row">' +
-            '<span class="ld-cup-icon" aria-hidden="true">&#x1F3B2;</span>' +
-            '<span>' + tf('ld_dice_left_n', c) + '</span>' +
-            (isBidder ? '<span class="ld-seat-tag">' + state.currentBid.qty + '&times;' + state.currentBid.face + '</span>' : '') +
-          '</div>' +
-        '</div>';
-    }
-    seatsHtml += '</div>';
-
-    var arenaHtml = '<div class="ld-arena">';
     if ((state.phase === 'reveal' || state.phase === 'ended') && state.lastReveal) {
       var rev = state.lastReveal;
       var rBid = rev.bid;
@@ -280,174 +318,357 @@
         ? tf('ld_challenge_fail', esc(playerName(rev.challenger)), rev.count, rBid.qty)
         : tf('ld_challenge_win', esc(playerName(rev.challenger)), esc(playerName(rev.bidder)), rev.count, rBid.qty);
       var wildMatch = state.onesWildNow && rBid.face !== 1;
-      arenaHtml += '<div class="ld-reveal-banner">' + outcomeText + '</div>';
-      arenaHtml += '<div class="ld-reveal-sub">' + tf('ld_bid_summary', esc(playerName(rev.bidder)), rBid.qty, rBid.face, rev.count) + '</div>';
-      arenaHtml += '<div class="ld-reveal-grid">';
+      parts.push('<div class="ld-reveal-banner">' + outcomeText + '</div>');
+      parts.push('<div class="ld-reveal-sub">' + tf('ld_bid_summary', esc(playerName(rev.bidder)), rBid.qty, rBid.face, rev.count) + '</div>');
+      var gridHtml = '<div class="ld-reveal-grid">';
       for (var p = 0; p < rev.dice.length; p++) {
         var hand = rev.dice[p] || [];
         if (hand.length === 0) continue;
         var isLoser = p === rev.loser;
-        arenaHtml += '<div class="ld-reveal-row' + (isLoser ? ' ld-reveal-row--loser' : '') + '">';
-        arenaHtml += '<span class="ld-reveal-name">' + esc(playerName(p)) + (isLoser ? ' (-1)' : '') + '</span>';
-        arenaHtml += '<div class="ld-reveal-dice">';
+        gridHtml += '<div class="ld-reveal-row' + (isLoser ? ' ld-reveal-row--loser' : '') + '">';
+        gridHtml += '<span class="ld-reveal-name">' + esc(playerName(p)) + (isLoser ? ' (-1)' : '') + '</span>';
+        gridHtml += '<div class="ld-reveal-dice">';
         for (var j = 0; j < hand.length; j++) {
           var d = hand[j];
           var dCls = 'ld-die--sm';
           if (d === rBid.face) dCls += ' ld-die--match';
           else if (wildMatch && d === 1) dCls += ' ld-die--wild';
           else dCls += ' ld-die--dim';
-          arenaHtml += dieHtml(d, dCls);
+          gridHtml += dieHtml(d, dCls);
         }
-        arenaHtml += '</div></div>';
+        gridHtml += '</div></div>';
       }
-      arenaHtml += '</div>';
-      if (state.phase === 'reveal') {
-        arenaHtml += '<button type="button" class="btn btn-primary ld-btn-next" data-ld-act="next">' + t('ld_continue') + '</button>';
-      }
-    } else {
-      if (state.currentBid) {
-        var cb = state.currentBid;
-        arenaHtml +=
+      gridHtml += '</div>';
+      parts.push(gridHtml);
+    } else if (state.currentBid) {
+      var cb = state.currentBid;
+      parts.push(
+        '<div class="ct-panel ld-bid-card">' +
           '<div class="ld-current-bid">' +
             '<span class="ld-bid-qty">' + cb.qty + '</span>' +
-            '<span class="ld-bid-x">&times;</span>' +
+            '<span class="ld-bid-unit">' + esc(t('ld_bid_unit')) + '</span>' +
             dieHtml(cb.face, 'ld-die--lg') +
           '</div>' +
-          '<div class="ld-bid-by">' + tf('ld_current_bid_by', esc(playerName(cb.player))) + '</div>';
-      } else {
-        arenaHtml += '<div class="ld-bid-by">' + t('ld_no_bid_yet') + '</div>';
-      }
-      var hist = Array.isArray(state.bidHistory) ? state.bidHistory.slice(-5) : [];
-      if (hist.length > 0) {
-        arenaHtml += '<div class="ld-history">';
-        for (var h = 0; h < hist.length; h++) {
-          var hb = hist[h];
-          arenaHtml +=
-            '<span class="ld-hist-chip">' +
-              esc(playerName(hb.player)) + ': ' + hb.qty + '&times;' +
-              dieHtml(hb.face, 'ld-die--xs') +
-            '</span>';
-        }
-        arenaHtml += '</div>';
-      }
-    }
-    arenaHtml += '</div>';
-
-    var myDice = Array.isArray(state.dice) && Array.isArray(state.dice[myIdx]) ? state.dice[myIdx] : [];
-    var myCount = counts[myIdx] || 0;
-    var myHtml = '<div class="ld-mine">';
-    myHtml += '<div class="ld-mine-head"><span>' + t('ld_your_dice') + '</span><span>' + tf('ld_dice_left_n', myCount) + '</span></div>';
-
-    if (myCount > 0) {
-      myHtml += '<div class="ld-my-dice">';
-      for (var md = 0; md < myDice.length; md++) {
-        if (myDice[md]) myHtml += dieHtml(myDice[md], '');
-      }
-      myHtml += '</div>';
+          '<div class="ld-bid-by">' + tf('ld_current_bid_by', esc(playerName(cb.player))) + '</div>' +
+        '</div>'
+      );
     } else {
-      myHtml += '<div class="ld-bid-by">' + t('ld_eliminated_note') + '</div>';
+      parts.push('<div class="ct-empty">' + esc(t('ld_no_bid_yet')) + '</div>');
     }
 
-    if (state.phase === 'playing' && myCount > 0) {
+    window.CardTable.setHtml(table.center, parts.join(''));
+  }
+
+  function renderStatus(state, selfIdx) {
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    var myCount = selfIdx >= 0 ? (counts[selfIdx] || 0) : 0;
+    var isMyTurn = selfIdx >= 0 && state.phase === 'playing' && state.currentPlayer === selfIdx && myCount > 0;
+    var html = '';
+    var mine = false;
+
+    if (state.phase === 'ended') {
+      html = esc(tf('ld_winner_banner', playerName(state.winner)));
+    } else if (state.phase === 'reveal') {
+      html = esc(state.lastReveal ? tf('ld_announce_lost_die', playerName(state.lastReveal.loser)) : t('ld_phase_reveal'));
+    } else if (state.phase === 'playing') {
+      if (selfIdx < 0) {
+        html = esc(t('ld_spectating')) + ' · ' + esc(tf('ld_waiting_turn', playerName(state.currentPlayer)));
+      } else if (myCount <= 0) {
+        html = '<span class="bad">' + esc(t('ld_eliminated_note')) + '</span> · ' + esc(tf('ld_waiting_turn', playerName(state.currentPlayer)));
+      } else if (isMyTurn) {
+        mine = true;
+        html = esc(t('your_turn'));
+      } else {
+        html = esc(tf('ld_waiting_turn', playerName(state.currentPlayer)));
+      }
+    }
+
+    window.CardTable.status(table, html, mine);
+  }
+
+  // The dice and the bid picker update separately: the picker changes with every bid, and
+  // rebuilding the dice with it cut the new-round roll animation short.
+  function handPart(name) {
+    var el = table.handEl.querySelector('[data-ld-part="' + name + '"]');
+    if (!el) {
+      el = document.createElement('div');
+      el.setAttribute('data-ld-part', name);
+      el.style.display = 'contents';
+      table.handEl.appendChild(el);
+    }
+    return el;
+  }
+
+  function renderMyHandAndPicker(state, selfIdx) {
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    if (selfIdx < 0 || (counts[selfIdx] || 0) <= 0) {
+      table.handEl.innerHTML = '';
+      return;
+    }
+    var dicePart = handPart('dice');
+    var pickerPart = handPart('picker');
+
+    var totalDice = counts.reduce(function (a, b) { return a + b; }, 0);
+    var isMyTurn = state.phase === 'playing' && state.currentPlayer === selfIdx;
+    var myDice = Array.isArray(state.dice) && Array.isArray(state.dice[selfIdx]) ? state.dice[selfIdx] : [];
+
+    var diceHtml = '<div class="ld-mine-row">' +
+      '<span class="ld-mine-label">' + esc(t('ld_your_dice')) + '</span>' +
+      '<div class="ld-my-dice">';
+    for (var md = 0; md < myDice.length; md++) {
+      if (myDice[md]) diceHtml += dieHtml(myDice[md], '');
+    }
+    diceHtml += '</div></div>';
+
+    var pickerHtml = '';
+    if (state.phase === 'playing') {
       var minQ = minLegalQty(selFace, state.currentBid);
       var canDec = isMyTurn && selQty > minQ;
       var canInc = isMyTurn && selQty < Math.max(99, totalDice + 5);
-      var legalNow = isLegalRaise(selQty, selFace, state.currentBid);
-      myHtml += '<div class="ld-controls">';
-      myHtml += '<div class="ld-picker-row">';
-      myHtml +=
+      pickerHtml += '<div class="ld-picker-row">';
+      pickerHtml +=
         '<div class="ld-qty-box">' +
           '<button type="button" class="ld-step-btn" data-ld-step="-1"' + (canDec ? '' : ' disabled') + ' aria-label="-">&minus;</button>' +
           '<span class="ld-qty-val">' + selQty + '</span>' +
           '<button type="button" class="ld-step-btn" data-ld-step="1"' + (canInc ? '' : ' disabled') + ' aria-label="+">+</button>' +
         '</div>';
-      myHtml += '<div class="ld-face-grid">';
+      pickerHtml += '<div class="ld-face-grid">';
       for (var fi = 0; fi < FACE_ORDER.length; fi++) {
         var f = FACE_ORDER[fi];
         var selCls = f === selFace ? ' ld-face-btn--sel' : '';
-        myHtml +=
+        pickerHtml +=
           '<button type="button" class="ld-face-btn' + selCls + '" data-ld-face="' + f + '"' + (isMyTurn ? '' : ' disabled') + '>' +
             dieHtml(f, 'ld-die--sm') +
           '</button>';
       }
-      myHtml += '</div></div>';
-      myHtml +=
-        '<div class="ld-actions">' +
-          '<button type="button" class="btn btn-primary ld-act-btn" data-ld-act="bid"' + (isMyTurn && legalNow ? '' : ' disabled') + '>' +
-            tf('ld_bid_btn', selQty, selFace) +
-          '</button>' +
-          '<button type="button" class="btn ld-act-btn ld-btn-challenge" data-ld-act="challenge"' + (isMyTurn && state.currentBid ? '' : ' disabled') + '>' +
-            t('ld_challenge_btn') +
-          '</button>' +
-        '</div>';
-      myHtml += '</div>';
+      pickerHtml += '</div></div>';
     }
-    myHtml += '</div>';
 
-    container.innerHTML =
-      '<div class="ld-board">' +
-        topHtml +
-        '<div class="ld-left-col">' + seatsHtml + arenaHtml + '</div>' +
-        myHtml +
-      '</div>';
+    window.CardTable.setHtml(dicePart, diceHtml);
+    if (window.CardTable.setHtml(pickerPart, pickerHtml)) {
+      table.handEl.querySelectorAll('[data-ld-step]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+          if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('tap');
+          var delta = Number(this.getAttribute('data-ld-step'));
+          var floor = minLegalQty(selFace, curState.currentBid);
+          selQty = Math.max(floor, selQty + delta);
+          draw();
+        });
+      });
 
-    var stepBtns = container.querySelectorAll('[data-ld-step]');
-    for (var sb = 0; sb < stepBtns.length; sb++) {
-      stepBtns[sb].addEventListener('click', function () {
-        var delta = Number(this.getAttribute('data-ld-step'));
-        var floor = minLegalQty(selFace, state.currentBid);
-        selQty = Math.max(floor, selQty + delta);
-        draw();
+      table.handEl.querySelectorAll('[data-ld-face]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+          if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('tap');
+          selFace = Number(this.getAttribute('data-ld-face'));
+          var floor = minLegalQty(selFace, curState.currentBid);
+          if (selQty < floor) selQty = floor;
+          draw();
+        });
       });
     }
+  }
 
-    var faceBtns = container.querySelectorAll('[data-ld-face]');
-    for (var fb = 0; fb < faceBtns.length; fb++) {
-      faceBtns[fb].addEventListener('click', function () {
-        selFace = Number(this.getAttribute('data-ld-face'));
-        var floor = minLegalQty(selFace, state.currentBid);
-        if (selQty < floor) selQty = floor;
-        draw();
-      });
+  function renderActions(state, selfIdx) {
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    var n = counts.length;
+    var myCount = selfIdx >= 0 ? (counts[selfIdx] || 0) : 0;
+
+    if (selfIdx < 0 || state.phase === 'ended') {
+      if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+      window.CardTable.setHtml(table.actions, '');
+      return;
     }
 
-    var bidBtn = container.querySelector('[data-ld-act="bid"]');
-    if (bidBtn) {
-      bidBtn.addEventListener('click', function () {
-        if (!curState || curState.phase !== 'playing') return;
-        window.makeGameMove({ type: 'bid', qty: selQty, face: selFace });
-      });
-    }
+    if (state.phase === 'reveal') {
+      if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+      var cr = Array.isArray(state.continueReady) ? state.continueReady : [];
+      var revReady = 0;
+      var revTotal = 0;
+      for (var ri = 0; ri < n; ri++) {
+        if ((counts[ri] || 0) <= 0) continue;
+        revTotal++;
+        if (cr[ri]) revReady++;
+      }
+      if (revTotal === 0) revTotal = n;
+      var revMine = !!cr[selfIdx];
+      var revDisabled = revMine || myCount <= 0;
+      var revLabel = revDisabled
+        ? ((window.__ACTIVE_LANG === 'en' ? 'Waiting ' : '等待 ') + revReady + '/' + revTotal)
+        : t('ld_continue');
 
-    var chalBtn = container.querySelector('[data-ld-act="challenge"]');
-    if (chalBtn) {
-      chalBtn.addEventListener('click', function () {
-        if (!curState || curState.phase !== 'playing' || !curState.currentBid) return;
-        window.makeGameMove({ type: 'challenge' });
-      });
-    }
-
-    var nextBtn = container.querySelector('[data-ld-act="next"]');
-    if (nextBtn) {
-      nextBtn.addEventListener('click', function () {
-        if (!curState || curState.phase !== 'reveal') return;
-        window.makeGameMove({ type: 'next' });
-      });
-    }
-
-    if (window.Motion && !(window.Motion.reduced && window.Motion.reduced())) {
-      var curKey = state.phase + ':' + state.round + ':' + (state.bidHistory ? state.bidHistory.length : 0);
-      if (curKey !== prevKey) {
-        prevKey = curKey;
-        var arenaEl = container.querySelector('.ld-arena');
-        if (arenaEl && typeof window.Motion.pop === 'function') {
-          window.Motion.pop(arenaEl);
-        }
-        if (state.phase === 'reveal' && state.lastReveal && typeof window.Motion.announce === 'function') {
-          var revLoser = state.lastReveal.loser;
-          window.Motion.announce(tf('ld_announce_lost_die', playerName(revLoser)), { tone: 'warn', ms: 1600 });
+      if (window.CardTable.setHtml(table.actions,
+        '<button type="button" class="btn ct-primary ld-btn-next" data-ld-act="next"' + (revDisabled ? ' disabled' : '') + '>' + esc(revLabel) + '</button>'
+      )) {
+        var nextBtn = table.actions.querySelector('[data-ld-act="next"]');
+        if (nextBtn && !nextBtn.disabled) {
+          nextBtn.addEventListener('click', function () {
+            if (!curState || curState.phase !== 'reveal') return;
+            window.makeGameMove({ type: 'next' });
+          });
         }
       }
+      return;
+    }
+
+    if (state.phase === 'playing' && myCount > 0) {
+      var isMyTurn = state.currentPlayer === selfIdx;
+      var legalNow = isLegalRaise(selQty, selFace, state.currentBid);
+      var html =
+        '<button type="button" class="btn ct-primary ld-act-btn" data-ld-act="bid"' + (isMyTurn && legalNow ? '' : ' disabled') + '>' +
+          esc(tf('ld_bid_btn', selQty, selFace)) +
+        '</button>' +
+        '<button type="button" class="btn ct-danger ld-act-btn ld-btn-challenge" data-ld-act="challenge"' + (isMyTurn && state.currentBid ? '' : ' disabled') + '>' +
+          esc(t('ld_challenge_btn')) +
+        '</button>';
+
+      if (window.CardTable.setHtml(table.actions, html)) {
+        var bidBtn = table.actions.querySelector('[data-ld-act="bid"]');
+        if (bidBtn) {
+          bidBtn.addEventListener('click', function () {
+            if (!curState || curState.phase !== 'playing') return;
+            if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+            if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('tap');
+            window.makeGameMove({ type: 'bid', qty: selQty, face: selFace });
+          });
+        }
+      }
+
+      var chalBtn = table.actions.querySelector('[data-ld-act="challenge"]');
+      if (chalBtn && isMyTurn && state.currentBid) {
+        var chalKey = 'ld-chal-' + state.round + '-' + (state.bidHistory ? state.bidHistory.length : 0) + '-' + state.currentPlayer;
+        if (chalBtn._ldKey !== chalKey) {
+          chalBtn._ldKey = chalKey;
+          var sendChallenge = function () {
+            if (!curState || curState.phase !== 'playing' || !curState.currentBid) return;
+            window.makeGameMove({ type: 'challenge' });
+          };
+          if (window.GNConfirmTap) {
+            window.GNConfirmTap.bind(chalBtn, {
+              label: t('ld_challenge_btn'),
+              confirmLabel: t('ui_tap_again_confirm'),
+              ms: 3000,
+              key: chalKey,
+              onConfirm: sendChallenge
+            });
+          } else {
+            chalBtn.addEventListener('click', sendChallenge);
+          }
+        }
+      } else if (window.GNConfirmTap) {
+        window.GNConfirmTap.resetPrefix('ld-');
+      }
+      return;
+    }
+
+    if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+    window.CardTable.setHtml(table.actions, '');
+  }
+
+  function ensureTable(el) {
+    curContainer = el;
+    table = window.CardTable.mount(el, { theme: 'mahogany', id: 'ldWrap' });
+  }
+
+  function draw() {
+    var state = curState;
+    var container = curContainer;
+    if (!state || !container) return;
+    stopTimer();
+
+    if (typeof window.injectStylesOnce === 'function') {
+      window.injectStylesOnce(STYLE_ID, STYLES);
+    } else if (!document.getElementById(STYLE_ID)) {
+      var st = document.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent = STYLES;
+      document.head.appendChild(st);
+    }
+
+    if (!table || !table.root || table.root.parentNode !== container || !container.querySelector('#ldWrap')) {
+      ensureTable(container);
+    }
+
+    var counts = Array.isArray(state.diceCounts) ? state.diceCounts : [];
+    var n = counts.length;
+    var selfIdx = (typeof curPlayerIndex === 'number' && curPlayerIndex >= 0 && curPlayerIndex < n) ? curPlayerIndex : -1;
+
+    var dKey = state.phase + ':' + state.round + ':' + state.currentPlayer + ':' + (state.bidHistory ? state.bidHistory.length : 0);
+    if (dKey !== deadlineKey) {
+      deadlineKey = dKey;
+      if (state.turnMsLeft && state.turnMsLeft > 0) {
+        localDeadline = Date.now() + state.turnMsLeft;
+        totalMs = state.phase === 'reveal' ? 8000 : ((state.turnTime || 20) * 1000);
+        if (state.turnMsLeft > totalMs) totalMs = state.turnMsLeft;
+      } else {
+        localDeadline = 0;
+        totalMs = 0;
+      }
+    }
+
+    renderSeats(state, selfIdx);
+    renderCenter(state);
+    renderStatus(state, selfIdx);
+    renderMyHandAndPicker(state, selfIdx);
+    renderActions(state, selfIdx);
+
+    var isFirstRender = prevPhase === null || (state.round || 0) < (prevRound || 0);
+    var curKey = state.phase + ':' + state.round + ':' + (state.bidHistory ? state.bidHistory.length : 0);
+    if (!isFirstRender && window.Motion && !isReducedMotion()) {
+      if (curKey !== prevKey) {
+        var cardEl = table.center.querySelector('.ld-bid-card') || table.center.querySelector('.ld-reveal-grid');
+        if (cardEl && typeof window.Motion.pop === 'function') {
+          window.Motion.pop(cardEl);
+        }
+      }
+    }
+    prevKey = curKey;
+
+    if (isFirstRender) {
+      prevRound = state.round;
+      prevPhase = state.phase;
+    } else if (state.phase !== prevPhase || state.round !== prevRound) {
+      if (state.phase === 'playing' && (state.round > prevRound || (prevPhase === 'reveal' && state.round >= prevRound))) {
+        if (!isReducedMotion() && table && table.handEl) {
+          var myDiceEls = table.handEl.querySelectorAll('.ld-my-dice .ld-die');
+          for (var di = 0; di < myDiceEls.length; di++) {
+            var dieEl = myDiceEls[di];
+            if (dieEl && typeof dieEl.animate === 'function') {
+              dieEl.animate([
+                { transform: 'perspective(300px) rotateY(180deg) rotateZ(-12deg) scale(0.84)' },
+                { transform: 'perspective(300px) rotateY(40deg) rotateZ(10deg) scale(1.08)', offset: 0.45 },
+                { transform: 'perspective(300px) rotateY(-10deg) rotateZ(-6deg) scale(1.03)', offset: 0.75 },
+                { transform: 'perspective(300px) rotateY(0deg) rotateZ(0deg) scale(1)' }
+              ], { duration: 340, delay: Math.min(di, 5) * 12, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+            }
+          }
+        }
+        if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('dice');
+        if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+          try { window.GNHaptics.play('dice'); } catch (e) {}
+        }
+      } else if (state.phase === 'reveal' && prevPhase !== 'reveal' && state.lastReveal) {
+        var revInfo = state.lastReveal;
+        if (selfIdx === revInfo.loser) {
+          if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('lose');
+          if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+            try { window.GNHaptics.play('lose'); } catch (e) {}
+          }
+        } else if (selfIdx === revInfo.challenger || selfIdx === revInfo.bidder) {
+          if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('score');
+          if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+            try { window.GNHaptics.play('card'); } catch (e) {}
+          }
+        } else {
+          if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('whoosh');
+          if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+            try { window.GNHaptics.play('tick'); } catch (e) {}
+          }
+        }
+      }
+      prevRound = state.round;
+      prevPhase = state.phase;
     }
 
     if (localDeadline) {
@@ -464,20 +685,23 @@
       st.textContent = STYLES;
       document.head.appendChild(st);
     }
-    curContainer = boardArea;
     selQty = 1;
     selFace = 2;
     lastBidKey = '';
     prevKey = '';
+    prevRound = null;
+    prevPhase = null;
     deadlineKey = '';
     localDeadline = 0;
     stopTimer();
+    if (window.GNConfirmTap) window.GNConfirmTap.resetPrefix('ld-');
+    if (boardArea) ensureTable(boardArea);
   }
 
   function render(state, boardArea, playerIndex) {
     curState = state;
     curContainer = boardArea;
-    curPlayerIndex = typeof playerIndex === 'number' ? playerIndex : 0;
+    curPlayerIndex = typeof playerIndex === 'number' ? playerIndex : -1;
     syncSelection(state);
     draw();
   }

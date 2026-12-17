@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#f4f4f2">
 <title>GameNest</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } /* here, not in style.css: the browser decides before that has loaded */</style>
 <script src="/js/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 <!-- 字体已内嵌到 assets/fonts(离线可用),不再依赖 Google Fonts -->
@@ -32,6 +33,10 @@
             <svg class="lb-ico-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
           </button>
           <button type="button" class="lb-icon-btn lang-switch" id="langSwitchBtn" aria-label="切换语言" onclick="var l=window.__ACTIVE_LANG==='zh'?'en':'zh';window._switchLang(l)">中/EN</button>
+          <button type="button" class="lb-icon-btn lb-me" id="meBtn" aria-haspopup="dialog" aria-label="我的头像和名字">
+            <span class="lb-me-ava" id="meAvatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.4-3.8 4.2-5.5 7.5-5.5s6.1 1.7 7.5 5.5"/></svg></span>
+            <span class="lb-me-name is-empty" id="meName">起个名字</span>
+          </button>
         </div>
       </div>
     </div>
@@ -58,7 +63,7 @@
     </div>
     <p class="wifi-note" id="wifiNote" style="display:none">确保所有设备连接到同一个 Wi-Fi 或手机热点。</p>
 
-    <section class="lb-hero-section" id="heroSection" aria-label="本周新游戏">
+    <section class="lb-hero-section" id="heroSection" aria-label="新游戏">
       <div class="lb-hero-track" id="heroTrack"></div>
       <div class="lb-hero-dots" id="heroDots"></div>
     </section>
@@ -113,13 +118,14 @@
 
 <script src="/js/session-store.js"></script>
 <script src="/js/haptics.js"></script>
+<script src="/js/ui/avatar.js"></script>
 <script src="/js/lang/zh.js"></script>
 <script src="/js/lang/en.js"></script>
 <script src="/js/lang/catalog-zh.js"></script>
 <script src="/js/lang/catalog-en.js"></script>
 <script src="/js/game-catalog.js"></script>
 <script>
-const NEW_GAMES = ['guandan', 'pool', 'liarsdice', 'blackjack'];
+const NEW_GAMES = ['minigolf', 'airhockey', 'bubblegulp', 'charades', 'reflexparty', 'turtlesoup'];
 
 let selectedGame = 'monopoly';
 let activeCategory = (typeof _t === 'function' ? _t('all_categories') : '\u5168\u90e8');
@@ -179,12 +185,15 @@ function getSocketURL() {
   return protocol + location.host;
 }
 
+// Cards and the resume row show a 576px version; only the big hero needs the 1536px cover (6 MB each once decoded)
+function smallCover(url) { return url.replace('/game-covers/', '/game-covers/s/'); }
+
 function buildCoverMedia(game, opts) {
   const cls = opts && opts.hero ? 'lb-hero-img' : 'lb-card-img';
   const fbCls = opts && opts.hero ? 'lb-hero-fallback' : 'lb-card-fallback';
   const loadingAttr = opts && opts.eager ? '' : ' loading="lazy"';
   if (game.cover) {
-    return '<img class="' + cls + '" src="' + escapeHtml(game.cover) + '" alt="' + escapeHtml(game.name) + '"' + loadingAttr + ' decoding="async">' +
+    return '<img class="' + cls + '" src="' + escapeHtml(opts && opts.hero ? game.cover : smallCover(game.cover)) + '" alt="' + escapeHtml(game.name) + '"' + loadingAttr + ' decoding="async">' +
       '<div class="' + fbCls + '" style="display:none">' + escapeHtml(game.icon) + '</div>';
   }
   return '<div class="' + fbCls + '">' + escapeHtml(game.icon) + '</div>';
@@ -239,7 +248,7 @@ function renderHero() {
     return;
   }
   section.style.display = '';
-  var tagText = typeof _t === 'function' ? _t('lobby_new_this_week') : '本周新游戏';
+  var tagText = typeof _t === 'function' ? _t('lobby_new_this_week') : '新游戏';
   track.classList.toggle('is-carousel', games.length > 1);
   track.innerHTML = games.map(function(game) {
     var isSelected = game.id === selectedGame;
@@ -351,7 +360,8 @@ const NAME_PINYIN = {
   '贪吃蛇大乱斗': 'tan chi she da luan dou', '中国象棋': 'zhong guo xiang qi', '国际象棋': 'guo ji xiang qi',
   '西洋跳棋': 'xi yang tiao qi', '四子棋': 'si zi qi', '黑白棋': 'hei bai qi', '围棋 9路': 'wei qi jiu lu',
   '大富翁': 'da fu weng', '合成大西瓜': 'he cheng da xi gua', '羊了个羊': 'yang le ge yang', '你画我猜': 'ni hua wo cai',
-  '战舰': 'zhan jian', '红心大战': 'hong xin da zhan', '真心话大冒险': 'zhen xin hua da mao xian'
+  '战舰': 'zhan jian', '红心大战': 'hong xin da zhan', '真心话大冒险': 'zhen xin hua da mao xian',
+  '你比我猜': 'ni bi wo cai', '海龟汤': 'hai gui tang'
 };
 function pinyinKeys(name) {
   const py = NAME_PINYIN[name];
@@ -673,6 +683,14 @@ function releaseOldSeat(ws, keepRoomId) {
   }
 }
 
+// Remembers where the list was, and lets the app take a picture of the lobby to slide the room over
+function goToRoom(replace) {
+  try { sessionStorage.setItem('_lobbyY', String(Math.round(window.scrollY))); } catch (e) {}
+  try { if (window.GameNestNative && window.GameNestNative.beforeRoom) window.GameNestNative.beforeRoom(); } catch (e) {}
+  if (replace) location.replace('/game.html');
+  else location.href = '/game.html';
+}
+
 function createRoom() {
   // Allowed on mobile data too: the room lives on this device's own server, so solo/AI play works.
   const ws = new WebSocket(getSocketURL());
@@ -687,7 +705,7 @@ function createRoom() {
       rememberLastGame(msg.game);
       GNSession.sendProfile(ws); // new seat: apply the remembered name / avatar
       ws.close();
-      location.replace('/game.html');
+      goToRoom(true);
     } else if (msg.type === 'error') {
       toast((typeof _t === 'function' ? _t('error_prefix') : '\u9519\u8bef\uff1a') + msg.message);
     }
@@ -710,7 +728,7 @@ function joinRoom(code) {
   // Already seated in this room (resume banner): go back to that seat instead of taking a new one
   var saved = GNSession.get();
   if (saved && saved.roomId === code && saved.resumeToken) {
-    location.href = '/game.html';
+    goToRoom(false);
     return;
   }
   const ws = new WebSocket(getSocketURL());
@@ -725,7 +743,7 @@ function joinRoom(code) {
       rememberLastGame(msg.game);
       GNSession.sendProfile(ws); // new seat: apply the remembered name / avatar
       ws.close();
-      location.replace('/game.html');
+      goToRoom(true);
     } else if (msg.type === 'error') {
       toast((typeof _t === 'function' ? _t('error_prefix') : '\u9519\u8bef\uff1a') + msg.message);
       if (msg.code === 'ROOM_NOT_FOUND') GNSession.clear();
@@ -965,6 +983,28 @@ if (refreshBtn) refreshBtn.addEventListener('click', fetchLanRooms);
   }
 })();
 
+// My avatar and name: saved on this device, sent with the next room that is created or joined
+function renderMe() {
+  var p = GNSession.getProfile();
+  if (p.avatar) AvatarUI.set(document.getElementById('meAvatar'), p.avatar, 'fill', p.name || undefined);
+  var nameEl = document.getElementById('meName');
+  nameEl.textContent = p.name || _t('profile_set_name');
+  nameEl.classList.toggle('is-empty', !p.name);
+  document.getElementById('meBtn').setAttribute('aria-label', _t('profile_title') + (p.name ? ' (' + p.name + ')' : ''));
+}
+document.getElementById('meBtn').addEventListener('click', function() {
+  var p = GNSession.getProfile();
+  AvatarPicker.open({
+    title: _t('profile_title'),
+    avatar: p.avatar,
+    name: p.name,
+    onAvatar: function(id) { GNSession.saveAvatar(id); renderMe(); },
+    onName: function(v) { GNSession.saveName(v); renderMe(); }
+  });
+});
+window.addEventListener('pageshow', function(e) { if (e.persisted) renderMe(); });
+renderMe();
+
 function syncThemeBtn() {
   var btn = document.getElementById('themeBtn');
   if (!btn || !window.GNTheme) return;
@@ -994,7 +1034,7 @@ function renderResumeBanner() {
       cover.alt = game.name || '';
       cover.onload = function() { cover.style.display = 'block'; fb.style.display = 'none'; };
       cover.onerror = function() { cover.style.display = 'none'; fb.style.display = 'flex'; };
-      cover.src = game.cover;
+      cover.src = smallCover(game.cover);
       if (cover.complete && cover.naturalWidth > 0) {
         cover.style.display = 'block';
         fb.style.display = 'none';
@@ -1009,7 +1049,7 @@ function renderResumeBanner() {
   }
   if (section) section.style.display = '';
   if (btn) btn.onclick = function() {
-    location.href = '/game.html';
+    goToRoom(false);
   };
 }
 
@@ -1091,7 +1131,10 @@ setInterval(function() {
 if (sessionStorage.getItem('_returnFromGame')) {
   sessionStorage.removeItem('_returnFromGame');
   var page = document.querySelector('.lobby-page');
-  if (page) page.classList.add('entrance-anim');
+  // The app and newer browsers slide the lobby in as a whole page
+  if (page && !(window.GameNestNative && window.GameNestNative.flyOut) && !('onpagereveal' in window)) page.classList.add('entrance-anim');
+  var lobbyY = Number(sessionStorage.getItem('_lobbyY')) || 0;
+  if (lobbyY) window.scrollTo(0, lobbyY);
 }
 
 // i18n: update static page text
@@ -1137,5 +1180,8 @@ if (sessionStorage.getItem('_returnFromGame')) {
   if (el) el.textContent = _t('resume_btn');
 })();
 </script>
+<!-- only needed once the profile button is tapped: kept out of the way of the first paint -->
+<script src="/js/ui/sheet.js"></script>
+<script src="/js/ui/avatar-picker.js"></script>
 </body>
 </html>

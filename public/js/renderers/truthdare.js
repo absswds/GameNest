@@ -63,6 +63,7 @@
           '.td-history-badge.truth{background:#3b5b92;}.td-history-badge.dare{background:#b85f4a;}' +
           '.td-history-meta{color:var(--text-muted);font-size:12px;margin-top:2px;}' +
           '@keyframes tdPop{0%{transform:scale(.98);opacity:.85;}60%{transform:scale(1.015);}100%{transform:scale(1);opacity:1;}}' +
+          '@media(orientation:landscape) and (max-height:540px){.td-hero{display:none;}.td-card{min-height:0;padding:14px 20px;}.td-card-type{margin-bottom:6px;}.td-card-text{font-size:19px;}.td-card-deck{margin-top:6px;}.td-btn{padding:11px 8px;}}' +
           '@media(max-width:520px){.td-actions{grid-template-columns:1fr;}.td-card-text{font-size:22px;}.td-hero h2{font-size:23px;}.td-card{min-height:200px;}}');
     },
 

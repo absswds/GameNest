@@ -4,110 +4,75 @@
 
   var selected = {};
   var _lastHandLen = 0;
-  var _lastHandHtml = '';
   var TYPE_NAMES = {
     single: 'bt_single', pair: 'bt_pair', triple: 'bt_triple',
     straight: 'bt_straight', flush: 'bt_flush', full_house: 'bt_full_house',
     four_one: 'bt_four_one', straight_flush: 'bt_straight_flush'
   };
 
+  var table = null;
+
+  function nameOf(i) {
+    return window.getPlayerName ? window.getPlayerName(i) : _t('bt_player_fallback') + (i + 1);
+  }
+
   window.gameRenderers.set('bigtwo', {
     init: function(container) {
-      container.innerHTML =
-        '<div id="btWrap" style="width:100%;max-width:900px;display:flex;flex-direction:column;gap:10px;font-family:inherit;">' +
-          '<div id="btOpponents" style="display:flex;justify-content:space-around;gap:8px;"></div>' +
-          '<div id="btPlayArea" style="min-height:80px;background:var(--bg);border-radius:var(--radius-sm);padding:12px 16px;display:flex;flex-direction:column;align-items:center;gap:6px;"></div>' +
-          '<div id="btHint" style="display:none;text-align:center;font-size:13px;padding:4px 8px;background:var(--bg);border-radius:12px;"></div>' +
-          '<div id="btHand" style="min-height:92px;padding:4px 0;"></div>' +
-          '<div id="btActions" style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;"></div>' +
-        '</div>';
+      selected = {};
+      _lastHandLen = 0;
+      table = window.CardTable.mount(container, { theme: 'green', id: 'btWrap' });
     },
 
     render: function(state, container, playerIndex, winner) {
-      if (!state || !state.hands) return;
-      var s = state;
-
-      this.renderOpponents(s, playerIndex);
-      this.renderPlayArea(s, playerIndex);
-      this.renderHand(s, playerIndex, winner);
-      this.renderActions(s, playerIndex, winner);
+      if (!state || !state.hands || !table) return;
+      this.renderOpponents(state, playerIndex);
+      this.renderPlayArea(state, playerIndex);
+      this.renderHand(state, playerIndex);
+      this.renderActions(state, playerIndex, winner);
+      updateHint(state, playerIndex);
     },
 
     renderOpponents: function(s, selfIdx) {
-      var el = document.getElementById('btOpponents');
-      if (!el) return;
-      var html = '';
-      for (var i = 0; i < s.hands.length; i++) {
-        if (i === selfIdx) continue;
-        var hand = s.hands[i] || [];
-        var count = hand.length;
-        var isActive = s.currentPlayer === i;
-        var didPass = s.passed && s.passed[i];
-
-        html +=
-          '<div class="' + (isActive ? 'is-active-turn' : '') + '" style="text-align:center;padding:8px 14px;background:var(--bg);border-radius:var(--radius-sm);' +
-          (isActive ? '' : 'border:1px solid var(--border);') + '">' +
-          '<div style="font-size:13px;font-weight:600;">' +
-          escHtml(window.getPlayerName ? window.getPlayerName(i) : (_t('bt_player_fallback') + (i + 1))) +
-          '</div>' +
-          '<div style="font-size:22px;font-weight:800;margin-top:2px;">' + count + '</div>' +
-          '<div style="font-size:11px;color:var(--text-muted);">' +
-            (count === 0 ? _t('bt_finished') : _t('bt_cards_label')) +
-            (didPass ? ' · <span style="color:#e74c3c;font-weight:700;">' + _t('bt_passed') + '</span>' : '') +
-          '</div>' +
-          '</div>';
-      }
-      el.innerHTML = html;
+      window.CardTable.me(table, selfIdx);
+      window.CardTable.seats(table, window.CardTable.order(s.hands.length, selfIdx).map(function(i) {
+        var count = (s.hands[i] || []).length;
+        var passed = s.passed && s.passed[i];
+        return {
+          index: i, count: count, low: 2, active: s.currentPlayer === i && s.winner == null,
+          tag: count === 0 ? _t('bt_finished') : passed ? _t('bt_pass') : '',
+          tagKind: count === 0 ? 'gold' : ''
+        };
+      }));
     },
 
     renderPlayArea: function(s, selfIdx) {
-      var el = document.getElementById('btPlayArea');
-      if (!el) return;
-
       if (s.winner != null) {
-        var winnerName = window.getPlayerName ? window.getPlayerName(s.winner) : (_t('bt_player_fallback') + (s.winner + 1));
-        el.innerHTML = '<div style="font-size:15px;font-weight:700;color:var(--success);">' + winnerName + _t('bt_wins') + '</div>' +
-          scoreTable(s, selfIdx);
-        return;
-      }
-
-      var parts = [];
-
-      // Last played cards
-      if (s.lastPlay && s.lastPlay.cards) {
-        var who = s.lastPlayPlayer === selfIdx ? _t('bt_you') :
-          escHtml(window.getPlayerName ? window.getPlayerName(s.lastPlayPlayer) : (_t('bt_player_fallback') + (s.lastPlayPlayer + 1)));
-        var lpType = s.lastPlay.play;
-        var typeName = _t(TYPE_NAMES[lpType.type]) || lpType.type;
-        parts.push('<div style="font-size:12px;color:var(--text-muted);">' + who + _t('bt_played') + typeName + '</div>');
-        var cardsHtml = '<div style="display:flex;gap:3px;justify-content:center;flex-wrap:wrap;">';
-        for (var i = 0; i < s.lastPlay.cards.length; i++) {
-          cardsHtml += cardSpan(s.lastPlay.cards[i]);
-        }
-        cardsHtml += '</div>';
-        parts.push(cardsHtml);
+        window.CardTable.play(table, {
+          key: 'end' + s.roundNumber, from: s.winner,
+          label: window.CardTable.esc(nameOf(s.winner)) + _t('bt_wins'), html: scoreTable(s, selfIdx)
+        });
+      } else if (s.lastPlay && s.lastPlay.cards) {
+        var who = s.lastPlayPlayer === selfIdx ? _t('bt_you') : window.CardTable.esc(nameOf(s.lastPlayPlayer));
+        var type = s.lastPlay.play.type;
+        window.CardTable.play(table, {
+          key: s.lastPlay.cards.map(function(c) { return c.id; }).join(','), from: s.lastPlayPlayer, cards: s.lastPlay.cards,
+          label: who + _t('bt_played') + (_t(TYPE_NAMES[type]) || type),
+          html: window.CardUI.group(s.lastPlay.cards)
+        });
       } else {
-        parts.push('<div style="font-size:13px;color:var(--text-muted);">' + _t('bt_new_round') + '</div>');
+        window.CardTable.play(table, { key: 'free', html: '<div class="ct-empty">' + _t('bt_new_round') + '</div>', still: true });
       }
-
-      el.innerHTML = parts.join('');
     },
 
-    renderHand: function(s, selfIdx, winner) {
-      var el = document.getElementById('btHand');
-      if (!el) return;
+    renderHand: function(s, selfIdx) {
       var hand = s.hands[selfIdx] || [];
       // Drop selections for cards no longer in hand (e.g. after a restart)
       var inHand = {};
       hand.forEach(function(c) { inHand[c.id] = true; });
       Object.keys(selected).forEach(function(id) { if (!inHand[id]) delete selected[id]; });
-      if (hand.length === 0) { el.innerHTML = ''; _lastHandLen = 0; _lastHandHtml = ''; return; }
-
-      var myTurn = s.currentPlayer === selfIdx && winner == null;
       var deal = hand.length > _lastHandLen + 3;
       _lastHandLen = hand.length;
-      var handHtml = window.CardUI.group(hand, {
-        layout: 'hand',
+      window.CardTable.hand(table, hand, {
         deal: deal,
         cardOpts: function(c) {
           return {
@@ -117,25 +82,18 @@
           };
         }
       });
-      if (handHtml !== _lastHandHtml || !el.firstChild) { el.innerHTML = handHtml; _lastHandHtml = handHtml; }
     },
 
     renderActions: function(s, selfIdx, winner) {
-      var el = document.getElementById('btActions');
-      if (!el) return;
-      var myTurn = s.currentPlayer === selfIdx && winner == null;
-      var hasSel = Object.keys(selected).length > 0;
+      if (!table) return;
+      if (!(selfIdx >= 0) || winner != null) { window.CardTable.setHtml(table.actions, ''); return; }
+      var myTurn = s.currentPlayer === selfIdx;
       var canPlay = myTurn && isSelectionPlayable(s, selfIdx);
       var canPass = myTurn && !!(s.lastPlay && s.lastPlayPlayer !== selfIdx);
-      var html = '';
-
-      html += '<button id="btPlayBtn" class="btn btn-sm btn-primary" ' + (canPlay ? '' : 'disabled style="min-width:80px;opacity:0.45;" ') + 'onclick="window._btPlay()" style="min-width:80px;">' + _t('bt_play') + '</button>';
-      if (hasSel) {
-        html += '<button id="btClearBtn" class="btn btn-sm btn-outline" onclick="window._btClearSel()" style="min-width:68px;">' + (_t('bt_clear') || '重选') + '</button>';
-      }
-      html += '<button id="btPassBtn" class="btn btn-sm btn-outline" ' + (canPass ? '' : 'disabled style="min-width:80px;opacity:0.45;" ') + 'onclick="window._btPass()" style="min-width:80px;">' + _t('bt_pass') + '</button>';
-
-      el.innerHTML = html;
+      window.CardTable.setHtml(table.actions,
+        '<button id="btPassBtn" class="btn" ' + (canPass ? '' : 'disabled ') + 'onclick="window._btPass()">' + _t('bt_pass') + '</button>' +
+        (Object.keys(selected).length ? '<button id="btClearBtn" class="btn" onclick="window._btClearSel()">' + _t('bt_clear') + '</button>' : '') +
+        '<button id="btPlayBtn" class="btn ct-primary" ' + (canPlay ? '' : 'disabled ') + 'onclick="window._btPlay()">' + _t('bt_play') + '</button>');
     }
   });
 
@@ -144,8 +102,8 @@
     if (!s.roundResult) return '';
     var signed = function(v) { return v > 0 ? '+' + v : String(v); };
     var cell = 'padding:3px 8px;text-align:right;';
-    var html = '<table style="margin-top:6px;font-size:12px;border-collapse:collapse;">' +
-      '<tr style="color:var(--text-muted);"><th style="' + cell + 'text-align:left;"></th>' +
+    var html = '<table class="ct-panel" style="border-collapse:separate;border-spacing:0;">' +
+      '<tr style="opacity:.7;"><th style="' + cell + 'text-align:left;"></th>' +
       '<th style="' + cell + '">' + _t('bt_score_left') + '</th>' +
       '<th style="' + cell + '">' + _t('bt_score_round') + '</th>' +
       '<th style="' + cell + '">' + _t('bt_score_total') + (s.roundNumber > 1 ? ' (' + s.roundNumber + ')' : '') + '</th></tr>';
@@ -156,7 +114,7 @@
       html += '<tr' + (i === selfIdx ? ' style="font-weight:700;"' : '') + '>' +
         '<td style="' + cell + 'text-align:left;">' + escapeHtml(name) + '</td>' +
         '<td style="' + cell + '">' + (i === s.winner ? '—' : r.left + (r.mult > 1 ? ' ×' + r.mult : '')) + '</td>' +
-        '<td style="' + cell + 'color:' + (r.points >= 0 ? 'var(--success)' : '#e74c3c') + ';">' + signed(r.points) + '</td>' +
+        '<td style="' + cell + 'color:' + (r.points >= 0 ? '#a6e3bd' : '#ffb3a6') + ';">' + signed(r.points) + '</td>' +
         '<td style="' + cell + '">' + signed(total) + '</td></tr>';
     }
     return html + '</table>';
@@ -166,10 +124,6 @@
     return String(str).replace(/[&<>"']/g, function(ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
-  }
-
-  function cardSpan(c) {
-    return window.CardUI.render(c, { size: 'sm' });
   }
 
   // ---- Card type detection (client-side) ----
@@ -272,87 +226,69 @@
 
   window._btClearSel = function() {
     selected = {};
-    var els = document.querySelectorAll('#btHand .is-selected');
-    for (var i = 0; i < els.length; i++) els[i].classList.remove('is-selected');
-    var state = window._btState;
-    if (state) {
-      var pi = parseInt(sessionStorage.getItem('playerIndex'));
-      updateHint(state, pi);
-      window.gameRenderers.get('bigtwo').renderActions(state, pi, state.winner);
-    }
+    selectionChanged();
   };
 
   window._btToggleCard = function(id) {
     if (selected[id]) { delete selected[id]; }
     else { selected[id] = true; }
-    var cardEl = document.querySelector('#btHand [data-id="' + id + '"]');
-    if (cardEl) cardEl.classList.toggle('is-selected', !!selected[id]);
-    var state = window._btState;
-    if (state) {
-      var playerIndex = parseInt(sessionStorage.getItem('playerIndex'));
-      updateHint(state, playerIndex);
-      window.gameRenderers.get('bigtwo').renderActions(state, playerIndex, state.winner);
-    }
+    selectionChanged();
   };
 
-  function updateHint(state, selfIdx) {
-    var hintEl = document.getElementById('btHint');
-    if (!hintEl) return;
-    var hand = state.hands[selfIdx] || [];
-    var selectedIds = Object.keys(selected);
-    if (selectedIds.length === 0) { hintEl.style.display = 'none'; return; }
+  function selectionChanged() {
+    if (table) table.root.querySelectorAll('.ct-hand [data-id]').forEach(function(el) {
+      var on = !!selected[el.dataset.id];
+      el.classList.toggle('is-selected', on);
+      if (el.classList.contains('pc-selectable') && el.setAttribute) {
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    });
+    var state = window._btState;
+    if (!state) return;
+    var pi = parseInt(sessionStorage.getItem('playerIndex'));
+    updateHint(state, pi);
+    window.gameRenderers.get('bigtwo').renderActions(state, pi, state.winner);
+  }
 
-    var cards = [];
-    for (var i = 0; i < selectedIds.length; i++) {
-      var c = _getCardById(hand, selectedIds[i]);
-      if (c) cards.push(c);
+  // The line above the hand: whose turn it is, or what the selected cards are and whether they can go.
+  function updateHint(state, selfIdx) {
+    if (!table) return;
+    var mine = state.currentPlayer === selfIdx && state.winner == null;
+    var hand = state.hands[selfIdx] || [];
+    var cards = Object.keys(selected).map(function(id) { return _getCardById(hand, id); }).filter(Boolean);
+    if (!cards.length || state.winner != null) {
+      window.CardTable.status(table, window.CardTable.turnText(state, selfIdx), mine);
+      return;
     }
     var playType = _detectType(cards);
-    hintEl.style.display = '';
-    if (!playType) {
-      hintEl.innerHTML = '<span style="color:#e74c3c;">' + _t('bt_invalid_combo') + '</span>';
-    } else {
+    var html;
+    if (!playType) html = '<span class="bad">' + _t('bt_invalid_combo') + '</span>';
+    else {
       var lastPlay = state.lastPlay;
       var isFree = !lastPlay || lastPlay.player === selfIdx;
       var canBeat = isFree || (cards.length === lastPlay.cards.length && _canBeat(playType, lastPlay.play));
       var next = state.hands[(selfIdx + 1) % state.hands.length] || [];
       var mustBeHighest = state.oneCardRule && playType.type === 'single' && next.length === 1 &&
         hand.some(function(h) { return _cardVal(h) > _cardVal(cards[0]); });
-      var html = '<span style="color:#5a9e6f;font-weight:600;">' + playType.name + '</span>';
-      if (mustBeHighest) {
-        html += ' <span style="color:#e74c3c;">' + _t('bt_hint_must_highest') + '</span>';
-      } else if (isFree) {
-        html += ' <span style="color:#5a9e6f;">' + _t('bt_hint_free') + '</span>';
-      } else if (canBeat) {
-        html += ' <span style="color:#5a9e6f;">' + _t('bt_hint_can_beat') + '</span>';
-      } else {
-        html += ' <span style="color:#e74c3c;">' + _t('bt_hint_cannot_beat') + '</span>';
-      }
-      hintEl.innerHTML = html;
+      var note = mustBeHighest ? 'bt_hint_must_highest' : isFree ? 'bt_hint_free' : canBeat ? 'bt_hint_can_beat' : 'bt_hint_cannot_beat';
+      html = playType.name + ' <span class="' + (canBeat && !mustBeHighest ? 'ok' : 'bad') + '">' + _t(note) + '</span>';
     }
+    window.CardTable.status(table, html, mine);
   }
 
   window._btPlay = function() {
     var ids = Object.keys(selected);
     if (ids.length === 0) { showToast(_t('bt_toast_select_first')); return; }
-    selected = {};
-    var h = document.getElementById('btHint'); if (h) h.style.display = 'none';
+    // the selection stays until the cards leave the hand, so a refused play can be fixed
     window.makeGameMove({ cards: ids });
   };
 
   window._btPass = function() {
     selected = {};
-    var h = document.getElementById('btHint'); if (h) h.style.display = 'none';
     window.makeGameMove({ cards: [] });
   };
 
   function showToast(msg) { if (window.showToast) window.showToast(msg); }
-
-  function escHtml(str) {
-    return String(str == null ? '' : str).replace(/[&<>"']/g, function(ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
 
   // Hook render to cache state
   var origRender = window.gameRenderers.get('bigtwo').render;

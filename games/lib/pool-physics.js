@@ -1,4 +1,11 @@
 // games/lib/pool-physics.js — Shared deterministic 2D billiards physics
+//
+// Every ball is a rigid solid sphere (I = 2/5 m R^2). Besides its velocity v it
+// carries w, the surface speed its horizontal spin would give it if it rolled
+// without slipping, and s, the surface speed of its side spin at the equator.
+// Follow, draw, stun and the 5/7 slide-to-roll slowdown all come out of cloth
+// friction acting on the slip v - w; nothing is scripted per shot.
+// Scale of the pool table: 1000 units = 2.54 m, so 1 m is about 394 units.
 'use strict';
 
 const DEFAULT_TABLE = {
@@ -8,16 +15,10 @@ const DEFAULT_TABLE = {
   HEAD_STRING_X: 177,
   FOOT_SPOT_X: 750,
   FOOT_SPOT_Y: 250,
-  MAX_SPEED: 1450,
+  MAX_SPEED: 1700,    // about 4.3 m/s
+  BREAK_SPEED: 3100,  // about 8 m/s, a real power break; a table without it breaks at MAX_SPEED
   MIN_POWER: 0.05,
   MAX_POWER: 1.0,
-  FRICTION: 260,
-  STOP_SPEED: 6,
-  E_BALL: 0.96,
-  E_RAIL: 0.80,
-  DT: 1 / 180,
-  MAX_TICKS: 1800,
-  FRAME_STRIDE: 6,
   POCKETS: [
     { id: 0, x: 0, y: 0, r: 23 },
     { id: 1, x: 500, y: -3, r: 20 },
@@ -28,91 +29,179 @@ const DEFAULT_TABLE = {
   ],
 };
 
+// Shared by both tables. Accelerations are in units/s^2.
+const MU_SLIDE = 770;        // sliding friction, mu ~ 0.2
+const MU_ROLL = 100;         // rolling resistance, mu ~ 0.026 (a slowish cloth)
+const SPIN_DECAY = 110;      // side spin lost to the contact patch, ~10 rad/s^2
+const SIDE_SPIN = 0.8;       // side spin of a full-english hit, relative to shot speed
+const E_BALL = 0.95;
+const E_RAIL = 0.87;
+const MU_RAIL = 0.2;
+const STOP_SPEED = 3;
+const DT = 1 / 480;          // a 3100 break moves 6.5 units a step, under half a ball radius
+const FRAME_STRIDE = 16;     // 30 frames per second
 const MAX_FRAMES = 300;
-const BREAK_K_POOL = 0.66;
-const BREAK_K_SNOOKER = 0.22;
-const BREAK_ANGULAR_JITTER = 0.16;
-const BREAK_SPEED_MIN = 0.55;
-const BREAK_SPEED_MAX = 1.0;
-const BREAK_PACK_RADIUS_MULT = 8;
-const BREAK_MIN_PACK_BALLS = 6;
+const MAX_TICKS = (MAX_FRAMES - 1) * FRAME_STRIDE; // ~10 s, so every tick has a frame to land in
+const MAX_CONTACTS = 400;    // per step; a full-power break peaks well below this
+const TOUCHING = 0.8;         // gap that still counts as a frozen rack (balls are racked 0.6 apart)
+const SQUEEZE_STEPS = 24;     // integration steps per half contact period
 
-function hashInt(h, v) {
-  h ^= v | 0;
-  return Math.imul(h, 16777619) >>> 0;
+// Cushion response along one axis. `vn` / `vt` name the normal and tangential
+// velocity; `sigma` is the sign side spin has at that cushion's contact point.
+function hitRail(b, vn, vt, wn, sigma) {
+  const impact = Math.abs(b[vn]);
+  b[vn] *= -E_RAIL;
+  // Friction stops the slip at the contact (2/7 of it goes into v) unless the
+  // cushion cannot grip that hard.
+  const grip = MU_RAIL * (1 + E_RAIL) * impact;
+  const dv = Math.max(-grip, Math.min(grip, (2 / 7) * (b[vt] + sigma * b.s)));
+  b[vt] -= dv;
+  b.s -= sigma * 2.5 * dv;
+  b[wn] = 0;
 }
 
-function createBreakRng(simBalls, angle, power, spinX, spinY) {
-  let h = 2166136261;
-  h = hashInt(h, Math.round(angle * 1e6));
-  h = hashInt(h, Math.round(power * 1e6));
-  h = hashInt(h, Math.round(spinX * 1e4));
-  h = hashInt(h, Math.round(spinY * 1e4));
-  for (let i = 0; i < simBalls.length; i++) {
-    const b = simBalls[i];
-    if (b.potted) continue;
-    h = hashInt(h, b.id);
-    h = hashInt(h, Math.round(b.x * 10));
-    h = hashInt(h, Math.round(b.y * 10));
-  }
-  let state = h >>> 0;
-  return function nextRand() {
-    state = (state + 0x6D2B79F5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+// How long ago (within this step) two overlapping, approaching balls touched;
+// -1 if they do not overlap or are already separating.
+function timeSinceTouch(a, b, minD2) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const c = dx * dx + dy * dy - minD2;
+  if (c >= 0) return -1;
+  const rx = b.vx - a.vx;
+  const ry = b.vy - a.vy;
+  const along = dx * rx + dy * ry;
+  if (along >= 0) return -1;
+  const rr = rx * rx + ry * ry;
+  return Math.min(DT, (along + Math.sqrt(along * along - rr * c)) / rr);
 }
 
-// Distribute outward energy across the tight rack on first break contact so
-// multi-ball collisions do not soak up all of the cue ball's momentum.
-function applyBreakAssist(simBalls, cueBall, hitBall, cueSpeed, table, angle, nextRand, isSnooker) {
-  if (cueSpeed <= 1e-6) return;
-  const candidates = [];
-  for (let i = 0; i < simBalls.length; i++) {
-    const b = simBalls[i];
-    if (b.potted || b.id === 0) continue;
-    if (isSnooker && b.type !== 'red') continue;
-    candidates.push(b);
-  }
-  if (candidates.length < BREAK_MIN_PACK_BALLS) return;
+// Two balls meeting on their own: swap momentum along the line of centres.
+function bounce(a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+  const nx = dx / d;
+  const ny = dy / d;
+  const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+  if (vn >= 0) return;
+  const imp = -(1 + E_BALL) * vn * 0.5;
+  a.vx -= imp * nx;
+  a.vy -= imp * ny;
+  b.vx += imp * nx;
+  b.vy += imp * ny;
+}
 
-  let sumX = 0;
-  let sumY = 0;
-  for (let i = 0; i < candidates.length; i++) {
-    sumX += candidates[i].x;
-    sumY += candidates[i].y;
-  }
-  const cx = sumX / candidates.length;
-  const cy = sumY / candidates.length;
-  const maxR = BREAK_PACK_RADIUS_MULT * table.BALL_R;
-  const maxR2 = maxR * maxR;
-
-  const packBalls = [];
-  for (let i = 0; i < candidates.length; i++) {
-    const b = candidates[i];
-    const dx = b.x - cx;
-    const dy = b.y - cy;
-    if (dx * dx + dy * dy <= maxR2) {
-      packBalls.push(b);
+// A hit on balls that touch each other. All contacts squeeze at the same time,
+// so treat each one as a stiff spring that gives back E_BALL^2 of the energy it
+// stored, and integrate until everything has sprung apart. The contact is far
+// shorter than a step, so positions stay put and only the result matters, not
+// the stiffness: time is measured in contact half-periods.
+function squeeze(group, reach) {
+  const pairs = [];
+  for (let i = 0; i < group.length; i++) {
+    for (let j = i + 1; j < group.length; j++) {
+      const a = group[i];
+      const b = group[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const d = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+      if (d < reach) pairs.push({ a, b, nx: dx / d, ny: dy / d, depth: 0 });
     }
   }
-  if (packBalls.length < BREAK_MIN_PACK_BALLS) return;
-
-  const contactX = (cueBall.x + hitBall.x) * 0.5;
-  const contactY = (cueBall.y + hitBall.y) * 0.5;
-  const k = isSnooker ? BREAK_K_SNOOKER : BREAK_K_POOL;
-
-  for (let i = 0; i < packBalls.length; i++) {
-    const b = packBalls[i];
-    const dx = b.x - contactX;
-    const dy = b.y - contactY;
-    const baseDir = (dx * dx + dy * dy > 1e-6) ? Math.atan2(dy, dx) : angle;
-    const dir = baseDir + (nextRand() - 0.5) * 2 * BREAK_ANGULAR_JITTER;
-    const spd = k * cueSpeed * (BREAK_SPEED_MIN + (BREAK_SPEED_MAX - BREAK_SPEED_MIN) * nextRand());
-    b.vx += Math.cos(dir) * spd;
-    b.vy += Math.sin(dir) * spd;
+  const h = 1 / SQUEEZE_STEPS;
+  const k = Math.PI * Math.PI / 2; // reduced mass 1/2, half-period 1
+  const giveBack = E_BALL * E_BALL;
+  for (let step = 0; step < 40 * SQUEEZE_STEPS; step++) {
+    let busy = false;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      const vn = (p.b.vx - p.a.vx) * p.nx + (p.b.vy - p.a.vy) * p.ny;
+      p.depth = Math.max(0, p.depth - vn * h);
+      p.force = p.depth > 0 ? k * p.depth * (vn < 0 ? 1 : giveBack) * h : 0;
+      if (p.depth > 0) busy = true;
+    }
+    if (!busy) break;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      if (p.force === 0) continue;
+      p.a.vx -= p.force * p.nx;
+      p.a.vy -= p.force * p.ny;
+      p.b.vx += p.force * p.nx;
+      p.b.vy += p.force * p.ny;
+    }
   }
+}
+
+// Every ball linked to a or b through a chain of touching balls.
+function touchingGroup(simBalls, a, b, reach) {
+  const group = [a, b];
+  for (let i = 0; i < group.length; i++) {
+    for (let j = 0; j < simBalls.length; j++) {
+      const o = simBalls[j];
+      if (o.potted || group.includes(o)) continue;
+      const dx = o.x - group[i].x;
+      const dy = o.y - group[i].y;
+      if (dx * dx + dy * dy < reach * reach) group.push(o);
+    }
+  }
+  return group;
+}
+
+// Rewind to the moment a and b touched so the normal is exact, resolve the
+// hit, then replay the rest of the step with the new velocities.
+function collide(simBalls, a, b, back, minD) {
+  const reach = minD + TOUCHING;
+  const group = touchingGroup(simBalls, a, b, reach);
+  for (let i = 0; i < group.length; i++) {
+    group[i].x -= group[i].vx * back;
+    group[i].y -= group[i].vy * back;
+  }
+  if (group.length === 2) bounce(a, b);
+  else squeeze(group, reach);
+  for (let i = 0; i < group.length; i++) {
+    const o = group[i];
+    o.x += o.vx * back;
+    o.y += o.vy * back;
+    if (o.vx !== 0 || o.vy !== 0) o.moving = true;
+  }
+}
+
+// Remove leftover overlap by moving the balls, never by adding speed.
+function separate(a, b, minD) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+  if (d >= minD) return;
+  const push = (minD - d) * 0.5 / d;
+  a.x -= push * dx;
+  a.y -= push * dy;
+  b.x += push * dx;
+  b.y += push * dy;
+}
+
+// One step of cloth friction. Returns false once the ball is at rest.
+function applyCloth(b) {
+  const decay = SPIN_DECAY * DT;
+  b.s = Math.abs(b.s) <= decay ? 0 : b.s - Math.sign(b.s) * decay;
+
+  const ux = b.vx - b.wx;
+  const uy = b.vy - b.wy;
+  const slip = Math.sqrt(ux * ux + uy * uy);
+  if (slip > 3.5 * MU_SLIDE * DT) {
+    const k = MU_SLIDE * DT / slip;
+    b.vx -= k * ux;
+    b.vy -= k * uy;
+    b.wx += 2.5 * k * ux;
+    b.wy += 2.5 * k * uy;
+    return true;
+  }
+  const rx = (5 * b.vx + 2 * b.wx) / 7;
+  const ry = (5 * b.vy + 2 * b.wy) / 7;
+  const spd = Math.sqrt(rx * rx + ry * ry);
+  const keep = spd <= STOP_SPEED ? 0 : Math.max(0, 1 - MU_ROLL * DT / spd);
+  b.vx = b.wx = rx * keep;
+  b.vy = b.wy = ry * keep;
+  return keep > 0;
 }
 
 function defaultBallType(id) {
@@ -149,11 +238,10 @@ function simulateShot(balls, angle, power, opts) {
   const table = (opts && opts.table) || DEFAULT_TABLE;
   const getBallType = (opts && opts.ballType) || defaultBallType;
   const recordFrames = opts && opts.recordFrames !== undefined ? !!opts.recordFrames : true;
-  let cueSpinX = Math.max(-1, Math.min(1, Number(opts && opts.spinX) || 0));
-  let cueSpinY = Math.max(-1, Math.min(1, Number(opts && opts.spinY) || 0));
-  let cueSpinYApplied = false;
-  const K_SPIN_FOLLOW = 0.42;
-  const K_SPIN_RAIL = 0.45;
+  const cueSpinX = Math.max(-1, Math.min(1, Number(opts && opts.spinX) || 0));
+  const cueSpinY = Math.max(-1, Math.min(1, Number(opts && opts.spinY) || 0));
+  // Test hook: called with the live simulation balls after every step.
+  const onTick = opts && typeof opts.onTick === 'function' ? opts.onTick : null;
 
   const simBalls = balls.map((b) => ({
     id: b.id,
@@ -161,6 +249,10 @@ function simulateShot(balls, angle, power, opts) {
     y: b.y,
     vx: 0,
     vy: 0,
+    wx: 0,
+    wy: 0,
+    s: 0,
+    moving: false,
     potted: !!b.potted,
     type: b.type || getBallType(b.id),
     value: b.value,
@@ -169,22 +261,24 @@ function simulateShot(balls, angle, power, opts) {
   const clampedPower = Math.max(0, Math.min(table.MAX_POWER, Number(power) || 0));
   const cue = simBalls.find((b) => b.id === 0);
   if (cue && !cue.potted) {
-    cue.vx = Math.cos(angle) * clampedPower * table.MAX_SPEED;
-    cue.vy = Math.sin(angle) * clampedPower * table.MAX_SPEED;
+    const isBreak = !!(opts && opts.isBreak === true);
+    const speed = clampedPower * ((isBreak && table.BREAK_SPEED) || table.MAX_SPEED);
+    cue.vx = Math.cos(angle) * speed;
+    cue.vy = Math.sin(angle) * speed;
+    cue.wx = cueSpinY * cue.vx;
+    cue.wy = cueSpinY * cue.vy;
+    cue.s = cueSpinX * speed * SIDE_SPIN;
+    cue.moving = speed > 0;
   }
 
   let firstHit = null;
-  const isBreak = !!(opts && opts.isBreak === true);
-  const isSnooker = isBreak && simBalls.some((b) => b.type === 'red');
-  const breakRng = isBreak ? createBreakRng(simBalls, angle, clampedPower, cueSpinX, cueSpinY) : null;
-  let breakAssistDone = false;
   const potted = [];
   const railHitIds = new Set();
   let railAfterContact = false;
   const frames = recordFrames ? [encodeFrame(simBalls)] : [];
   let ticks = 0;
 
-  const { W, H, BALL_R, FRICTION, STOP_SPEED, E_BALL, E_RAIL, DT, MAX_TICKS, FRAME_STRIDE, POCKETS } = table;
+  const { W, H, BALL_R, POCKETS } = table;
   const minD = 2 * BALL_R;
   const minD2 = minD * minD;
   const n = simBalls.length;
@@ -195,7 +289,7 @@ function simulateShot(balls, angle, power, opts) {
     // 1. Integrate positions
     for (let i = 0; i < n; i++) {
       const b = simBalls[i];
-      if (b.potted) continue;
+      if (!b.moving) continue;
       b.x += b.vx * DT;
       b.y += b.vy * DT;
     }
@@ -206,10 +300,12 @@ function simulateShot(balls, angle, power, opts) {
       if (b.potted) continue;
       for (let k = 0; k < POCKETS.length; k++) {
         const p = POCKETS[k];
-        if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
+        const dx = b.x - p.x;
+        const dy = b.y - p.y;
+        if (dx * dx + dy * dy < p.r * p.r) {
           b.potted = true;
-          b.vx = 0;
-          b.vy = 0;
+          b.moving = false;
+          b.vx = b.vy = b.wx = b.wy = b.s = 0;
           potted.push(b.id);
           break;
         }
@@ -219,161 +315,92 @@ function simulateShot(balls, angle, power, opts) {
     // 3. Cushion collisions
     for (let i = 0; i < n; i++) {
       const b = simBalls[i];
-      if (b.potted) continue;
+      if (!b.moving) continue;
+      let hit = false;
       if (b.x < BALL_R) {
         b.x = BALL_R;
-        if (b.vx < 0) {
-          railHitIds.add(b.id);
-          if (firstHit !== null) railAfterContact = true;
-          const imp = Math.abs(b.vx);
-          b.vx *= -E_RAIL;
-          if (b.id === 0) {
-            if (cueSpinX !== 0) {
-              b.vy -= cueSpinX * imp * K_SPIN_RAIL;
-              cueSpinX *= 0.45;
-            }
-            if (cueSpinY !== 0) cueSpinY *= 0.7;
-          }
-        }
+        if (b.vx < 0) { hitRail(b, 'vx', 'vy', 'wx', 1); hit = true; }
       } else if (b.x > W - BALL_R) {
         b.x = W - BALL_R;
-        if (b.vx > 0) {
-          railHitIds.add(b.id);
-          if (firstHit !== null) railAfterContact = true;
-          const imp = Math.abs(b.vx);
-          b.vx *= -E_RAIL;
-          if (b.id === 0) {
-            if (cueSpinX !== 0) {
-              b.vy += cueSpinX * imp * K_SPIN_RAIL;
-              cueSpinX *= 0.45;
-            }
-            if (cueSpinY !== 0) cueSpinY *= 0.7;
-          }
-        }
+        if (b.vx > 0) { hitRail(b, 'vx', 'vy', 'wx', -1); hit = true; }
       }
       if (b.y < BALL_R) {
         b.y = BALL_R;
-        if (b.vy < 0) {
-          railHitIds.add(b.id);
-          if (firstHit !== null) railAfterContact = true;
-          const imp = Math.abs(b.vy);
-          b.vy *= -E_RAIL;
-          if (b.id === 0) {
-            if (cueSpinX !== 0) {
-              b.vx += cueSpinX * imp * K_SPIN_RAIL;
-              cueSpinX *= 0.45;
-            }
-            if (cueSpinY !== 0) cueSpinY *= 0.7;
-          }
-        }
+        if (b.vy < 0) { hitRail(b, 'vy', 'vx', 'wy', -1); hit = true; }
       } else if (b.y > H - BALL_R) {
         b.y = H - BALL_R;
-        if (b.vy > 0) {
-          railHitIds.add(b.id);
-          if (firstHit !== null) railAfterContact = true;
-          const imp = Math.abs(b.vy);
-          b.vy *= -E_RAIL;
-          if (b.id === 0) {
-            if (cueSpinX !== 0) {
-              b.vx -= cueSpinX * imp * K_SPIN_RAIL;
-              cueSpinX *= 0.45;
-            }
-            if (cueSpinY !== 0) cueSpinY *= 0.7;
-          }
-        }
+        if (b.vy > 0) { hitRail(b, 'vy', 'vx', 'wy', 1); hit = true; }
+      }
+      if (hit) {
+        railHitIds.add(b.id);
+        if (firstHit !== null) railAfterContact = true;
       }
     }
 
-    // 4. Ball-ball collisions (2 passes keep break rack crisp without sticking)
-    for (let pass = 0; pass < 2; pass++) {
+    // 4. Ball-ball collisions
+    // The hit crosses a packed rack within one step, so resolve contacts in the
+    // order they happened. Array order would make one side of the rack open
+    // more than the other.
+    let overlapping = true;
+    for (let c = 0; overlapping && c < MAX_CONTACTS; c++) {
+      overlapping = false;
+      let earliest = -1;
+      let hitA = null;
+      let hitB = null;
       for (let i = 0; i < n; i++) {
         const a = simBalls[i];
         if (a.potted) continue;
         for (let j = i + 1; j < n; j++) {
           const b = simBalls[j];
-          if (b.potted) continue;
+          if (b.potted || (!a.moving && !b.moving)) continue;
           const dx = b.x - a.x;
+          if (dx >= minD || dx <= -minD) continue;
           const dy = b.y - a.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < minD2) {
-            if (firstHit === null) {
-              if (a.id === 0) firstHit = b.id;
-              else if (b.id === 0) firstHit = a.id;
-            }
-            const d = Math.sqrt(d2) || 0.0001;
-            const nx = dx / d;
-            const ny = dy / d;
-            const overlap = (minD - d) * 0.5;
-            a.x -= overlap * nx;
-            a.y -= overlap * ny;
-            b.x += overlap * nx;
-            b.y += overlap * ny;
-
-            const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-            if (vn < 0) {
-              const cueBall = a.id === 0 ? a : (b.id === 0 ? b : null);
-              const isFirstCueContact = isBreak && !breakAssistDone && cueBall !== null;
-              const cueContactSpeed = isFirstCueContact ? Math.hypot(cueBall.vx, cueBall.vy) : 0;
-              let preSpd = 0;
-              let dirX = 0;
-              let dirY = 0;
-              let cutFactor = 0;
-              if (cueBall && !cueSpinYApplied && cueSpinY !== 0) {
-                preSpd = Math.hypot(cueBall.vx, cueBall.vy);
-                if (preSpd > 1e-6) {
-                  dirX = cueBall.vx / preSpd;
-                  dirY = cueBall.vy / preSpd;
-                  cutFactor = Math.abs(dirX * nx + dirY * ny);
-                }
-              }
-
-              const imp = -(1 + E_BALL) * vn * 0.5;
-              a.vx -= imp * nx;
-              a.vy -= imp * ny;
-              b.vx += imp * nx;
-              b.vy += imp * ny;
-
-              if (cueBall && !cueSpinYApplied && cueSpinY !== 0 && preSpd > 1e-6) {
-                const deltaV = cueSpinY * preSpd * K_SPIN_FOLLOW * (0.35 + 0.65 * cutFactor);
-                cueBall.vx += dirX * deltaV;
-                cueBall.vy += dirY * deltaV;
-                cueSpinYApplied = true;
-                cueSpinY = 0;
-              }
-              if (cueBall && cueSpinX !== 0) {
-                cueSpinX *= 0.8;
-              }
-              if (isFirstCueContact) {
-                breakAssistDone = true;
-                const hitBall = cueBall === a ? b : a;
-                if (!isSnooker || hitBall.type === 'red') {
-                  applyBreakAssist(simBalls, cueBall, hitBall, cueContactSpeed, table, angle, breakRng, isSnooker);
-                }
-              }
-            }
+          if (dx * dx + dy * dy >= minD2) continue;
+          overlapping = true;
+          const back = timeSinceTouch(a, b, minD2);
+          if (back > earliest) {
+            earliest = back;
+            hitA = a;
+            hitB = b;
           }
+        }
+      }
+      if (!hitA) break;
+      if (firstHit === null) {
+        if (hitA === cue) firstHit = hitB.id;
+        else if (hitB === cue) firstHit = hitA.id;
+      }
+      collide(simBalls, hitA, hitB, earliest, minD);
+    }
+    if (overlapping) {
+      for (let i = 0; i < n; i++) {
+        const a = simBalls[i];
+        if (a.potted) continue;
+        for (let j = i + 1; j < n; j++) {
+          const b = simBalls[j];
+          if (!b.potted && (a.moving || b.moving)) separate(a, b, minD);
         }
       }
     }
 
-    // 5. Rolling friction & stop check
+    // 5. Cloth friction & stop check
     let anyMoving = false;
     for (let i = 0; i < n; i++) {
       const b = simBalls[i];
       if (b.potted) continue;
-      const spd = Math.hypot(b.vx, b.vy);
-      if (spd <= STOP_SPEED || spd <= FRICTION * DT) {
-        b.vx = 0;
-        b.vy = 0;
-      } else {
-        const scale = (spd - FRICTION * DT) / spd;
-        b.vx *= scale;
-        b.vy *= scale;
-        anyMoving = true;
-      }
+      // A contact may have nudged a ball into the cushion. One still heading
+      // that way gets its rail hit on the next step.
+      b.x = Math.max(BALL_R, Math.min(W - BALL_R, b.x));
+      b.y = Math.max(BALL_R, Math.min(H - BALL_R, b.y));
+      if (!b.moving) continue;
+      b.moving = applyCloth(b);
+      if (b.moving) anyMoving = true;
     }
 
-    if (recordFrames && tick % FRAME_STRIDE === 0 && frames.length < MAX_FRAMES) {
+    if (onTick) onTick(simBalls);
+
+    if (recordFrames && tick % FRAME_STRIDE === 0) {
       frames.push(encodeFrame(simBalls));
     }
 
@@ -394,10 +421,7 @@ function simulateShot(balls, angle, power, opts) {
 
   if (recordFrames) {
     const finalFrame = encodeFrame(simBalls);
-    if (!framesEqual(frames[frames.length - 1], finalFrame)) {
-      if (frames.length < MAX_FRAMES) frames.push(finalFrame);
-      else frames[frames.length - 1] = finalFrame;
-    }
+    if (!framesEqual(frames[frames.length - 1], finalFrame)) frames.push(finalFrame);
   }
 
   return {

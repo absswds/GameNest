@@ -210,7 +210,9 @@ function showdown(state) {
     let amount = 0;
     for (let i = 0; i < n; i++) amount += Math.max(0, Math.min(state.totalBet[i], level) - prev);
     const players = alive.filter(i => state.totalBet[i] >= level);
-    if (amount > 0) pots.push({ amount, players });
+    // Only one seat reached this level: its own unmatched chips coming back, not a pot it won
+    const refund = state.totalBet.filter(b => b > prev).length === 1;
+    if (amount > 0) pots.push({ amount, players, refund });
     prev = level;
   }
   // Chips a folded player put in above every live player's total (cannot normally happen) stay in the last pot
@@ -232,7 +234,7 @@ function showdown(state) {
     for (const i of best) {
       state.chips[i] += share + (odd > 0 ? 1 : 0);
       if (odd > 0) odd--;
-      winnersAll.add(i);
+      if (!pot.refund) winnersAll.add(i);
     }
     pot.winners = best.slice();
   }

@@ -6,6 +6,8 @@ module.exports = {
   'game_started_add_bot': 'Game already started, cannot add bots',
   'host_only_remove_bot': 'Only the host can remove bots',
   'game_started_remove_bot': 'Game already started, cannot remove bots',
+  'invalid_bot_target': 'Target seat is not a bot',
+  'invalid_bot_difficulty': 'Invalid AI difficulty',
   'host_only_kick': 'Only the host can remove players',
   'kick_disallowed_playing': 'Cannot remove a player during a game',
   'kicked_by_host': 'You were removed by the host',
@@ -22,6 +24,7 @@ module.exports = {
   'host_only_restart': 'Only the host can restart the game',
   'game_not_playing': 'The game has not started',
   'host_only_return_midgame': 'Only the host can return to the room during a game',
+  'spectator_wait': 'A game is in progress. You are watching and will join the next one',
   'swap_own_seat_only': 'You can only move your own seat',
 
   // Common gameplay errors
@@ -192,6 +195,7 @@ module.exports = {
   'rk_cannot_form_set': 'Cannot form a valid set',
   'rk_cannot_join_set': 'Cannot join that set',
   'rk_invalid_play': 'Invalid play',
+  'rk_nothing_to_undo': 'Nothing to undo this turn',
 
   // Flight Chess (fc_)
   'fc_need_to_select_plane': 'Need to select a plane first',
@@ -267,6 +271,10 @@ module.exports = {
   'sb_you_are_out': 'You are out',
   'sb_invalid_direction': 'Invalid direction',
   'sb_cannot_reverse': 'Cannot reverse immediately',
+
+  // Air Hockey (ah_)
+  'ah_bad_move': 'Invalid mallet move',
+  'ah_not_player': 'Only the two players can move a mallet',
 
   // Suika Battle (sk_)
   'sk_you_are_out': 'You are out',
@@ -435,4 +443,48 @@ module.exports = {
   'gd_invalid_return': 'Please choose a card to return',
   'gd_return_too_high': 'Returned card must be rank 10 or lower',
   'gd_already_returned': 'You have already returned a tribute card',
+
+  // Mini Golf (mg_)
+  'mg_invalid_shot': 'Invalid shot angle or power',
+  'mg_ball_done': 'Your ball is already finished on this hole',
+  // Reflex Party (rp_)
+  'rp_not_now': 'Cannot answer right now',
+  'rp_reveal_wait': 'Revealing round results, wait for the next round',
+  'rp_invalid_player': 'Invalid player seat',
+  'rp_invalid_answer': 'Invalid answer payload',
+  'rp_already_answered': 'You have already answered this round',
+
+  // Bubble Gulp (bg_)
+  'bg_bad_move': 'Invalid move',
+  'bg_not_player': 'Only active players in the match can move',
+  'bg_not_alive': 'Respawning right now and cannot act',
+
+  // Charades (chd_)
+  'chd_invalid_player': 'Invalid player seat',
+  'chd_invalid_move': 'Invalid action',
+  'chd_wrong_phase': 'Cannot do that in the current phase',
+  'chd_lead_only': 'Only the active turn player can do that',
+  'chd_stale_word': 'This word was already judged',
+  'chd_invalid_guesser': 'Choose a valid guesser other than the performer',
+  'chd_invalid_index': 'Invalid word index',
+
+  // Mystery Soup (ts_)
+  'ts_invalid_player': 'Invalid player seat',
+  'ts_invalid_move': 'Invalid action',
+  'ts_wrong_phase': 'Cannot do that in the current phase',
+  'ts_host_only': 'Only the current host can do that',
+  'ts_invalid_choice': 'Invalid puzzle choice',
+  'ts_chat_only': 'Text questions are only available in text chat mode',
+  'ts_host_cannot_ask': 'The host cannot ask a question',
+  'ts_invalid_question': 'Invalid question format or number',
+  'ts_empty_question': 'Question cannot be empty',
+  'ts_question_too_long': 'Question cannot exceed 60 characters',
+  'ts_pending_question': 'Wait for the host to answer your pending question first',
+  'ts_invalid_answer': 'Answer must be yes, no, irrelevant, or close',
+  'ts_already_answered': 'This question has already been answered',
+  'ts_invalid_key': 'Invalid key clue index',
+  'ts_key_already_found': 'This key clue is already checked',
+  'ts_invalid_target': 'Must pick a seated non-host player',
+  'ts_key_not_found': 'This key clue is not checked yet',
+  'ts_no_hints_left': 'All hints have already been released',
 };

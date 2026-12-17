@@ -41,14 +41,18 @@ exports.setCurrentActor = () => {};
 
 // Other hands become counts; roles stay hidden except the lord, the dead and yourself.
 exports.playerView = (state, idx) => {
-  if (!Array.isArray(state.players) || !state.players.length) return state;
+  if (!state || typeof state !== 'object') return { msLeft: 0 };
   const over = state.winner !== null;
+  const dl = !over && state.ask && state.ask.deadline ? state.ask.deadline : 0;
+  const msLeft = dl ? Math.max(0, dl - Date.now()) : 0;
+  if (!Array.isArray(state.players) || !state.players.length) return Object.assign({}, state, { msLeft });
   const v = Object.assign({}, state, {
     deck: [],
     deckCount: (state.deck || []).length,
     stack: [],
     discard: [],
     discardCount: (state.discard || []).length,
+    msLeft,
     players: state.players.map((P, i) => {
       const mine = i === idx;
       return Object.assign({}, P, {
