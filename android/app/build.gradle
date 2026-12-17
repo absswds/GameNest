@@ -67,6 +67,8 @@ android {
 
     buildTypes {
         release {
+            // without the key: the local debug signature, because an unsigned APK cannot be installed
+            signingConfig System.getenv('GN_KEYSTORE_FILE') ? signingConfigs.gamenest : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

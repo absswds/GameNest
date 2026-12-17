@@ -91,17 +91,17 @@ jobs:
             echo "::warning::No signing key: this APK cannot update an installed one"
           fi
 
-      - name: Build debug APK
+      - name: Build APK
         env:
           GN_KEYSTORE_PASSWORD: ${{ secrets.GN_KEYSTORE_PASSWORD }}
         run: |
           cd android
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: app-debug
+          name: app-release
           # ABI splits produce one APK per architecture plus a universal one —
-          # there is no longer a single app-debug.apk.
-          path: android/app/build/outputs/apk/debug/*.apk
+          # there is no single app-release.apk.
+          path: android/app/build/outputs/apk/release/*.apk
