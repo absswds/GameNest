@@ -12,6 +12,7 @@ const dg = require('../games/drawguess');
 const rendererSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'renderers', 'drawguess.js'), 'utf8');
 
 // ---- Minimal DOM: just what the drawguess renderer touches ----
+const autoTypeSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui', 'auto-type.js'), 'utf8');
 const VOID_TAGS = new Set(['br', 'img', 'input', 'hr']);
 
 class Text {
@@ -33,6 +34,8 @@ class El {
     const self = this;
     this.classList = {
       toggle(c, on) { const set = new Set(self.className.split(/\s+/).filter(Boolean)); if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c); self.className = [...set].join(' '); },
+      add(c) { this.toggle(c, true); },
+      remove(c) { this.toggle(c, false); },
       contains(c) { return self.className.split(/\s+/).includes(c); },
     };
   }
@@ -47,6 +50,10 @@ class El {
   contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   focus() { this.ownerDocument.focusCalls.push(this); this.ownerDocument.activeElement = this; }
+  blur() { this.ownerDocument.activeElement = null; }
+  getClientRects() { return [{}]; }
+  closest(list) { for (let p = this; p; p = p.parentNode) if (list.split(',').some((t) => /^[a-z]+$/.test(t) && p._matches(t))) return p; return null; }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
   select() {}
   getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 300 }; }
   getContext() { return this.ctx || (this.ctx = fakeContext()); }
@@ -93,6 +100,9 @@ function setup({ coarsePointer = false } = {}) {
   doc.createElement = (tag) => new El(doc, tag);
   doc.body = new El(doc, 'body');
   doc.head = new El(doc, 'head');
+  const docEl = new El(doc, 'html');
+  doc.addEventListener = (t, fn) => docEl.addEventListener(t, fn);
+  doc.removeEventListener = (t, fn) => docEl.removeEventListener(t, fn);
   doc.getElementById = (id) => doc.body.querySelector('#' + id);
   const timeouts = [];
   const moves = [];
@@ -107,6 +117,7 @@ function setup({ coarsePointer = false } = {}) {
     makeGameMove: (data) => moves.push(JSON.parse(JSON.stringify(data))), // as sent over the WebSocket
     _players: [{ name: 'Ann' }, { name: 'Bob' }, { name: 'Cat' }],
     _t: (k) => k,
+    WeakMap,
     alert() {},
     setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
     clearTimeout: (id) => { if (id) timeouts[id - 1] = () => {}; },
@@ -114,6 +125,7 @@ function setup({ coarsePointer = false } = {}) {
     clearInterval() {},
   };
   win.window = win;
+  vm.runInNewContext(autoTypeSource, win, { filename: 'auto-type.js' });
   vm.runInNewContext(rendererSource, win, { filename: 'drawguess.js' });
   const renderer = win.gameRenderers.get('drawguess');
   const container = doc.createElement('div');
@@ -125,6 +137,14 @@ function setup({ coarsePointer = false } = {}) {
     delta(d) { renderer.applyDelta(JSON.parse(JSON.stringify(d))); },
     // Fires every pending timer (ids stay valid for clearTimeout: fired slots are blanked, not removed)
     flushTimers() { for (let i = 0; i < timeouts.length; i++) { const fn = timeouts[i]; timeouts[i] = () => {}; fn(); } },
+    // A finger tapping `el`, optionally sliding first
+    touch(el, slide = 0) {
+      const at = (x) => ({ touches: [{ clientX: x, clientY: 5 }], target: el, cancelable: true, preventDefault() { this.stopped = true; } });
+      const fire = (t, e) => { [...(docEl.listeners[t] || [])].forEach((fn) => fn(e)); return e; };
+      fire('touchstart', at(5));
+      if (slide) fire('touchmove', at(5 + slide));
+      return fire('touchend', at(5 + slide));
+    },
     canvas() { return container.querySelector('canvas'); },
     // Mouse path (the sandbox has no PointerEvent); the fake canvas is 300px on screen = 280 logical units
     pointer(type, x, y) { (this.canvas().listeners[type] || []).forEach((fn) => fn({ clientX: x, clientY: y, preventDefault() {} })); },
@@ -171,6 +191,24 @@ test('drawguess stage: many incoming strokes keep the same guess input, its text
   dg.handleMove({ type: 'stage_stroke', stroke: stroke(99) }, st, 0);
   ui.render(viewFor(st, 1));
   assert.equal(canvas.ctx.strokes - before, 60, 'canvas is redrawn with all synced strokes (59 after undo + 1 new)');
+});
+
+test('drawguess stage on a phone: a tap on the picture opens the keyboard, once, and a button or a scroll does not', () => {
+  const st = newGame();
+  const ui = setup({ coarsePointer: true });
+  ui.render(viewFor(st, 1));
+  ui.flushTimers();
+  const input = ui.container.querySelector('input');
+  ui.touch(ui.container.querySelector('button'));
+  ui.touch(ui.canvas(), 60);
+  assert.equal(ui.doc.focusCalls.length, 0, 'buttons and scrolling keep their own meaning');
+  const e = ui.touch(ui.canvas());
+  assert.equal(ui.doc.focusCalls.length, 1);
+  assert.equal(ui.doc.focusCalls[0], input);
+  assert.equal(e.stopped, true, 'the click after the touch must not take the focus away');
+  ui.doc.activeElement = null; // the player closes the keyboard to look at the picture
+  ui.touch(ui.canvas());
+  assert.equal(ui.doc.focusCalls.length, 1, 'closing the keyboard is respected for the rest of the round');
 });
 
 test('drawguess stage: desktop autofocuses once per round, not on every stroke', () => {

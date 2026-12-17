@@ -52,6 +52,8 @@ test('MCP agent plays tictactoe against a bot', { timeout: 90000, skip: !hasSdk 
 
   const games = await call('list_games');
   assert.ok(games.find((g) => g.id === 'tictactoe'));
+  // games/ also holds question banks and word lists: none of those is a game
+  for (const g of games) assert.equal(typeof require('../games/' + g.id).handleMove, 'function', g.id);
   assert.match((await call('get_rules', { game: 'tictactoe' })).moveGuide, /cell/);
 
   const room = await call('create_room', { game: 'tictactoe', name: 'Claude' });
@@ -94,4 +96,46 @@ test('MCP server also speaks Streamable HTTP (non-stdio clients)', { timeout: 30
   const post = (origin) => fetch('http://127.0.0.1:' + port + '/mcp', { method: 'POST', headers: Object.assign({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, origin ? { origin } : {}), body: '{}' });
   assert.equal((await post('http://evil.example')).status, 403, 'foreign Origin must be rejected (DNS rebinding)');
   assert.notEqual((await post('http://localhost:5173')).status, 403);
+});
+
+test('a seat the host lent to a bot comes back on the next MCP call', { timeout: 60000, skip: !hasSdk && 'run npm install in mcp/ first' }, async (t) => {
+  const port = await freePort();
+  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: Object.assign({}, process.env, { PORT: String(port), GAMENEST_GRACE_SCALE: '0.02' }), stdio: 'ignore' });
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  const WebSocket = require('ws');
+  let host;
+  t.after(async () => { try { await client.close(); } catch (e) { /* ignore */ } if (host) host.terminate(); srv.kill(); });
+  await waitUp(port);
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [path.join(ROOT, 'mcp', 'server.js')],
+    env: Object.assign({}, process.env, { GAMENEST_URL: 'ws://127.0.0.1:' + port }),
+  }));
+  const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args || {} })).content[0].text);
+
+  const seen = [];
+  host = new WebSocket('ws://127.0.0.1:' + port);
+  await new Promise((r) => host.once('open', r));
+  host.on('message', (raw) => seen.push(JSON.parse(raw)));
+  const send = (type, data) => host.send(JSON.stringify({ type, data }));
+  const until = async (pred) => {
+    for (let i = 0; i < 400; i++) { const m = seen.find(pred); if (m) return m; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error('timed out: ' + pred);
+  };
+  const isBot = () => [...seen].reverse().find((m) => m.players).players.find((p) => p.index === 1).isBot;
+
+  send('create_room', { game: 'numberbomb', lang: 'en' });
+  const { roomId } = await until((m) => m.type === 'room_created');
+  assert.equal((await call('join_room', { roomId, name: 'Claude' })).mySeat, 1);
+  await call('ready');
+  send('start_game', { force: true });
+  const start = await until((m) => m.state);
+  if (start.state.currentPlayer === 0) send('game_move', { guess: start.state.low });
+  const ask = await until((m) => m.type === 'seat_waiting');
+  assert.equal(ask.index, 1);
+  send('seat_decision', { index: 1, action: 'bot' });
+  await until((m) => m.players && m.players.some((p) => p.index === 1 && p.isBot));
+
+  const snap = await call('get_state');
+  assert.equal(snap.mySeat, 1);
+  assert.ok(!isBot(), 'the seat is Claude again');
 });

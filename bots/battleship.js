@@ -1,10 +1,11 @@
 // bots/battleship.js — AI for 战舰
-// Easy: random | Normal: hunt/target | Hard: hunt/target + parity
+// Easy: random | Normal: hunt/target | Hard: hunt/target + parity | Nightmare: probability map
 
 const { botName } = require('./lib/bot-name');
-const { getDifficulty } = require('./lib/difficulty');
+const { getDifficulty, isNightmare } = require('./lib/difficulty');
 
 exports.name = 'battleship';
+exports.nightmare = true;
 
 const ROWS = 10;
 const COLS = 10;
@@ -18,6 +19,7 @@ exports.createBot = function (playerIndex) {
         return getPlacementMove(state, playerIndex);
       }
       if (state.phase === 'shooting') {
+        if (isNightmare(state)) return getDensityShootMove(state, playerIndex);
         if (difficulty === 'easy') return getRandomShootMove(state, playerIndex);
         if (difficulty === 'hard') return getSmartShootMove(state, playerIndex, true);
         return getSmartShootMove(state, playerIndex, false);
@@ -104,6 +106,57 @@ function getRandomShootMove(state, playerIndex) {
   }
   if (candidates.length === 0) return { pass: true };
   return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+const FLEET = [5, 4, 3, 3, 2];
+const TYPE_SIZE = { carrier: 5, battleship: 4, cruiser: 3, submarine: 3, destroyer: 2 };
+
+// Nightmare: count every way the ships still afloat can lie around the misses, and shoot the cell
+// most of them cover. A placement through open hits counts far more, so a wounded ship is finished first.
+// Uses only the seat's own shots; where a sunk ship lay is public.
+function getDensityShootMove(state, playerIndex) {
+  var EMPTY = 0, BLOCKED = 1, HIT = 2;
+  var grid = new Array(ROWS * COLS).fill(EMPTY);
+  var afloat = FLEET.slice();
+  state.shots[playerIndex].forEach(function (s) {
+    grid[s.r * COLS + s.c] = s.result === 'miss' ? BLOCKED : HIT;
+    if (s.result === 'sunk') afloat.splice(afloat.indexOf(TYPE_SIZE[s.shipType]), 1);
+  });
+  var wrecks = ((state.ships && state.ships[1 - playerIndex]) || []).filter(function (sh) {
+    return sh.cells.length && sh.cells.every(function (cl) { return cl.hit; });
+  });
+  if (wrecks.length) {
+    wrecks.forEach(function (sh) { sh.cells.forEach(function (cl) { grid[cl.r * COLS + cl.c] = BLOCKED; }); });
+  } else if (Array.isArray(state.enemyBoard)) { // a seat's view has no ships, but its board marks the wrecks
+    state.enemyBoard.forEach(function (row, r) {
+      row.forEach(function (cell, c) { if (cell && cell.shot === 'sunk') grid[r * COLS + c] = BLOCKED; });
+    });
+  }
+
+  var heat = new Array(ROWS * COLS).fill(0);
+  afloat.forEach(function (size) {
+    for (var dir = 0; dir < 2; dir++) {
+      var step = dir ? COLS : 1;
+      for (var r = 0; r <= ROWS - (dir ? size : 1); r++) {
+        for (var c = 0; c <= COLS - (dir ? 1 : size); c++) {
+          var at = r * COLS + c, hits = 0, fits = true;
+          for (var k = 0; k < size && fits; k++) {
+            var v = grid[at + k * step];
+            if (v === BLOCKED) fits = false; else if (v === HIT) hits++;
+          }
+          if (!fits) continue;
+          var w = Math.pow(40, hits);
+          for (var j = 0; j < size; j++) if (grid[at + j * step] === EMPTY) heat[at + j * step] += w;
+        }
+      }
+    }
+  });
+  var best = Math.max.apply(null, heat);
+  if (best <= 0) return getRandomShootMove(state, playerIndex);
+  var top = [];
+  heat.forEach(function (h, i) { if (h === best) top.push(i); });
+  var pick = top[Math.floor(Math.random() * top.length)];
+  return { r: Math.floor(pick / COLS), c: pick % COLS };
 }
 
 // Earlier hits on a ship stay 'hit' after it sinks; skip them

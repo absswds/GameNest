@@ -102,6 +102,12 @@ APK 输出位置 / Output: `app/build/outputs/apk/release/app-release-unsigned.a
 # 或者用 Android Studio 的 Build → Generate Signed APK 向导 / Or use Android Studio: Build → Generate Signed APK
 ```
 
+### 4.4 固定签名 / One signing key
+
+手机只允许用同一把钥匙签名的安装包覆盖安装。只需做一次：`bash android/make-signing-key.sh ~/Documents/gamenest-key absswds/GameNest`，它生成钥匙并存进仓库 Secrets，之后 CI 编出的包都能直接更新。**钥匙文件和密码要自己备份，丢了就得让所有人重装。**
+
+Phones only update an app in place when both packages are signed with the same key. Run the script above once; it stores the key in the repository secrets for CI. Back up the key file and its password.
+
 ---
 
 ## 五、目录结构 / Directory Structure

@@ -10,6 +10,7 @@
   var _timerRaf = null;
   var _inited = false;
   var _container = null;
+  var _prevOppsHtml = '';
   var SIDE_W = 230;      // side panel width on wide screens
   var LADDER = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048];
 
@@ -37,6 +38,14 @@
     + '@media (max-width:480px){.g2048-bar{gap:6px}.g2048-stat{flex:1 1 0;min-width:0;padding:6px 4px}.g2048-stat .value{font-size:18px}}'
     + '.g2048-stat .label{font-size:11px;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:.5px;}'
     + '.g2048-stat .value{font-size:22px;font-weight:800;line-height:1.2;}'
+    + '.g2048-opps{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;width:100%;max-width:440px;}'
+    + '.g2048-opps:empty{display:none;}'
+    + '.g2048-opp{position:relative;display:inline-flex;align-items:center;gap:5px;padding:3px 9px 5px;border-radius:10px;background:var(--bg);border:1px solid var(--border);font-size:12px;overflow:hidden;min-width:0;max-width:165px;}'
+    + '.g2048-opp.out{opacity:.5;}'
+    + '.g2048-opp-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);}'
+    + '.g2048-opp b{font-variant-numeric:tabular-nums;font-weight:800;}'
+    + '.g2048-opp em{font-style:normal;font-size:10px;font-weight:800;padding:1px 4px;border-radius:4px;background:var(--surface);color:var(--accent);font-variant-numeric:tabular-nums;}'
+    + '.g2048-opp i{position:absolute;left:0;bottom:0;height:2.5px;background:#f39c12;opacity:.7;border-radius:2px;transition:width .35s;}'
     + '.g2048-board-wrap{display:flex;justify-content:center;touch-action:none;}'
     + '.g2048-board-wrap canvas{display:block;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.18);touch-action:none;}'
     + '.g2048-hint{text-align:center;font-size:13px;color:var(--text-muted);}'
@@ -46,7 +55,7 @@
     + '.g2k.wide .g2k-main{flex:0 1 auto;}'
     + '.g2k-side{display:none;width:' + SIDE_W + 'px;flex:none;flex-direction:column;gap:12px;}'
     + '.g2k.wide .g2k-side{display:flex;}'
-    + '.g2k.wide .g2048-bar{display:none;}'
+    + '.g2k.wide .g2048-bar,.g2k.wide .g2048-opps{display:none;}'
     + '.g2k-card{padding:12px 14px;border-radius:var(--radius-sm);background:var(--bg);font-size:13px;}'
     + '.g2k-label{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;}'
     + '.g2k-label span{font-weight:400;white-space:nowrap;}'
@@ -56,8 +65,8 @@
     + '.g2k-stats .big b{font-size:34px;}'
     + '.g2k-stats em{display:block;font-style:normal;font-size:11px;color:var(--text-muted);}'
     + '.g2k-ladder{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}'
-    + '.g2k-step{height:34px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;opacity:.25;filter:grayscale(.7);transition:opacity .3s,filter .3s;}'
-    + '.g2k-step.got{opacity:1;filter:none;}'
+    + '.g2k-step{height:34px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;transition:background-color .3s,color .3s;}'
+    + '.g2k-step:not(.got){background:transparent !important;color:var(--text-muted) !important;box-shadow:inset 0 0 0 1px var(--border);}'
     + '.g2k-step.best{box-shadow:0 0 0 2px var(--accent);}'
     + '.g2k-row{position:relative;display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:10px;overflow:hidden;}'
     + '.g2k-row.me{background:var(--surface);font-weight:600;}'
@@ -75,7 +84,7 @@
     + '.g2k.sideways .g2k-stats .big b{font-size:20px;}'
     + '.g2k.sideways .g2k-step{height:22px;font-size:10px;}'
     + '.g2k.sideways .g2k-row{padding:4px 6px;}'
-    + '.g2k.sideways .g2k-tips{display:none;}';
+    + '.g2k.sideways .g2k-tips,.g2k.sideways .g2048-opps{display:none;}';
 
   function tileColor(v) { return TILE_COLORS[v] || '#3c3a32'; }
   function textColor(v) { return TILE_TEXT[v] || '#f9f6f2'; }
@@ -140,6 +149,7 @@
         '<li>' + t('g2048_tip_3', 'First to 2048 wins') + '</li><li>' + t('g2048_tip_4', 'Locked up means out; best score wins') + '</li></ol></div>';
   }
 
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function escHtml(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
   // One row per player (humans and bots) with their score; falls back to you + room best
@@ -153,10 +163,43 @@
     order.forEach(function (i) {
       var out = state.aliveAll && state.aliveAll[i] === false;
       rows += '<div class="g2k-row' + (i === _playerIndex ? ' me' : '') + '"' + (out ? ' style="opacity:.55"' : '') + '><span>' +
-        escHtml(i === _playerIndex ? t('g2048_side_you', 'You') : window.getPlayerName(i)) + (out ? ' 💀' : '') + '</span><b>' + scores[i] +
+        escHtml(i === _playerIndex ? t('g2048_side_you', 'You') : window.getPlayerName(i)) + (out ? ' ' + gi('skull') : '') + '</span><b>' + scores[i] +
         '</b><i style="width:' + Math.round(scores[i] / best * 100) + '%"></i></div>';
     });
     return rows;
+  }
+
+  function updateOpponents(state) {
+    var el = document.getElementById('g2048Opps');
+    if (!el) return;
+    var html = '';
+    var scores = state && state.scores;
+    if (Array.isArray(scores) && scores.length > 1) {
+      var best = Math.max(1, state.highScore || 0);
+      var opps = [];
+      for (var i = 0; i < scores.length; i++) {
+        if (i !== _playerIndex) opps.push(i);
+      }
+      opps.sort(function (a, b) { return (scores[b] || 0) - (scores[a] || 0) || a - b; });
+      for (var k = 0; k < opps.length; k++) {
+        var idx = opps[k];
+        var sc = scores[idx] || 0;
+        var out = state.aliveAll && state.aliveAll[idx] === false;
+        var maxT = Array.isArray(state.maxTiles) ? state.maxTiles[idx] : 0;
+        var nm = typeof window.getPlayerName === 'function' ? window.getPlayerName(idx) : ('P' + (idx + 1));
+        html += '<span class="g2048-opp' + (out ? ' out' : '') + '">' +
+          '<span class="g2048-opp-nm">' + escHtml(nm) + '</span>' +
+          '<b>' + sc + '</b>' +
+          (maxT ? '<em>' + maxT + '</em>' : '') +
+          (out ? gi('skull') : '') +
+          '<i style="width:' + Math.min(100, Math.round(sc / best * 100)) + '%"></i>' +
+          '</span>';
+      }
+    }
+    if (html !== _prevOppsHtml) {
+      el.innerHTML = html;
+      _prevOppsHtml = html;
+    }
   }
 
   function computeLayout() {
@@ -181,7 +224,7 @@
     } else {
       maxBoard = wide
         ? Math.min(fit.w - SIDE_W * 2 - 72, fit.h - 50, 640)
-        : Math.min(window.innerWidth - 24, 520, window.innerHeight * 0.55);
+        : Math.min(window.innerWidth - 24, 520, window.innerHeight * 0.55, Math.max(240, fit.h - 140));
       maxBoard = Math.max(maxBoard, 240);
     }
     var left = document.getElementById('g2kLeft');
@@ -452,6 +495,8 @@
     init: function (container) {
       injectStylesOnce('g2048Styles', STYLES);
       _container = container;
+      _prevOppsHtml = '';
+      window._g2048Prev = null;
       container.innerHTML = '<div class="g2k"><aside class="g2k-side" id="g2kLeft"></aside><div class="g2k-main">'
         + '<div class="g2048-wrap">'
           + '<div class="g2048-bar">'
@@ -460,6 +505,7 @@
             + '<div class="g2048-stat"><div class="label">' + t('g2048_max', '最大') + '</div><div class="value" id="g2048Max">0</div></div>'
             + '<div class="g2048-stat"><div class="label">' + t('g2048_time', '用时') + '</div><div class="value" id="g2048Timer" style="font-variant-numeric:tabular-nums;">--:--</div></div>'
           + '</div>'
+          + '<div class="g2048-opps" id="g2048Opps"></div>'
           + '<div class="g2048-board-wrap" id="g2048BoardWrap"></div>'
           + '<div class="g2048-hint" id="g2048Hint">' + t('g2048_hint', '方向键 / 滑动 移动方块') + '</div>'
         + '</div></div><aside class="g2k-side" id="g2kRight"></aside></div>';
@@ -501,6 +547,7 @@
       var bestEl = document.getElementById('g2048Best');
       var maxEl = document.getElementById('g2048Max');
       updateSides(state);
+      updateOpponents(state);
       if (scoreEl) scoreEl.textContent = state.score;
       if (bestEl) bestEl.textContent = state.highScore;
       if (maxEl) maxEl.textContent = state.maxTile;

@@ -153,6 +153,7 @@ exports.handleMove = (data, state, playerIndex) => {
 };
 
 exports.playerView = function(state, playerIndex) {
+  if (!state || typeof state !== 'object') state = exports.createState();
   var sz = getSize(state);
   var ROWS = sz.ROWS, COLS = sz.COLS;
   var view = {
@@ -165,11 +166,10 @@ exports.playerView = function(state, playerIndex) {
     moveHistory: state.moveHistory,
     _playerCount: state._playerCount,
     boardSize: sz.ROWS,
+    legalMoves: [],
   };
-  if (state.winner === null && state.currentPlayer === playerIndex) {
+  if (Array.isArray(state.board) && state.board.length && state.winner === null && state.currentPlayer === playerIndex) {
     view.legalMoves = getLegalMoves(state.board, playerIndex, ROWS, COLS);
-  } else {
-    view.legalMoves = [];
   }
   return view;
 };

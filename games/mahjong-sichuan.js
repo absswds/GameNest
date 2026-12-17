@@ -219,6 +219,7 @@ function advanceTurn(state, playerCount) {
     state.phase = 'over';
     state._exhausted = true;
     state.claim = null;
+    state.roundBreakdown = buildRoundBreakdown(state);
     return false;
   }
   const tile = state.deck.pop();
@@ -233,6 +234,11 @@ function advanceTurn(state, playerCount) {
   state._noDraw = false; // 正常摸牌：可以自摸/暗杠
   state._gangDraw = -1;  // 普通摸牌不算杠上花
   return true;
+}
+
+// 缺门花色的牌只能打掉：不能碰，也不能点杠/暗杠/补杠
+function isVoidTile(state, playerIndex, suit) {
+  return !!state.voidSuit[playerIndex] && state.voidSuit[playerIndex] === suit;
 }
 
 // Check whether player has discarded all void-suit tiles (required to win)
@@ -271,7 +277,7 @@ function startClaim(state, discarder, tile) {
       responses[p] = { type: 'win' };
       continue;
     }
-    if (win || countSame(state.hands[p], tile) >= 2) cands.push({ p, win });
+    if (win || (countSame(state.hands[p], tile) >= 2 && !isVoidTile(state, p, tile.k))) cands.push({ p, win });
   }
   cands.sort((a, b) => (b.win ? 1 : 0) - (a.win ? 1 : 0));
   state.phase = 'claim';
@@ -313,11 +319,13 @@ function afterWin(state, nextFrom) {
   state.claim = null;
   if (!state._bloodBattle) {
     state.phase = 'over';
+    state.roundBreakdown = buildRoundBreakdown(state);
     return;
   }
   if (state.winners.length >= n - 1 || state.deck.length === 0) {
     state.phase = 'over';
     if (state.deck.length === 0) state._exhausted = true;
+    state.roundBreakdown = buildRoundBreakdown(state);
     return;
   }
   state.currentPlayer = nextFrom;
@@ -486,13 +494,13 @@ exports.handleMove = function (data, state, playerIndex) {
     }
 
     if (data.type === 'pung') {
-      if (countSame(state.hands[playerIndex], tile) < 2) return 'mj_cannot_pung';
+      if (countSame(state.hands[playerIndex], tile) < 2 || isVoidTile(state, playerIndex, tile.k)) return 'mj_cannot_pung';
       respondClaim(state, playerIndex, { type: 'pung' });
       return null;
     }
 
     if (data.type === 'kong') {
-      if (countSame(state.hands[playerIndex], tile) < 3) return 'mj_cannot_kong';
+      if (countSame(state.hands[playerIndex], tile) < 3 || isVoidTile(state, playerIndex, tile.k)) return 'mj_cannot_kong';
       respondClaim(state, playerIndex, { type: 'kong' });
       return null;
     }
@@ -517,7 +525,7 @@ exports.handleMove = function (data, state, playerIndex) {
 
     // 暗杠（下雨）：手中有4张相同牌，在自己回合杠出
     if (data.type === 'selfkong') {
-      if (state._noDraw) return 'mj_cannot_kong';
+      if (state._noDraw || isVoidTile(state, playerIndex, data.suit)) return 'mj_cannot_kong';
       if (!core.doSelfKong(state.hands[playerIndex], state.melds[playerIndex], data.suit, data.num, playerIndex)) {
         return 'mj_cannot_kong';
       }
@@ -538,7 +546,7 @@ exports.handleMove = function (data, state, playerIndex) {
 
     // 补杠（加杠）：已碰的刻子，摸到第 4 张时升级成杠并补牌
     if (data.type === 'addkong') {
-      if (state._noDraw) return 'mj_cannot_kong';
+      if (state._noDraw || isVoidTile(state, playerIndex, data.suit)) return 'mj_cannot_kong';
       if (!core.doAddKong(state.hands[playerIndex], state.melds[playerIndex], data.suit, data.num)) {
         return 'mj_cannot_kong';
       }
@@ -654,6 +662,7 @@ exports.playerView = function (state, playerIndex) {
     _swapThree: state._swapThree,
     _gangScore: state._gangScore,
     _penalties: state._penalties,
+    roundBreakdown: state.phase === 'over' ? (state.roundBreakdown || buildRoundBreakdown(state)) : null,
   };
 };
 
@@ -741,6 +750,89 @@ function calculateScore(state, winnerIndex) {
 }
 
 exports.calculateScore = calculateScore;
+
+function buildRoundBreakdown(state) {
+  const n = (state.hands && state.hands.length) || 0;
+  const winners = Array.isArray(state.winners) ? state.winners.filter(w => w >= 0 && w < n) : [];
+  const perPlayer = [];
+  const net = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    perPlayer.push({ items: [], fan: 0, total: 0, isWinner: false });
+  }
+
+  for (let wIdx = 0; wIdx < winners.length; wIdx++) {
+    const win = winners[wIdx];
+    const score = calculateScore(state, win);
+    const fan = score.fan;
+    const selfDraw = !!(state._winSelfDraw && state._winSelfDraw[win]);
+    const from = state._winFrom && state._winFrom[win] !== undefined ? state._winFrom[win] : state._lastDiscardFrom;
+    const payers = [];
+    if (!selfDraw && Number.isInteger(from) && from >= 0 && from !== win) {
+      payers.push(from);
+    } else {
+      for (let q = 0; q < n; q++) {
+        if (q !== win && (winners.indexOf(q) < 0 || winners.indexOf(q) > wIdx)) payers.push(q);
+      }
+    }
+    perPlayer[win].isWinner = true;
+    perPlayer[win].fan = fan;
+    perPlayer[win].winFrom = selfDraw ? -1 : from;
+    perPlayer[win].payers = payers.slice();
+    for (let d = 0; d < score.details.length; d++) {
+      perPlayer[win].items.push({ name: score.details[d].name, value: score.details[d].fan, unit: 'fan' });
+    }
+    for (let pi = 0; pi < payers.length; pi++) {
+      const p = payers[pi];
+      net[p] -= fan;
+      net[win] += fan;
+      if (perPlayer[p]) {
+        perPlayer[p].items.push({
+          name: selfDraw ? '被自摸' : '点炮',
+          value: -fan,
+          unit: 'pts',
+          to: win,
+        });
+      }
+    }
+  }
+
+  if (state._rain && Array.isArray(state._gangScore)) {
+    for (let i = 0; i < n; i++) {
+      const g = state._gangScore[i] || 0;
+      if (g !== 0) {
+        net[i] += g;
+        perPlayer[i].items.push({ name: '刮风下雨', value: g, unit: 'pts' });
+      }
+    }
+  }
+
+  const pen = exports.calculatePenalties(state);
+  if (pen && Array.isArray(pen.details) && pen.details.length > 0) {
+    const penByPlayerType = {};
+    for (let k = 0; k < pen.details.length; k++) {
+      const pd = pen.details[k];
+      const pkPay = pd.player + ':' + pd.type;
+      penByPlayerType[pkPay] = (penByPlayerType[pkPay] || 0) - pd.amount;
+      const pkRecv = pd.to + ':' + pd.type;
+      penByPlayerType[pkRecv] = (penByPlayerType[pkRecv] || 0) + pd.amount;
+      net[pd.player] -= pd.amount;
+      net[pd.to] += pd.amount;
+    }
+    for (let i = 0; i < n; i++) {
+      for (const tp of ['花猪', '大叫']) {
+        const v = penByPlayerType[i + ':' + tp];
+        if (v) perPlayer[i].items.push({ name: tp, value: v, unit: 'pts' });
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    perPlayer[i].total = net[i];
+  }
+  return perPlayer;
+}
+
+exports.buildRoundBreakdown = buildRoundBreakdown;
 
 // 听牌：手牌 3n+1 张（n = 4 - 副露数）时再摸一张能胡；多一张（3n+2）时看是否有一种打法能听牌。
 function isReady(state, i) {

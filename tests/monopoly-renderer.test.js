@@ -50,6 +50,7 @@ function createMockEnv() {
       id: '',
       className: '',
       style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
       children: [],
       parentNode: null,
       listeners: {},
@@ -370,4 +371,83 @@ test('flightchess renderer: queues dice roll before move, blocks teleport on no-
   // Run through dice (700) + walk 4 cells (560) + squash (100) + flight (440) + squash (130) + 500ms idle wait
   env.stepMs(2600);
   assert.equal(delayedIdle, true, 'flightchess whenIdle fires after queued animations + 500ms');
+});
+
+// The deed keeps its own copy of the rent rules, so check it against what the server really charges.
+test('monopoly deed: the highlighted rent is the rent the server charges on landing', () => {
+  const env = createMockEnv();
+  loadRenderer(env, 'public/js/renderers/monopoly.js');
+  const deedInfo = env.sandbox.window._monoDeedInfo;
+
+  function land(idx, properties) {
+    const s = monopolyGame.createState();
+    monopolyGame.initGame(s, 2);
+    s.properties = properties;
+    s.cash = [5000, 5000];
+    s.positions[0] = (idx - 3 + s.board.length) % s.board.length;
+    const info = deedInfo(s, idx);
+    const origRandom = Math.random;
+    const vals = [0.01, 0.25]; // dice 1 + 2
+    let vi = 0;
+    Math.random = () => vals[vi++];
+    try { assert.equal(monopolyGame.handleMove({ type: 'roll' }, s, 0), null); } finally { Math.random = origRandom; }
+    assert.equal(s.positions[0], idx);
+    return { shown: info.rows[info.now].v, charged: s.lastRent.amount };
+  }
+
+  const board = monopolyGame.createState().board;
+  board.forEach((sp, idx) => {
+    if (sp.type === 'property') {
+      const group = board.map((b, i) => i).filter((i) => board[i].type === 'property' && board[i].group === sp.group);
+      const alone = land(idx, { [idx]: { owner: 1, houses: 0 } });
+      assert.equal(alone.shown, alone.charged, 'lone space ' + idx);
+      for (let houses = 0; houses <= 5; houses++) {
+        const props = {};
+        group.forEach((i) => { props[i] = { owner: 1, houses: i === idx ? houses : 0 }; });
+        const r = land(idx, props);
+        assert.equal(r.shown, r.charged, 'space ' + idx + ' with ' + houses + ' houses');
+      }
+    } else if (sp.type === 'railroad') {
+      const rails = board.map((b, i) => i).filter((i) => i !== idx && board[i].type === 'railroad');
+      for (let n = 0; n <= rails.length; n++) {
+        const props = { [idx]: { owner: 1, houses: 0 } };
+        rails.forEach((i, k) => { props[i] = { owner: k < n ? 1 : 0, houses: 0 }; });
+        const r = land(idx, props);
+        assert.equal(r.shown, r.charged, 'station ' + idx + ' with ' + (n + 1));
+      }
+    }
+  });
+
+  const fresh = monopolyGame.createState();
+  monopolyGame.initGame(fresh, 2);
+  assert.equal(deedInfo(fresh, 1).now, -1, 'nothing is highlighted while nobody owns it');
+  assert.equal(deedInfo(fresh, 0), null, 'GO has no deed');
+});
+
+test('monopoly deed: a tap opens it, a second tap closes it, and player names are escaped', () => {
+  const env = createMockEnv();
+  env.sandbox.window.injectStylesOnce = () => {};
+  env.sandbox.window._players = [{ name: 'P1' }, { name: '<img src=x>' }];
+  loadRenderer(env, 'public/js/renderers/monopoly.js');
+  const renderer = env.sandbox.window.gameRenderers.get('monopoly');
+  const container = env.makeEl('div');
+  renderer.init(container);
+  const s = monopolyGame.createState();
+  monopolyGame.initGame(s, 2);
+  s.properties = { 1: { owner: 1, houses: 0 } };
+  renderer.render(s, container, 0, null);
+
+  const all = (el) => [el].concat(...el.children.map(all));
+  const canvas = all(container).find((e) => e.tagName === 'CANVAS');
+  const deed = () => all(container).find((e) => /\bmono-deed\b/.test(e.className));
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: parseFloat(canvas.style.width), height: parseFloat(canvas.style.height) });
+  const w = parseFloat(canvas.style.width), h = parseFloat(canvas.style.height);
+  // Space 1 sits just left of the bottom-right corner; walk left along the bottom edge until a deed opens.
+  let x = w - 2;
+  while (!deed() && x > w / 2) { x -= 4; canvas.listeners.click.forEach((fn) => fn({ clientX: x, clientY: h - 5 })); }
+  assert.ok(deed(), 'deed opened');
+  assert.ok(deed().innerHTML.includes('&lt;img src=x&gt;'));
+  assert.ok(!deed().innerHTML.includes('<img'));
+  canvas.listeners.click.forEach((fn) => fn({ clientX: x, clientY: h - 5 }));
+  assert.equal(deed(), undefined, 'same space again closes it');
 });

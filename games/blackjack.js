@@ -15,7 +15,7 @@ const DEFAULT_TIME = 20;
 const BET_CHOICES = [10, 25, 50, 100, 200];
 const STARTING_CHIPS = 1000;
 const BET_TIME = 20;
-const SETTLE_TIME = 5;
+const SETTLE_TIME = 8;
 
 function createShoe(decks = DEFAULT_DECKS) {
   const numDecks = DECK_CHOICES.includes(Number(decks)) ? Number(decks) : DEFAULT_DECKS;
@@ -116,9 +116,32 @@ function createState() {
     deadline: 0,
     turnDeadline: 0,
     lastResults: null,
+    continueReady: [],
     reshuffled: false,
     winner: null
   };
+}
+
+function isBotSeat(state, idx) {
+  if (!state || !state._botSeats) return false;
+  if (Array.isArray(state._botSeats)) return state._botSeats.includes(idx);
+  if (typeof state._botSeats.has === 'function') return state._botSeats.has(idx);
+  return !!state._botSeats[idx];
+}
+
+function isContinueRequired(state, idx) {
+  return !(state.status && state.status[idx] === 'out');
+}
+
+function allContinueReady(state) {
+  const n = state.playerCount || 0;
+  for (let i = 0; i < n; i++) {
+    if (!isContinueRequired(state, i)) continue;
+    if (!(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function startRound(state) {
@@ -133,6 +156,7 @@ function startRound(state) {
   state.dealerRevealed = false;
   state.currentPlayer = -1;
   state.lastResults = null;
+  state.continueReady = [];
   state.reshuffled = false;
 
   const activeCount = state.status.filter(s => s === 'betting').length;
@@ -148,6 +172,7 @@ function finishGame(state) {
   state.currentPlayer = -1;
   state.deadline = 0;
   state.turnDeadline = 0;
+  state.continueReady = [];
   const n = state.playerCount;
   const withChips = [];
   for (let i = 0; i < n; i++) {
@@ -329,6 +354,7 @@ function settleRound(state) {
     finishGame(state);
   } else {
     state.phase = 'settle';
+    state.continueReady = Array(n).fill(false);
     setDeadlineMs(state, SETTLE_TIME * 1000);
   }
 }
@@ -371,6 +397,15 @@ function getPendingActors(state) {
       return [state.currentPlayer];
     }
     return [];
+  }
+  if (state.phase === 'settle') {
+    const pending = [];
+    for (let i = 0; i < state.playerCount; i++) {
+      if (isContinueRequired(state, i) && !(state.continueReady && state.continueReady[i]) && !isBotSeat(state, i)) {
+        pending.push(i);
+      }
+    }
+    return pending;
   }
   return [];
 }
@@ -531,7 +566,16 @@ function handleMove(data, state, playerIndex) {
 
   if (state.phase === 'settle') {
     if (data.type === 'next') {
-      startRound(state);
+      const n = state.playerCount || 0;
+      if (!Array.isArray(state.continueReady) || state.continueReady.length !== n) {
+        state.continueReady = Array(n).fill(false);
+      }
+      if (isContinueRequired(state, playerIndex)) {
+        state.continueReady[playerIndex] = true;
+      }
+      if (allContinueReady(state)) {
+        startRound(state);
+      }
       return null;
     }
     return 'bj_wrong_phase';
@@ -595,6 +639,7 @@ function playerView(state, playerIndex) {
     lastResults: Array.isArray(state.lastResults)
       ? state.lastResults.map(r => (r ? { ...r } : null))
       : null,
+    continueReady: Array.isArray(state.continueReady) ? state.continueReady.slice() : [],
     myIndex: playerIndex,
     winner: state.winner !== undefined ? state.winner : null
   };

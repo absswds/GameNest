@@ -46,7 +46,7 @@ async function openRoomAsHost(page, game, options) {
 
 async function addBots(page, n) {
   for (let i = 0; i < n; i++) {
-    const bot = page.locator('#addBotBtn');
+    const bot = page.locator('[data-add-bot], #addBotBtn:visible').first();
     if (await bot.isVisible().catch(() => false)) { await bot.click(); await page.waitForTimeout(250); }
   }
 }
@@ -200,7 +200,7 @@ async function mahjong3d(browser) {
     await startGame(page);
     const fsCard = page.locator('.fs-launch-card');
     if (await fsCard.isVisible().catch(() => false)) {
-      await fsCard.click();
+      await fsCard.click({ timeout: 90000 });
     }
     await page.waitForTimeout(2500);
     const hasWebGL = await page.evaluate(() => {

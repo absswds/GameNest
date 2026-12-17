@@ -271,6 +271,10 @@ describe('guandan - tribute, return tribute & resist', () => {
 
     // Control deck/hands right after next_round by inspecting what happened
     assert.equal(gd.handleMove({ action: 'next_round' }, s, 0), null);
+    assert.equal(s.phase, 'roundEnd');
+    for (let seat = 1; seat < 4; seat++) {
+      assert.equal(gd.handleMove({ action: 'next_round' }, s, seat), null);
+    }
     // Single down unless seat 3 holds both BJ-1 and BJ-2
     if (!s.tributeResisted) {
       assert.equal(s.phase, 'returnTribute');
@@ -305,7 +309,7 @@ describe('guandan - tribute, return tribute & resist', () => {
       gd.handleMove({ cards: [s.hands[0][0].id] }, s, 0);
       gd.handleMove({ cards: [] }, s, 1);
       gd.handleMove({ cards: [s.hands[2][0].id] }, s, 2);
-      gd.handleMove({ action: 'next_round' }, s, 0);
+      for (let seat = 0; seat < 4; seat++) gd.handleMove({ action: 'next_round' }, s, seat);
       if (s.tributeResisted) {
         resistedObserved = true;
         assert.equal(s.phase, 'playing');
@@ -350,7 +354,7 @@ describe('guandan - tribute, return tribute & resist', () => {
       gd.handleMove({ cards: [st.hands[0][0].id] }, st, 0);
       gd.handleMove({ cards: [] }, st, 1);
       gd.handleMove({ cards: [st.hands[2][0].id] }, st, 2);
-      gd.handleMove({ action: 'next_round' }, st, 0);
+      for (let seat = 0; seat < 4; seat++) gd.handleMove({ action: 'next_round' }, st, seat);
       if (st.tributeResisted) {
         sawNaturalResist = true;
         assert.equal(st.phase, 'playing');
@@ -396,8 +400,12 @@ describe('guandan - playerView privacy & full 4-bot match', () => {
     while (s.winner === null && steps < 4000) {
       steps++;
       if (s.phase === 'roundEnd') {
-        const err = gd.handleMove({ action: 'next_round' }, s, 0);
-        assert.equal(err, null);
+        const pending = gd.getPendingActors(s);
+        assert.ok(pending.length > 0);
+        for (const seat of pending) {
+          const err = gd.handleMove({ action: 'next_round' }, s, seat);
+          assert.equal(err, null);
+        }
         continue;
       }
       const actors = gd.getPendingActors(s);

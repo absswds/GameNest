@@ -14,6 +14,8 @@
  *                 and verify hard vs normal, normal vs easy, and hard vs easy with 2x --n games and Wilson CIs.
  *   --target=P    Per-step target win rate for calibration (default: 0.70; acceptance bar is >= 0.65).
  *   --grid=K      Number of log-spaced temperatures over [--tlo, --thi] per distinct depth (default: 7).
+ *   --pair=A:B    Play only tier A against tier B (e.g. --pair=nightmare:hard).
+ *   --view        Bots get playerView(state, seat) instead of the full state: shows a bot that peeks at hidden cards.
  *   --lossk=K     Scale maxLoss with temperature (maxLoss = K * T) during calibration grid and verification (default: 4).
  *   Tier specs also accept 'random', '<tier>@<temp>', '<tier>@<temp>,<maxLoss|inf|k<num>>', and '<tier>@<temp>,<maxLoss|inf|k<num>>,<depth>'.
  *
@@ -46,6 +48,8 @@ const {
   chooseDepthWithFallback,
 } = require('./lib/tier-fit');
 
+const { toBotState } = require('../mcp/bot-state');
+
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
 const flag = (name, def) => {
@@ -67,6 +71,8 @@ const OPT = {
   thi: Number(flag('thi', 2000)),
   grid: Math.max(1, Number(flag('grid', 7)) || 7),
   lossk: Number(flag('lossk', 4)),
+  pair: flag('pair', null),
+  view: argv.includes('--view'),
 };
 const wanted = argv.filter((a) => !a.startsWith('--'));
 
@@ -106,11 +112,13 @@ const G = {
   doudizhu: { n: 3, opts: { totalRounds: 1 }, control: true },
   bigtwo: { n: 4 },
   paodekuai: { n: 3, opts: { rounds: 1 } },
+  guandan: { n: 4, kind: 'phase', opts: { gdLength: 4 }, cap: 20000 },
   blackjack: { n: 4, kind: 'phase', opts: { rounds: 5 }, metric: (s, i) => s.chips[i] },
   texas: { n: 4, kind: 'texas', hands: 30 },
   liarsbar: { n: 4 },
   liarsdice: { n: 4 },
   pool: { n: 2, cap: 400 },
+  minigolf: { n: 2, opts: { holes: 9 }, metric: (s, i) => s.scores[i].reduce((a, b) => a + b, 0) },
   'exploding-kittens': { n: 4 },
   oldmaid: { n: 4 },
   flightchess: { n: 4 },
@@ -149,7 +157,14 @@ function resolve(id, s, tiers, tierA) {
     if (s.winner === -3) return { seats: all.filter((i) => i !== s.landlord) };
     return { draw: true };
   }
-  if (id === 'mahjong-sichuan' && Array.isArray(s.winners) && s.winners.length) return { seats: s.winners };
+  if (id === 'guandan') return s.winners ? { seats: s.winners } : { draw: true };
+  // Blood battle: up to three of the four seats win, so compare points, not wins
+  // (easy/normal PICK was calibrated on wins, before this)
+  if (id === 'mahjong-sichuan' && Array.isArray(s.roundBreakdown)) {
+    const net = s.roundBreakdown.map((p) => p.total), top = Math.max(...net);
+    return top > 0 ? { seats: net.map((v, i) => (v === top ? i : -1)).filter((i) => i >= 0) } : { draw: true };
+  }
+  if (id === 'minigolf') return Array.isArray(s.winners) && s.winners.length === 1 ? { seats: s.winners } : { draw: true };
   if (typeof s.winner === 'number' && s.winner >= 0) return { seats: [s.winner] };
   return { draw: true };
 }
@@ -206,12 +221,17 @@ function tierOpts(spec) {
 // ask the bot of `seat` for a move, with that seat's own difficulty
 function botMove(ctx, seat) {
   const { s, bots, tiers } = ctx;
-  const view = Object.assign({}, s, { _options: Object.assign({}, s._options, tierOpts(tiers[seat])) });
+  const seen = OPT.view && ctx.g.playerView ? toBotState(ctx.id, ctx.g.playerView(s, seat), seat) : s;
+  const view = Object.assign({}, seen, { _options: Object.assign({}, s._options, tierOpts(tiers[seat])) });
   ctx.calls++;
   const check = ctx.calls <= 12 || ctx.calls % 40 === 0;
   let before = null;
   if (check) { try { before = JSON.stringify(view); } catch (e) { before = null; } }
+  const t0 = performance.now();
   const mv = bots[seat].getMove(view, seat);
+  const took = performance.now() - t0;
+  const slow = ctx.slow || (ctx.slow = {});
+  if (took > (slow[tiers[seat]] || 0)) slow[tiers[seat]] = took;
   if (before !== null) {
     let after = null;
     try { after = JSON.stringify(view); } catch (e) { /* ignore */ }
@@ -410,7 +430,12 @@ async function closePool() {
   await Promise.all(p.map((w) => w.terminate()));
 }
 
+function noteSlow(res, slow) {
+  for (const [t, v] of Object.entries(slow || {})) res.slow[t] = Math.max(res.slow[t] || 0, v);
+}
+
 function aggregateGame(res, id, cfg, label, k, tiers, tierA, g) {
+  noteSlow(res, g.slow);
   for (const [e, c] of Object.entries(g.errs)) res.errs[e] = (res.errs[e] || 0) + c;
   for (const [e, c] of Object.entries(g.threw || {})) res.threw[e] = (res.threw[e] || 0) + c;
   if (g.mut) res.mut += typeof g.mut === 'number' ? g.mut : (g.mut[id] || 0);
@@ -436,7 +461,7 @@ async function evalPair(id, cfg, tierA, tierB, label, pairOpts) {
   const N = (pairOpts && pairOpts.n) || cfg.N || OPT.n;
   const dup = Boolean((pairOpts && pairOpts.dup) || OPT.dup);
   const seedTag = (pairOpts && pairOpts.seedKey) || label;
-  const res = { id, label, expected: N, games: 0, creditA: 0, draws: 0, stuck: 0, errs: {}, threw: {}, mut: 0, mA: 0, mB: 0, mCount: 0, ms: 0 };
+  const res = { id, label, expected: N, games: 0, creditA: 0, draws: 0, stuck: 0, errs: {}, threw: {}, mut: 0, mA: 0, mB: 0, mCount: 0, ms: 0, slow: {} };
   const t0 = realNow();
   if (OPT.jobs <= 1) {
     for (let k = 0; k < N; k++) {
@@ -449,6 +474,7 @@ async function evalPair(id, cfg, tierA, tierB, label, pairOpts) {
       for (const [e, c] of Object.entries(ctx.errs)) res.errs[e] = (res.errs[e] || 0) + c;
       for (const [e, c] of Object.entries(ctx.threw || {})) res.threw[e] = (res.threw[e] || 0) + c;
       if (ctx.mut) res.mut += ctx.mut[id] || 0;
+      noteSlow(res, ctx.slow);
       if (status !== 'ok') { res.stuck++; if (OPT.verbose) realConsoleError(id, label, 'game', k, status); continue; }
       res.games++;
       const r = resolve(id, ctx.s, tiers, tierA);
@@ -484,7 +510,7 @@ async function evalPair(id, cfg, tierA, tierB, label, pairOpts) {
       const kSeed = dup ? (k & ~1) : k;
       const seed = (OPT.seed * 1000003 + hashStr(id + seedTag) + kSeed * 7919) >>> 0;
       inFlight++;
-      w.postMessage({ id, k, tiers, seed });
+      w.postMessage({ id, k, tiers, seed, view: OPT.view });
     };
     const onMsgMap = new Map();
     const cleanup = () => {
@@ -534,6 +560,7 @@ function fmtRow(r, cfg) {
   if (Object.keys(r.threw).length) notes.push('THREW: ' + Object.entries(r.threw).map(([k, v]) => k + ' x' + v).join('; '));
   const expected = r.expected || cfg.N || OPT.n;
   if (r.games < expected && r.games + r.stuck < expected) notes.push('time budget hit');
+  notes.push('slowest move ' + Object.entries(r.slow).map(([t, v]) => t + ' ' + v.toFixed(0) + 'ms').join(', '));
   notes.push((r.ms / 1000).toFixed(0) + 's');
   return '| ' + r.id + ' | ' + r.label + ' | ' + r.games + ' | ' + (isNaN(pct) ? 'n/a' : pct.toFixed(1) + '%') + ' | ' + r.draws +
     ' | ' + r.stuck + ' | ' + errTotal + (errTxt ? ' (' + errTxt + ')' : '') + ' | ' + notes.join('; ') + ' |';
@@ -699,8 +726,9 @@ async function main() {
         await calibrateGame(id, cfg, rows);
         continue;
       }
-      const list = PAIRS.map(([a, b]) => [a, b, a + ' vs ' + b]);
-      if (cfg.control) list.push(['normal#A', 'normal#B', 'control normal vs normal (seat-parity A vs B)']);
+      const pairs = OPT.pair ? [OPT.pair.split(':')] : PAIRS;
+      const list = pairs.map(([a, b]) => [a, b, a + ' vs ' + b]);
+      if (cfg.control && !OPT.pair) list.push(['normal#A', 'normal#B', 'control normal vs normal (seat-parity A vs B)']);
       for (const [a, b, label] of list) {
         const r = await evalPair(id, cfg, a, b, label);
         const row = fmtRow(r, cfg);
@@ -721,7 +749,8 @@ async function main() {
 }
 
 if (!isMainThread) {
-  parentPort.on('message', ({ id, k, tiers, seed }) => {
+  parentPort.on('message', ({ id, k, tiers, seed, view }) => {
+    OPT.view = view;
     const cfg = G[id];
     const { ctx, status } = playGame(id, cfg, tiers, seed);
     const tierA = tiers[k & 1];
@@ -732,6 +761,7 @@ if (!isMainThread) {
       status,
       errs: ctx.errs,
       threw: ctx.threw || {},
+      slow: ctx.slow,
       mut: (ctx.mut && ctx.mut[id]) || 0,
       outcome,
       metrics,

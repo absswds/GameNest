@@ -242,15 +242,16 @@ exports.handleMove = (data, state, playerIndex) => {
           return null;
 
         case 'attack':
-          // 甩锅：指定目标玩家接 2 个回合（不指定则默认下家）
+          // 甩锅：指定目标玩家接 2 个回合（不指定则默认下家）；
+          // 自己也是被甩锅、还欠着回合时，没打完的回合全部转给对方，再加 2 个
           {
             let target = nextAlive(state, playerIndex);
             if (targetPlayer !== undefined && targetPlayer !== null) target = targetPlayer; // validated above
-            // Attacking ends all of this player's turns, including any they still owed.
+            const owed = state.extraTurns[playerIndex];
             state.extraTurns[playerIndex] = 0;
             state.peekedCards = null;
             state.currentPlayer = target;
-            state.extraTurns[target] = (state.extraTurns[target] || 0) + 1;
+            state.extraTurns[target] = owed > 0 ? owed + 2 : 1; // turns beyond the current one
             state.phase = 'play';
             if (state.lastAction) state.lastAction.target = target;
           }

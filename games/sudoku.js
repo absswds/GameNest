@@ -85,6 +85,9 @@ exports.playerView = (state, playerIndex) => {
   return {
     board: board,
     doneCount: state.counts[playerIndex],
+    // Everyone's progress is public (race view); boards stay private.
+    counts: state.counts.slice(),
+    eliminatedAll: state.eliminated.slice(),
     blanks: state.blanks,
     winner: state.winner,
     currentPlayer: state.currentPlayer,

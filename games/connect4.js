@@ -95,6 +95,7 @@ exports.handleMove = (data, state, playerIndex) => {
 
 // Per-player view: inject legalMoves for the current player only
 exports.playerView = function(state, playerIndex) {
+  if (!state || typeof state !== 'object') state = exports.createState();
   var view = {
     currentPlayer: state.currentPlayer,
     winner: state.winner,
@@ -102,14 +103,12 @@ exports.playerView = function(state, playerIndex) {
     lastMove: state.lastMove,
     moveHistory: state.moveHistory,
     _playerCount: state._playerCount,
+    legalMoves: [],
   };
-  if (state.winner === null && state.currentPlayer === playerIndex) {
-    view.legalMoves = [];
+  if (Array.isArray(state.board) && state.board[0] && state.winner === null && state.currentPlayer === playerIndex) {
     for (var c = 0; c < COLS; c++) {
       if (state.board[0][c] === null) view.legalMoves.push(c);
     }
-  } else {
-    view.legalMoves = [];
   }
   return view;
 };

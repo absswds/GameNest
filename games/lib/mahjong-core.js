@@ -110,9 +110,11 @@ function huCheck(hand, melds, cfg) {
   const pair = findStandardPair(counts, wildcards);
   if (pair !== null) {
     const res = { win: true, type: 'standard', pair, wildcard: wildcards > 0 };
-    // 大三元/大四喜：必须在标准牌型（面子+将）成立的前提下，三元牌/四风牌各成刻子
+    // 大三元/大四喜：必须在标准牌型（面子+将）成立的前提下，三元牌/四风牌各成刻子（碰、杠出来的也算）
     if (wildcards === 0) {
-      const c = (k) => counts[k] || 0;
+      const shown = new Set((melds || []).filter(m => m.type === 'pung' || m.type === 'kong')
+        .map(m => m.tile || (m.tiles && m.tiles[0])).filter(Boolean).map(t => t.k + ':' + t.n));
+      const c = (k) => (shown.has(k) ? 3 : counts[k] || 0);
       if (c('jian:1') >= 3 && c('jian:2') >= 3 && c('jian:3') >= 3) res.type = 'dasanyuan';
       else if (c('feng:1') >= 3 && c('feng:2') >= 3 && c('feng:3') >= 3 && c('feng:4') >= 3) res.type = 'dasixi';
     }

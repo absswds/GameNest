@@ -11,6 +11,13 @@
   var COLORS = ['#c06c5b', '#5b8bc0', '#6aa36f', '#b08a3e', '#8a6bc0', '#c05b8f', '#4fa3a5', '#a5734f', '#7a8c4f', '#c0875b', '#5b6ac0', '#9b5bc0'];
   var S = null, me = -1, sel = -1, showRole = false, timer = null, lastPhaseKey = '';
   var host = null, root = null, mode = '', phaseTotal = 0, prevAlive = null, prevDone = {}, seenChat = 0, seenLog = 0;
+  var logOpen = false, logUnread = false, prevDrawerHtml = '';
+  var wasRoleOpen = false, roleFlipPending = false, prevPhase = null, prevRoles = null, dawnFlipPending = false;
+
+  function isReduced() {
+    return !!((window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
+  }
 
   function seat(i) { return tf('ww_seat', i + 1); }
   function who(i) { return i === me ? t('ww_you') : seat(i); }
@@ -139,10 +146,10 @@
     if (checked !== null && !S.roles[i]) tags.push('<span class="' + (checked ? 't-bad' : 't-good') + '">' + t(checked ? 'ww_bad' : 'ww_good') + '</span>');
     if (dead) tags.push('<span class="t-out">' + t('ww_dead') + '</span>');
     return {
-      cls: (dead ? ' dead' : '') + (prevAlive && prevAlive[i] && dead ? ' die' : '') + (i === me ? ' me' : '') + (i === speaker ? ' speaking' : '') +
+      cls: (dead ? ' dead' : '') + (prevAlive && prevAlive[i] && dead && !isReduced() ? ' die' : '') + (i === me ? ' me' : '') + (i === speaker ? ' speaking' : '') +
         (tg.indexOf(i) >= 0 ? ' pickable' : '') + (i === sel ? ' sel' : ''),
       click: tg.indexOf(i) >= 0,
-      corner: (picks ? '<span class="ww-picks">🎯' + picks + '</span>' : '') +
+      corner: (picks ? '<span class="ww-picks">' + gi('target') + picks + '</span>' : '') +
         (pending && pending[i] !== undefined ? '<span class="ww-done' + (prevDone[i] ? '' : ' pop') + '">✓</span>' : ''),
       tags: tags.join(''),
     };
@@ -185,11 +192,15 @@
       '<div class="ww-orb"></div><div class="ww-sec" id="wwSec"></div><div class="ww-sub">' + sub + '</div></div>';
   }
 
-  function roleCardHtml() {
+  function roleCardHtml(revealed) {
     var r = S.myRole;
     if (!r) return '';
+    var back = '<div class="b"><span class="moon">' + gi('moon') + '</span>' + t('ww_tap_reveal_short') + '</div>';
+    if (!revealed) {
+      return '<div class="in">' + back + '</div>';
+    }
     var mates = r === 'wolf' ? S.roles.map(function(x, i) { return x === 'wolf' && i !== me ? seat(i) : null; }).filter(Boolean) : [];
-    return '<div class="in"><div class="b"><span class="moon">☾</span>' + t('ww_tap_reveal_short') + '</div>' +
+    return '<div class="in">' + back +
       '<div class="f' + (isWolf(r) ? ' wolf' : '') + '"><span class="big">' + esc(roleName(r).charAt(0)) + '</span><span class="rn">' + roleName(r) + '</span>' +
       (mates.length ? '<span class="rd">' + tf('ww_teammates', mates.join('、')) + '</span>' : '') +
       (r === 'witch' && S.potions ? '<span class="rd">' + tf('ww_potions_left', t(S.potions.save ? 'ww_yes' : 'ww_no'), t(S.potions.poison ? 'ww_yes' : 'ww_no')) + '</span>' : '') +
@@ -239,14 +250,15 @@
       (m.ch === 'wolf' ? ' · ' + t('ww_ch_wolf') : '') + '</small>' + esc(m.text) + '</div></div>';
   }
 
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function sysHtml(e, fresh, dawnDays) {
     var big = e.t === 'night' || e.t === 'deaths' || e.t === 'dawn';
     // Day 1 with a sheriff election: dawn is announced first, the night's result only after the election
     var revealed = e.t === 'deaths' && !!dawnDays[e.day];
     var result = e.t === 'deaths' ? (e.list.length ? tf('ww_dawn_deaths', e.list.map(seat).join('、')) : t('ww_dawn_peace')) : '';
-    var txt = e.t === 'night' ? '🌙 ' + logLine(e)
-      : e.t === 'dawn' ? '☀ ' + tf('ww_log_dawn', e.day) + ' · ' + t('ww_dawn_sheriff_first')
-      : e.t === 'deaths' ? (revealed ? '📢 ' + t('ww_dawn_reveal') + ' · ' + result : '☀ ' + tf('ww_log_dawn', e.day) + ' · ' + result)
+    var txt = e.t === 'night' ? gi('moon') + ' ' + logLine(e)
+      : e.t === 'dawn' ? gi('sun') + ' ' + tf('ww_log_dawn', e.day) + ' · ' + t('ww_dawn_sheriff_first')
+      : e.t === 'deaths' ? (revealed ? gi('horn') + ' ' + t('ww_dawn_reveal') + ' · ' + result : gi('sun') + ' ' + tf('ww_log_dawn', e.day) + ' · ' + result)
       : logLine(e);
     return '<div class="m sys' + (big ? ' big' : '') + (fresh ? ' new' : '') + '"><div class="b">' + txt + '</div></div>';
   }
@@ -290,7 +302,13 @@
     } else {
       root.innerHTML = '<div class="ww wf"><div class="ww-head" data-r="head"></div><div class="ww-ring" data-r="ring"></div>' +
         '<div class="ww-bottom"><button class="ww-role" data-r="role" onclick="window._wwToggleRole()"></button><div class="ww-act" data-r="act"></div></div>' +
-        '<div class="ww-side" data-r="side"></div></div>';
+        '<div class="ww-side" data-r="side"></div>' +
+        '<div class="ww-drawer" data-r="drawer"><div class="ww-drawer-card">' +
+          '<div class="ww-drawer-hd"><span>' + t('ww_log_title') + '</span><button type="button" class="ww-drawer-x" onclick="window._wwToggleLog(false)">✕</button></div>' +
+          '<div class="ww-drawer-body" data-r="drawerBody"></div>' +
+        '</div></div></div>';
+      var drw = $('drawer');
+      if (drw) drw.addEventListener('click', function(e) { if (e.target === drw) window._wwToggleLog(false); });
     }
   }
 
@@ -308,19 +326,24 @@
 
   function draw() {
     if (!root || !S || !S.alive) return;
+    var isFirstRender = !mode;
     if ((chatMode() ? 'chat' : 'face') !== mode) { build(); fit(); }
     var night = isNight(), ww = root.firstChild;
     var wasNight = ww.classList.contains('night');
     ww.classList.toggle('night', night);
-    if (wasNight !== night) { ww.classList.remove('swap'); void ww.offsetWidth; ww.classList.add('swap'); }
+    if (wasNight !== night && !isFirstRender && !isReduced()) { ww.classList.remove('swap'); void ww.offsetWidth; ww.classList.add('swap'); }
 
     var when = S.winner !== null ? '' : night ? tf('ww_night_n', S.night) : tf('ww_day_n', S.day);
-    $('head').innerHTML = '<div><div class="ww-when">' + when + '</div><div class="ww-title">' + t('ww_phase_' + phaseKey()) + '</div></div>' +
-      '<div class="ww-timer" id="wwTimer"><i></i><span id="wwTimerTxt"></span></div>';
+    var headR = mode === 'face'
+      ? '<div class="ww-head-r"><button type="button" class="ww-log-btn' + (logUnread ? ' unread' : '') + '" data-r="logbtn" onclick="window._wwToggleLog()">' + t('ww_log_title') + '</button><div class="ww-timer" id="wwTimer"><i></i><span id="wwTimerTxt"></span></div></div>'
+      : '<div class="ww-timer" id="wwTimer"><i></i><span id="wwTimerTxt"></span></div>';
+    $('head').innerHTML = '<div><div class="ww-when">' + when + '</div><div class="ww-title">' + t('ww_phase_' + phaseKey()) + '</div></div>' + headR;
 
     var a = action();
     $('act').innerHTML = '<div class="ww-hint">' + a.hint + '</div>' + (a.btns ? '<div class="ww-btns">' + a.btns + '</div>' : '');
     var roleBtn = $('role');
+    var isOpen = !!(showRole || S.winner !== null);
+    var roleChanged = !isFirstRender && isOpen !== wasRoleOpen && (roleFlipPending || (isOpen && S.winner !== null));
     if (mode === 'chat') {
       var half = Math.ceil(S.n / 2), L = '', R = '';
       for (var i = 0; i < S.n; i++) (i < half ? (L += seatHtml(i, 'col')) : (R += seatHtml(i, 'col')));
@@ -338,11 +361,24 @@
         : !amAlive() && S.winner === null ? 'ww_chat_ph_dead' : night ? 'ww_chat_ph_night' : S.phase === 'speech' ? 'ww_chat_ph_wait' : 'ww_chat_ph_closed';
       input.placeholder = t(ph);
       input.disabled = !ch;
+      if (window.AutoType) {
+        if (ch && S.phase === 'speech' && S.winner === null) window.AutoType.want(input, (S.day || S.round || 0) + ':' + S.speakerPos);
+        else window.AutoType.done(input);
+      }
       $('send').disabled = !ch;
       $('quick').innerHTML = quickHtml(ch);
       roleBtn.className = 'wc-role' + (showRole ? ' open' + (isWolf(S.myRole) ? ' wolf' : '') : '');
       roleBtn.textContent = showRole && S.myRole ? roleName(S.myRole).charAt(0) : '?';
-      $('tip').innerHTML = showRole && S.myRole ? '<div class="wc-tip">' + roleCardHtml() + '</div>' : '';
+      $('tip').innerHTML = showRole && S.myRole ? '<div class="wc-tip">' + roleCardHtml(true) + '</div>' : '';
+      if (roleChanged && !isReduced()) {
+        if (typeof roleBtn.animate === 'function') {
+          roleBtn.animate([{ transform: 'rotateY(90deg)' }, { transform: showRole ? 'rotateY(360deg)' : 'rotateY(0deg)' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        }
+        var tipIn = $('tip').querySelector('.in');
+        if (showRole && tipIn && typeof tipIn.animate === 'function') {
+          tipIn.animate([{ transform: 'rotateY(90deg)' }, { transform: 'rotateY(180deg)' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        }
+      }
       seenChat = (S.chat || []).length;
       seenLog = (S.log || []).length;
     } else {
@@ -350,10 +386,77 @@
       for (var j = 0; j < S.n; j++) seats += seatHtml(j, 'ring');
       $('ring').innerHTML = seats + coreHtml();
       placeRing();
-      roleBtn.className = 'ww-role' + (showRole || S.winner !== null ? ' open' : '');
-      roleBtn.innerHTML = roleCardHtml();
-      $('side').innerHTML = sideHtml();
+      roleBtn.className = 'ww-role' + (isOpen ? ' open' : '');
+      roleBtn.innerHTML = roleCardHtml(isOpen);
+      if (roleChanged && !isReduced()) {
+        var inEl = roleBtn.querySelector('.in');
+        if (inEl && typeof inEl.animate === 'function') {
+          inEl.animate([{ transform: 'rotateY(90deg)' }, { transform: isOpen ? 'rotateY(180deg)' : 'rotateY(0deg)' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        }
+      }
+      var sh = sideHtml();
+      $('side').innerHTML = sh;
+      var db = $('drawerBody');
+      if (db && sh !== prevDrawerHtml) { db.innerHTML = sh; prevDrawerHtml = sh; }
+      var dr = $('drawer');
+      if (dr) dr.classList.toggle('open', logOpen);
     }
+
+    if (!isFirstRender && !isReduced()) {
+      if (prevAlive) {
+        for (var di = 0; di < S.n; di++) {
+          if (prevAlive[di] && !S.alive[di]) {
+            var avEl = root.querySelector('.ww-seat[data-i="' + di + '"] .ww-av');
+            if (avEl && typeof avEl.animate === 'function') {
+              avEl.animate([
+                { filter: 'grayscale(0)', transform: 'translateY(0)' },
+                { filter: 'grayscale(1)', transform: 'translateY(5px)', offset: 0.6 },
+                { filter: 'grayscale(1)', transform: 'translateY(2px)' }
+              ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+            }
+          }
+        }
+      }
+      if (dawnFlipPending) {
+        if (mode === 'face') {
+          var coreEl = $('ring') && $('ring').querySelector('.ww-core');
+          if (coreEl && typeof coreEl.animate === 'function') {
+            coreEl.animate([
+              { transform: 'translate(-50%,-50%) perspective(700px) rotateY(90deg)', opacity: 0.4 },
+              { transform: 'translate(-50%,-50%) perspective(700px) rotateY(0deg)', opacity: 1 }
+            ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+          }
+        } else {
+          var feedSys = $('feed') && $('feed').querySelectorAll('.m.sys.big .b');
+          var lastSys = feedSys && feedSys.length ? feedSys[feedSys.length - 1] : null;
+          if (lastSys && typeof lastSys.animate === 'function') {
+            lastSys.animate([
+              { transform: 'perspective(700px) rotateY(90deg)', opacity: 0.4 },
+              { transform: 'perspective(700px) rotateY(0deg)', opacity: 1 }
+            ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+          }
+        }
+      }
+      if (prevRoles) {
+        for (var ri = 0; ri < S.n; ri++) {
+          var rShown = !!(S.roles && S.roles[ri] && (ri !== me || S.winner !== null));
+          if (rShown && !prevRoles[ri]) {
+            var tagsEl = root.querySelector('.ww-seat[data-i="' + ri + '"] .ww-tags');
+            if (tagsEl && typeof tagsEl.animate === 'function') {
+              tagsEl.animate([
+                { transform: 'perspective(500px) rotateY(90deg)', opacity: 0.4 },
+                { transform: 'perspective(500px) rotateY(0deg)', opacity: 1 }
+              ], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+            }
+          }
+        }
+      }
+    }
+    wasRoleOpen = isOpen;
+    roleFlipPending = false;
+    dawnFlipPending = false;
+    prevPhase = S.phase;
+    prevRoles = (S.roles || []).map(function(r, idx) { return (r && (idx !== me || S.winner !== null)) ? r : null; });
     // remember what was already shown, so only fresh changes animate
     prevAlive = S.alive.slice();
     seenLog = (S.log || []).length;
@@ -363,9 +466,15 @@
     tick();
   }
 
+  function clockLeftMs(state) {
+    if (!state || state.winner !== null) return 0;
+    if (window.ServerClock) return window.ServerClock.msLeft(state);
+    return state.deadline ? Math.max(0, state.deadline - Date.now()) : 0;
+  }
+
   function tick() {
     if (!root || !S) return;
-    var left = S.winner === null && S.deadline ? Math.max(0, (S.deadline - Date.now()) / 1000) : 0;
+    var left = clockLeftMs(S) / 1000;
     var sec = Math.ceil(left);
     var tm = document.getElementById('wwTimer'), txt = document.getElementById('wwTimerTxt');
     if (txt) txt.textContent = sec ? sec + 's' : '';
@@ -382,7 +491,12 @@
 
   // ---------- actions ----------
   window._wwPick = function(i) { sel = sel === i ? -1 : i; draw(); };
-  window._wwToggleRole = function() { showRole = !showRole; draw(); };
+  window._wwToggleRole = function() { showRole = !showRole; roleFlipPending = true; draw(); };
+  window._wwToggleLog = function(force) {
+    logOpen = typeof force === 'boolean' ? force : !logOpen;
+    if (logOpen) logUnread = false;
+    draw();
+  };
   window._wwAct = function(a) {
     var map = {
       kill: { type: 'kill', target: sel }, nokill: { type: 'kill', target: -1 },
@@ -450,13 +564,13 @@
     '.ww-seat.speaking .ww-av{box-shadow:0 0 0 3px var(--gold),0 0 22px 6px rgba(226,194,122,.55)}' +
     '.ww-seat.speaking .ww-av::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--gold);animation:ww-wave 1.4s ease-out infinite}' +
     '@keyframes ww-wave{from{transform:scale(1);opacity:.9}to{transform:scale(1.5);opacity:0}}' +
-    '.ww-seat.dead .ww-av{background:#55585f;color:rgba(255,255,255,.35);box-shadow:none;opacity:.8}' +
+    '.ww-seat.dead .ww-av{background:#55585f;color:rgba(255,255,255,.35);box-shadow:none;opacity:.8;filter:grayscale(1);transform:translateY(2px)}' +
     '.ww-seat.dead .ww-av::after{content:"";position:absolute;inset:14%;animation:none;border:0;' +
       'background:linear-gradient(45deg,transparent 44%,#e0574a 44% 56%,transparent 56%),linear-gradient(-45deg,transparent 44%,#e0574a 44% 56%,transparent 56%)}' +
     '.ww-seat.dead .ww-nm{opacity:.45}' +
-    '.ww-seat.die .ww-av{animation:ww-die .9s cubic-bezier(.2,.8,.2,1)}' +
-    '.ww-seat.die .ww-av::after{animation:ww-x .5s .35s cubic-bezier(.2,.8,.2,1) both}' +
-    '@keyframes ww-die{0%{transform:scale(1);filter:none;background:var(--c)}25%{transform:scale(1.15) rotate(-6deg)}50%{transform:scale(.92) rotate(4deg)}100%{transform:none}}' +
+    '.ww-seat.die .ww-av{animation:ww-die 280ms cubic-bezier(.2,.8,.2,1)}' +
+    '.ww-seat.die .ww-av::after{animation:ww-x 240ms 40ms cubic-bezier(.2,.8,.2,1) both}' +
+    '@keyframes ww-die{0%{transform:translateY(0);filter:grayscale(0);background:var(--c)}55%{transform:translateY(5px);filter:grayscale(1)}100%{transform:translateY(2px);filter:grayscale(1)}}' +
     '@keyframes ww-x{from{transform:scale(2.2);opacity:0}}' +
     /* buttons & hint */
     '.ww-act{display:flex;flex-direction:column;justify-content:center;gap:8px;min-width:0}' +
@@ -478,16 +592,16 @@
     '.ww-core circle{fill:none;stroke-width:3.5}.ww-core .bg{stroke:var(--line)}' +
     '.ww-core .fg{stroke:var(--gold);stroke-linecap:round;stroke-dasharray:289;stroke-dashoffset:289;transition:stroke-dashoffset .5s linear,stroke .3s}' +
     '.ww-core .fg.urgent{stroke:var(--red)}' +
-    '.ww-orb{width:36%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#fff3c4,#f5b942 60%,#e08a1e);box-shadow:0 0 50px 16px rgba(245,185,66,.45);transition:background .8s,box-shadow .8s}' +
+    '.ww-orb{width:30%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#fff3c4,#f5b942 60%,#e08a1e);box-shadow:0 0 50px 16px rgba(245,185,66,.45);transition:background .8s,box-shadow .8s}' +
     '.ww.night .ww-orb{background:radial-gradient(circle at 35% 35%,#fffbe8,#e8dcae 55%,#b9ab78);box-shadow:0 0 40px 10px rgba(255,245,200,.22)}' +
     '.ww.swap .ww-orb{animation:ww-rise 1s cubic-bezier(.2,.8,.2,1)}' +
     '@keyframes ww-rise{from{transform:translateY(40%) scale(.6);opacity:0}}' +
     '.ww-sec{font-size:calc(var(--core) * .17);font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1;margin-top:4px;min-height:1.1em}' +
-    '.ww-sub{font-size:12px;line-height:1.35;color:var(--muted);max-width:66%}' +
+    '.ww-sub{font-size:clamp(9.5px,calc(var(--core) * .085),12px);line-height:1.25;color:var(--muted);max-width:68%}' +
     '.ww-bottom{display:flex;gap:10px;align-items:stretch;padding:8px 12px 12px}' +
     '.ww-bottom .ww-act{flex:1;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}' +
     '.ww-role{all:unset;flex:none;width:clamp(74px,18cqmin,104px);aspect-ratio:3/4;perspective:600px;cursor:pointer}' +
-    '.ww-role .in{position:relative;width:100%;height:100%;transition:transform .6s cubic-bezier(.2,.8,.2,1);transform-style:preserve-3d}' +
+    '.ww-role .in{position:relative;width:100%;height:100%;transition:transform .28s cubic-bezier(.2,.8,.2,1);transform-style:preserve-3d}' +
     '.ww-role.open .in{transform:rotateY(180deg)}' +
     '.ww-role .f,.ww-role .b{position:absolute;inset:0;border-radius:10px;-webkit-backface-visibility:hidden;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:4px;box-sizing:border-box;box-shadow:0 6px 16px rgba(0,0,0,.35);text-align:center}' +
     '.ww-role .b{background:repeating-linear-gradient(45deg,#3b2b5a 0 6px,#33254f 6px 12px);border:2px solid #e2c27a;color:#e2c27a;font-size:11px;letter-spacing:.06em}' +
@@ -497,12 +611,27 @@
     '.big{font-family:"Ma Shan Zheng","LXGW WenKai",serif;font-size:clamp(30px,9cqmin,46px);color:#e2c27a;line-height:1}' +
     '.rn{font-size:13px;font-weight:700}.rd{font-size:10px;line-height:1.3;opacity:.8}' +
     '.ww-side{display:none}' +
+    '.ww-head-r{display:flex;align-items:center;gap:8px;flex:none}' +
+    '.ww-log-btn{all:unset;box-sizing:border-box;position:relative;display:inline-flex;align-items:center;gap:4px;min-height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer}' +
+    '.ww-log-btn:active{transform:scale(.96)}' +
+    '.ww-log-btn.unread::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--red)}' +
+    '.ww-drawer{position:absolute;inset:0;z-index:20;display:none;align-items:flex-end;background:rgba(10,12,24,.48)}' +
+    '.ww-drawer.open{display:flex}' +
+    '.ww-drawer-card{width:100%;max-height:76%;overflow:auto;padding:14px 16px;border-radius:18px 18px 0 0;background:#fdf3dc;color:var(--ink);box-shadow:0 -8px 28px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:8px;font-size:13px;box-sizing:border-box}' +
+    '.ww.night .ww-drawer-card{background:#182042}' +
+    '.ww-drawer-hd{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:800}' +
+    '.ww-drawer-x{all:unset;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--card);cursor:pointer;font-size:14px}' +
+    '.ww-drawer-body{display:flex;flex-direction:column;gap:8px}' +
+    '.ww-drawer-body h4{margin:4px 0 0;font-size:11px;letter-spacing:.12em;color:var(--muted)}' +
+    '.ww-drawer-body ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}' +
+    '.ww-drawer-body .muted{color:var(--muted)}' +
     '.ww-vote{display:flex;flex-direction:column;gap:3px;font-size:13px}' +
     '.ww-vh{font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--muted)}' +
     '.ww-vr{display:flex;gap:8px;align-items:baseline}.ww-vr b{min-width:3em}.ww-vr em{font-style:normal;font-weight:800;color:var(--red)}.ww-vr span{color:var(--muted)}' +
     '@container ww (orientation:landscape) and (min-width:860px){' +
       '.wf{grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:auto minmax(0,1fr) auto}' +
       '.wf .ww-head{grid-column:1/-1}.wf .ww-ring{grid-column:1;grid-row:2}.wf .ww-bottom{grid-column:1;grid-row:3}' +
+      '.ww-log-btn,.ww-drawer{display:none!important}' +
       '.ww-side{display:flex;flex-direction:column;gap:8px;grid-column:2;grid-row:2/4;margin:4px 12px 12px 0;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);overflow:auto;font-size:13px}' +
       '.ww-side h4{margin:0;font-size:11px;letter-spacing:.12em;color:var(--muted)}' +
       '.ww-side ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}.ww-side .muted{color:var(--muted)}' +
@@ -555,7 +684,7 @@
     '.wc-send{all:unset;flex:none;height:40px;padding:0 16px;border-radius:20px;background:var(--gold);color:#22180a;font-weight:800;cursor:pointer;transition:opacity .2s,transform .12s}' +
     '.wc-send:active{transform:scale(.95)}.wc-send:disabled{opacity:.35;cursor:default}' +
     '.wc-role{all:unset;flex:none;cursor:pointer;width:40px;height:40px;border-radius:10px;border:1.5px solid #e2c27a;display:flex;align-items:center;justify-content:center;font-family:"Ma Shan Zheng","LXGW WenKai",serif;font-size:22px;color:#e2c27a;' +
-      'background:repeating-linear-gradient(45deg,#3b2b5a 0 5px,#33254f 5px 10px);transition:transform .35s cubic-bezier(.2,.8,.2,1)}' +
+      'background:repeating-linear-gradient(45deg,#3b2b5a 0 5px,#33254f 5px 10px);transition:transform .28s cubic-bezier(.2,.8,.2,1)}' +
     '.wc-role.open{background:linear-gradient(160deg,#2c3a75,#151b3a);transform:rotateY(360deg)}.wc-role.open.wolf{background:linear-gradient(160deg,#7a1f2c,#2a0c12)}' +
     '.wc-tip{position:absolute;left:10px;bottom:calc(100% + 6px);width:120px;height:160px;perspective:600px;animation:ww-in .3s cubic-bezier(.2,.8,.2,1)}' +
     '.wc-tip .in{position:relative;width:100%;height:100%;transform:rotateY(180deg);transform-style:preserve-3d}' +
@@ -583,6 +712,8 @@
       host = container;
       root = document.getElementById('wwRoot');
       S = null; sel = -1; showRole = false; lastPhaseKey = ''; mode = ''; prevAlive = null; prevDone = {}; seenChat = 0; seenLog = 0;
+      logOpen = false; logUnread = false; prevDrawerHtml = '';
+      wasRoleOpen = false; roleFlipPending = false; prevPhase = null; prevRoles = null; dawnFlipPending = false;
       clearInterval(timer);
       timer = setInterval(tick, 250);
       injectStylesOnce('ww-styles-v2', CSS);
@@ -599,20 +730,26 @@
       if (key !== lastPhaseKey) {
         sel = -1;
         lastPhaseKey = key;
-        phaseTotal = S.phaseSec || (S.deadline ? Math.max(1, (S.deadline - Date.now()) / 1000) : 0);
+        var remMs = clockLeftMs(S);
+        phaseTotal = S.phaseSec || (remMs > 0 ? Math.max(1, remMs / 1000) : 0);
       }
       if (targets().indexOf(sel) < 0) sel = -1;
       if (mode) {
+        if (prevPhase !== 'dawn' && S.phase === 'dawn') dawnFlipPending = true;
         var curLog = S.log || [];
         if (curLog.length < seenLog) {
           seenLog = curLog.length;
         } else if (curLog.length > seenLog) {
           for (var li = seenLog; li < curLog.length; li++) {
             var le = curLog[li];
-            if (le && le.t === 'deaths' && window.Motion && window.Motion.announce) {
-              var died = le.list || [];
-              var sub = died.length ? tf('ww_dawn_deaths', died.map(function(i) { return pname(i) || seat(i); }).join('、')) : t('ww_dawn_peace');
-              window.Motion.announce(t('ww_phase_dawn'), { icon: '🌅', sub: sub, tone: died.length ? 'loss' : 'gain' });
+            if (le && le.t !== 'night' && !logOpen) logUnread = true;
+            if (le && le.t === 'deaths') {
+              dawnFlipPending = true;
+              if (window.Motion && window.Motion.announce) {
+                var died = le.list || [];
+                var sub = died.length ? tf('ww_dawn_deaths', died.map(function(i) { return pname(i) || seat(i); }).join('、')) : t('ww_dawn_peace');
+                window.Motion.announce(t('ww_phase_dawn'), { icon: '🌅', sub: sub, tone: died.length ? 'loss' : 'gain' });
+              }
             }
           }
         }
@@ -622,6 +759,10 @@
         seenChat = (S.chat || []).length;
         seenLog = (S.log || []).length;
         prevAlive = S.alive.slice();
+        prevPhase = S.phase;
+        prevRoles = (S.roles || []).map(function(r, idx) { return (r && (idx !== me || S.winner !== null)) ? r : null; });
+        wasRoleOpen = !!(showRole || S.winner !== null);
+        dawnFlipPending = false;
       }
       draw();
       if (!root.style.height) fit();

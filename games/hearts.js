@@ -81,12 +81,16 @@ exports.createState = function() {
     targetScore: 100,
     lastTrick: null,
     trickCount: 0,
+    seenCards: [],
+    voids: [[], [], [], []],
     _playerCount: 4,
   };
 };
 
 function dealCards(state) {
   var deck = shuffle(createDeck());
+  state.seenCards = [];
+  state.voids = [[], [], [], []];
   state.hands = [];
   for (var i = 0; i < 4; i++) {
     state.hands.push(deck.splice(0, 13));
@@ -300,6 +304,16 @@ exports.handleMove = function(data, state, playerIndex) {
   // Play the card
   hand.splice(cardIdx, 1);
   state.currentTrick.push({ player: playerIndex, card: card });
+  if (!Array.isArray(state.seenCards)) state.seenCards = [];
+  state.seenCards.push(card.id);
+  if (state.currentTrick.length > 1) {
+    var leadSuit = state.currentTrick[0].card.suit;
+    if (card.suit !== leadSuit) {
+      if (!Array.isArray(state.voids)) state.voids = [[], [], [], []];
+      if (!Array.isArray(state.voids[playerIndex])) state.voids[playerIndex] = [];
+      if (state.voids[playerIndex].indexOf(leadSuit) === -1) state.voids[playerIndex].push(leadSuit);
+    }
+  }
 
   // Check hearts broken
   if (card.suit === 'h') state.heartsBroken = true;
@@ -389,6 +403,8 @@ exports.playerView = function(state, playerIndex) {
     targetScore: state.targetScore,
     lastTrick: state.lastTrick,
     trickCount: state.trickCount,
+    seenCards: state.seenCards ? state.seenCards.slice() : [],
+    voids: state.voids ? state.voids.map(function(v) { return v.slice(); }) : [[], [], [], []],
     myHand: state.hands[playerIndex] || [],
     handSizes: state.hands.map(function(h) { return h ? h.length : 0; }),
     myPassCards: state.passSubmissions[playerIndex] || null,
@@ -409,6 +425,8 @@ exports.initGame = function(state, playerCount) {
   state.round = 1;
   state.lastTrick = null;
   state.trickCount = 0;
+  state.seenCards = [];
+  state.voids = [[], [], [], []];
   state.passDirection = 'left';
   state.passRound = 0;
   dealCards(state);

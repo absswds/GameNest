@@ -2,6 +2,7 @@
 (function () {
   window.gameRenderers = window.gameRenderers || new Map();
 
+  function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   var canvas, ctx;
   var submittedFor = null; // round:step already submitted, so a late broadcast does not rebuild the turn
   var W, H;
@@ -58,12 +59,19 @@
     '.dg-srow b{font-variant-numeric:tabular-nums;font-size:15px;color:var(--accent);flex:none}',
     '.dg-tips{color:var(--text-muted);line-height:1.5}',
     '.dg-choices{display:grid;grid-template-columns:1fr;gap:12px;width:100%;margin-top:14px}',
+    ':root[data-theme="dark"] .dg-paper{--text:#1a1a1a;--text-muted:#857f75;--bg:#f8f9fa;--surface:#fff;--border:#e6e0d4;color:#1a1a1a}', // stays light paper: give it back the light ink
     '.dg-pick{display:flex;flex-direction:column;align-items:center;gap:6px;padding:20px 12px;border-radius:16px;border:2px solid var(--border);background:linear-gradient(180deg,#fffdf6,#f6efe0);cursor:pointer;box-shadow:0 2px 0 #e3d8c0,0 4px 12px rgba(0,0,0,.06);transition:transform .15s,border-color .15s,box-shadow .15s}',
     '.dg-pick:active{transform:scale(.97)}',
     '.dg-pick b{font-size:26px;font-weight:800;letter-spacing:2px;color:var(--ge-ink,#1c1b19);word-break:break-all}',
     '.dg-pick span{font-size:12px;color:var(--text-muted);padding:2px 10px;border-radius:10px;background:rgba(200,164,92,.16)}',
     '@media (hover:hover){.dg-pick:hover{border-color:#c8a45c;transform:translateY(-3px);box-shadow:0 2px 0 #e3d8c0,0 10px 20px rgba(0,0,0,.12)}}',
     '@media (min-width:560px){.dg-choices{grid-template-columns:repeat(3,1fr)}}',
+    // Phone held sideways: the canvas takes the height, word / timer / tools / answer box go to its right
+    '@media (orientation:landscape) and (max-height:539px){' +
+      '.dg-play{display:grid !important;grid-template-columns:auto minmax(0,300px);grid-template-rows:auto auto auto auto minmax(0,1fr);justify-content:center;justify-items:center;align-items:start;column-gap:14px;padding:0 !important}' +
+      '.dg-play > *{grid-column:2;max-width:100%}' +
+      '.dg-play > canvas{grid-column:1;grid-row:1 / span 5}' +
+      '.dg-choose{padding:10px 16px !important}}',
   ].join('\n');
 
   // Stage mode only: wrap the screen as <aside left> <main> <aside right>. The asides stay hidden unless there is room.
@@ -71,7 +79,6 @@
   function stageLayout(container) {
     container.innerHTML = '';
     if (!state || state.mode !== 'stage') return container;
-    window.injectStylesOnce('dg-side-styles', CSS);
     var lay = document.createElement('div');
     lay.className = 'dg-lay';
     lay.innerHTML = '<aside class="dg-side" id="dg-left"></aside><div class="dg-main"></div><aside class="dg-side" id="dg-right"></aside>';
@@ -84,11 +91,13 @@
     return lay.querySelector('.dg-main');
   }
 
+  function isSideways() { return window.innerHeight < 540 && window.innerWidth > window.innerHeight; }
+
   function fitLay(container) {
     var lay = container.querySelector('.dg-lay');
     if (!lay) return;
     var fit = window.boardFit ? window.boardFit(container) : { w: window.innerWidth - 32 };
-    lay.classList.toggle('wide', fit.w >= MAIN_W + SIDE_W * 2 + 48);
+    lay.classList.toggle('wide', !isSideways() && fit.w >= MAIN_W + SIDE_W * 2 + 48);
   }
 
   // Left: round, drawer, word (or its mask), timer. Right: ranking with who drew / guessed.
@@ -115,7 +124,7 @@
     for (var i = 0; i < total; i++) order.push(i);
     order.sort(function (a, b) { return (st.scores[b] || 0) - (st.scores[a] || 0); });
     var rows = order.map(function (p, k) {
-      var tag = p === st.drawerIndex ? '<span class="tag">✏️</span>' : (st.correct && st.correct[p] ? '<span class="tag">✓ ' + _t('dg_side_guessed') + '</span>' : '');
+      var tag = p === st.drawerIndex ? '<span class="tag">' + gIcon('pencil') + '</span>' : (st.correct && st.correct[p] ? '<span class="tag">✓ ' + _t('dg_side_guessed') + '</span>' : '');
       return '<div class="dg-srow' + (p === playerIndex ? ' me' : '') + '"><span class="no">' + (k + 1) + '</span><span class="who">' + esc(pname(p)) + '</span>' + tag + '<b>' + (st.scores[p] || 0) + '</b></div>';
     }).join('');
     right.innerHTML =
@@ -162,7 +171,10 @@
     var typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
     if (!(typing && canvasSize && w === canvasW)) {
       canvasW = w;
-      canvasSize = Math.max(280, Math.min(w, window.innerHeight - 220));
+      var area = isSideways() && window.boardFit && document.getElementById('boardArea');
+      canvasSize = area
+        ? Math.max(180, Math.min(w, Math.floor(window.boardFit(area.closest('.board-wrap') || area).h)))
+        : Math.max(280, Math.min(w, window.innerHeight - 220));
       var dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(canvasSize * dpr); canvas.height = Math.round(canvasSize * dpr);
       canvas.style.width = canvasSize + 'px'; canvas.style.height = canvasSize + 'px';
@@ -343,6 +355,7 @@
     // Eraser
     eTb = document.createElement('button');
     eTb.textContent = _t('dg_eraser');
+    eTb.className = 'dg-paper';
     eTb.style.cssText = 'padding:4px 8px;border-radius:6px;border:2px solid #ccc;background:#f8f9fa;cursor:pointer;font-size:12px;';
     eTb.onclick = function () { isEraser = true; markTool(); };
     tb.appendChild(eTb);
@@ -351,6 +364,7 @@
     // Undo: the last whole stroke (stage mode sends a long stroke as several segments with the same g)
     var undoBtn = document.createElement('button');
     undoBtn.textContent = _t('dg_undo');
+    undoBtn.className = 'dg-paper';
     undoBtn.style.cssText = 'padding:4px 8px;border-radius:6px;border:1px solid #ccc;background:#f8f9fa;cursor:pointer;font-size:12px;';
     undoBtn.onclick = function () {
       if (isDrawing || !localStrokes.length) return;
@@ -367,11 +381,21 @@
     var clrBtn = document.createElement('button');
     clrBtn.textContent = _t('dg_clear');
     clrBtn.style.cssText = 'padding:4px 8px;border-radius:6px;border:1px solid #e74c3c;background:#fff5f5;color:#e74c3c;cursor:pointer;font-size:12px;';
-    clrBtn.onclick = function () {
+    var doClearCanvas = function () {
       if (isDrawing) return;
       localStrokes = []; redrawCanvas();
       if (state && state.mode === 'stage') wsSend({ type: 'stage_clear' });
     };
+    if (window.GNConfirmTap) {
+      window.GNConfirmTap.bind(clrBtn, {
+        label: _t('dg_clear'),
+        confirmLabel: _t('ui_tap_again_confirm'),
+        ms: 3000,
+        onConfirm: doClearCanvas
+      });
+    } else {
+      clrBtn.onclick = doClearCanvas;
+    }
     tb.appendChild(clrBtn);
 
     return tb;
@@ -435,6 +459,7 @@
     container.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;padding:8px 8px 0;';
+    wrap.className = 'dg-play';
     container.appendChild(wrap);
 
     var wordLabel = document.createElement('div');
@@ -482,6 +507,7 @@
     container.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;padding:8px;';
+    wrap.className = 'dg-play';
     container.appendChild(wrap);
 
     var lbl = document.createElement('div');
@@ -527,7 +553,7 @@
     }
     submitBtn.onclick = doSubmit;
     input.addEventListener('keydown', function (e) { if (isSubmitKey(e)) doSubmit(); });
-    setTimeout(function () { input.focus(); }, 100);
+    setTimeout(function () { if (window.AutoType) window.AutoType.want(input, taskKey()); else input.focus(); }, 100);
   }
 
   // ---- Render word choosing (first drawer picks 1 of N) ----
@@ -535,6 +561,7 @@
     var host = stageLayout(container);
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;padding:30px 16px;max-width:560px;margin:0 auto;';
+    wrap.className = 'dg-choose';
     host.appendChild(wrap);
 
     var title = document.createElement('div');
@@ -618,6 +645,7 @@
     var host = stageLayout(container);
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;padding:8px;';
+    wrap.className = 'dg-play';
     host.appendChild(wrap);
     var header = document.createElement('div');
     header.className = 'dg-hdr';
@@ -639,14 +667,14 @@
     var btn = document.createElement('button'); btn.className = 'btn btn-primary'; btn.textContent = _t('dg_guess_btn'); btn.style.cssText = 'flex:0 0 auto;width:auto;min-width:72px;padding-left:18px;padding-right:18px;'; row.appendChild(btn);
     function guess() { var text = input.value.trim(); if (!text) return; wsSend({ type: 'stage_guess', text: text }); input.select(); }
     btn.onclick = guess; input.onkeydown = function(e) { if (isSubmitKey(e)) guess(); };
-    // Autofocus once per round on desktop only: on touch devices it would pop the keyboard over the canvas
-    if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) setTimeout(function(){ input.focus(); }, 50);
+    // Desktop: focus once per round. Touch: the keyboard would cover the canvas, so it waits for a tap on the picture
+    setTimeout(function () { if (window.AutoType) window.AutoType.want(input, stageKey(task), { tapOnly: true }); else input.focus(); }, 50);
   }
 
   function renderStageResult(container, st) {
     clearInterval(timerInterval);
     var host = stageLayout(container);
-    var box = document.createElement('div'); box.style.cssText = 'margin:32px auto;padding:24px;max-width:420px;text-align:center;background:#fff9ee;border-radius:16px;font-size:16px;';
+    var box = document.createElement('div'); box.className = 'dg-paper'; box.style.cssText = 'margin:32px auto;padding:24px;max-width:420px;text-align:center;background:#fff9ee;border-radius:16px;font-size:16px;';
     var scores = (st.scores || []).map(function(s, i) { return esc(pname(i)) + ' ' + s + _t('dg_points_suffix'); }).join(' · ');
     box.innerHTML = '<div style="font-size:22px;font-weight:800">' + _t('dg_answer_label') + esc(st.word || '') + '</div><div style="margin-top:12px;color:var(--text-muted)">' + scores + '</div><div style="margin-top:12px">' + _t('dg_next_round_soon') + '</div>';
     host.appendChild(box);
@@ -729,6 +757,7 @@
         drawStrokes(step.content || [], c2x);
       } else {
         var guessEl = document.createElement('div');
+        guessEl.className = 'dg-paper';
         guessEl.style.cssText = 'font-size:28px;font-weight:800;text-align:center;padding:30px;background:#f8f9fa;border-radius:12px;letter-spacing:2px;';
         guessEl.textContent = step.content || _t('dg_blank');
         stepArea.appendChild(guessEl);
@@ -792,6 +821,7 @@
     clearInterval(timerInterval);
     container.innerHTML = '';
     var box = document.createElement('div');
+    box.className = 'dg-paper';
     box.style.cssText = 'margin:28px auto;padding:24px;max-width:440px;text-align:center;background:#fff9ee;border-radius:16px;box-shadow:0 4px 18px rgba(115,82,31,.10);';
     var result = st.roundResults || {};
     var starter = result.drawerIndex === undefined ? 0 : result.drawerIndex;
@@ -801,7 +831,7 @@
     }).join('');
     if (isFinal) {
       var winnerName = esc(pname(st.winner || 0));
-      box.innerHTML = '<div style="font-size:24px;font-weight:800">🏆 ' + winnerName + _t('dg_wins') + '</div><div style="margin:8px 0 16px;color:var(--text-muted)">' + _t('dg_final_scores') + '</div>' + rows;
+      box.innerHTML = '<div style="font-size:24px;font-weight:800">' + gIcon('trophy') + ' ' + winnerName + _t('dg_wins') + '</div><div style="margin:8px 0 16px;color:var(--text-muted)">' + _t('dg_final_scores') + '</div>' + rows;
     } else {
       var gained = result.scoreAwarded || 0;
       var matched = st.transmissionResult === 'match';
@@ -822,6 +852,7 @@
   // ---- Main render ----
   window.gameRenderers.set('drawguess', {
     init: function (container) {
+      window.injectStylesOnce('dg-side-styles', CSS); // in every mode: whisper uses the word cards and the sideways layout too
       setupCanvas(container);
     },
 

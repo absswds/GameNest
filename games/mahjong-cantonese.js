@@ -279,11 +279,28 @@ exports.handleMove = function (data, state, playerIndex) {
       if (playerIndex !== nextPlayer(state, claim.discarder)) return 'mj_cannot_chow';
       const pairs = findChowPairs(state.hands[playerIndex], tile);
       if (!pairs.length) return 'mj_cannot_chow';
-      // pick the pair matching requested tile ids, else first
+      // pick the pair matching requested tile ids; empty/omitted falls back to first
       let pair = pairs[0];
-      if (d.tiles) {
-        const match = pairs.find(p => p.some(t => d.tiles.indexOf(t.id) >= 0));
-        if (match) pair = match;
+      if (Array.isArray(d.tiles) && d.tiles.length > 0) {
+        const reqIds = d.tiles.map(x => typeof x === 'string' ? x : (x && x.id)).filter(Boolean);
+        if (reqIds.length >= 2) {
+          let match = pairs.find(p => p.every(t => reqIds.indexOf(t.id) >= 0));
+          if (!match && reqIds.length === 2 && reqIds[0] !== reqIds[1]) {
+            const hand = state.hands[playerIndex];
+            const t0 = hand.find(t => t.id === reqIds[0]);
+            const t1 = hand.find(t => t.id === reqIds[1]);
+            if (t0 && t1 && tile.k !== 'feng' && tile.k !== 'jian' && t0.k === tile.k && t1.k === tile.k) {
+              const nums = [t0.n, t1.n, tile.n].sort((a, b) => a - b);
+              if (nums[0] + 1 === nums[1] && nums[1] + 1 === nums[2]) match = [t0, t1];
+            }
+          }
+          if (!match) return 'mj_cannot_chow';
+          pair = match;
+        } else if (reqIds.length === 1) {
+          const match = pairs.find(p => p.some(t => t.id === reqIds[0]));
+          if (!match) return 'mj_cannot_chow';
+          pair = match;
+        }
       }
       claim.responses[playerIndex] = { type: 'chow', tiles: pair };
     } else if (d.type === 'pung') {

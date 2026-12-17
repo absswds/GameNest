@@ -400,16 +400,19 @@ exports.getCurrentActor = () => -1;
 exports.setCurrentActor = () => {};
 
 exports.playerView = (state, idx) => {
-  if (!state || typeof state !== 'object') return {};
+  if (!state || typeof state !== 'object') return { msLeft: 0 };
+  const over = state.winner !== null && state.winner !== undefined;
+  const dl = !over && state.phase !== 'over' && state.phase !== 'waiting' && state.phaseEndsAt ? state.phaseEndsAt : 0;
+  const msLeft = dl ? Math.max(0, dl - Date.now()) : 0;
   if (!Array.isArray(state.roles) || state.roles.length === 0) {
-    return { ...state };
+    return { ...state, msLeft };
   }
   const n = state.numPlayers || state.roles.length;
   const validSeat = Number.isInteger(idx) && idx >= 0 && idx < n;
-  const over = state.winner !== null && state.winner !== undefined;
 
   const v = {
     ...state,
+    msLeft,
     speeches: Array.isArray(state.speeches) ? state.speeches.map((e) => ({ ...e })) : [],
     chat: Array.isArray(state.chat) ? state.chat.map((e) => ({ ...e })) : [],
     log: Array.isArray(state.log) ? state.log.map((e) => ({ ...e })) : [],

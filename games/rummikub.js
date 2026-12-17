@@ -56,7 +56,37 @@ exports.createState = () => ({
   savedHandIds: null, // IDs of original hand tiles to verify at least one used
   passesSinceLastPlay: 0, // consecutive passes while pool empty — draw detection
   meldPending: null,  // initial meld in progress this turn: { score, table, hand } snapshot to revert to
+  undoStack: [],      // per-turn snapshots for the current player's step-by-step undo
 });
+
+function cloneTable(table) {
+  return Array.isArray(table) ? table.map(s => s.slice()) : [];
+}
+
+function cloneMeldPending(mp) {
+  if (!mp) return null;
+  return {
+    score: mp.score || 0,
+    table: cloneTable(mp.table),
+    hand: Array.isArray(mp.hand) ? mp.hand.slice() : [],
+  };
+}
+
+function pushUndo(state, playerIndex, table, hand, hasBroken, playedThisTurn, passesSinceLastPlay, meldPending) {
+  if (!Array.isArray(state.undoStack)) state.undoStack = [];
+  if (state.undoStack.length > 0 && state.undoStack[0].player !== playerIndex) {
+    state.undoStack = [];
+  }
+  state.undoStack.push({
+    player: playerIndex,
+    table: cloneTable(table),
+    hand: hand.slice(),
+    hasBroken: !!hasBroken,
+    playedThisTurn: !!playedThisTurn,
+    passesSinceLastPlay: passesSinceLastPlay || 0,
+    meldPending: cloneMeldPending(meldPending),
+  });
+}
 
 function initGame(state, playerCount) {
   const tiles = createTiles();
@@ -80,6 +110,7 @@ function initGame(state, playerCount) {
   state.savedHandIds = null;
   state.passesSinceLastPlay = 0;
   state.meldPending = null;
+  state.undoStack = [];
 }
 exports.initGame = initGame;
 
@@ -307,17 +338,17 @@ exports.handleMove = (data, state, playerIndex) => {
       // Lay each set out in display order (jokers in the slot they stand for)
       const layouts = realGroups.map(setLayout);
 
-      // Check break requirement: the hand tiles played total >= 30. A joker counts as
-      // the tile it stands for (official rule; 30 is only the end-of-game penalty).
-      if (!state.hasBroken[playerIndex] && requireBreak) {
-        let handScore = 0;
-        for (const lay of layouts) {
-          lay.tiles.forEach((t, i) => { if (handIds.has(t.id)) handScore += lay.values[i]; });
-        }
-        if (handScore < 30) return 'rk_need_break_ice';
-      }
-
-      // Success — update table and hand
+      // Success — save undo snapshot, then update table and hand
+      pushUndo(
+        state,
+        playerIndex,
+        state.savedTable,
+        state.savedHand,
+        state.hasBroken[playerIndex],
+        state.playedThisTurn[playerIndex],
+        state.passesSinceLastPlay,
+        state.meldPending
+      );
       state.table = layouts.map(l => l.tiles);
       // Remove used hand tiles from player's hand
       const usedIds = seen;
@@ -336,6 +367,7 @@ exports.handleMove = (data, state, playerIndex) => {
       if (state.hands[playerIndex].length === 0) {
         state.winner = playerIndex;
         state.phase = 'over';
+        state.undoStack = [];
       }
       return null;
     }
@@ -352,7 +384,7 @@ exports.handleMove = (data, state, playerIndex) => {
     if (action === 'start_manipulate') {
       if (state.table.length === 0) return 'rk_table_empty';
       // Initial meld must be laid down before touching the table
-      if (state.meldPending) return 'rk_need_break_ice';
+      if (requireBreak && !state.hasBroken[playerIndex]) return 'rk_need_break_ice';
       // Save snapshot
       state.savedTable = state.table.map(s => s.slice());
       state.savedHand = hand.slice();
@@ -367,10 +399,29 @@ exports.handleMove = (data, state, playerIndex) => {
       return null;
     }
 
+    // Undo last table/hand edit of this turn
+    if (action === 'undo') {
+      if (!Array.isArray(state.undoStack) || state.undoStack.length === 0) return 'rk_nothing_to_undo';
+      const top = state.undoStack[state.undoStack.length - 1];
+      if (!top || top.player !== playerIndex) {
+        state.undoStack = [];
+        return 'rk_nothing_to_undo';
+      }
+      const snap = state.undoStack.pop();
+      state.table = cloneTable(snap.table);
+      state.hands[playerIndex] = snap.hand.slice();
+      state.hasBroken[playerIndex] = snap.hasBroken;
+      state.playedThisTurn[playerIndex] = snap.playedThisTurn;
+      state.passesSinceLastPlay = snap.passesSinceLastPlay;
+      state.meldPending = cloneMeldPending(snap.meldPending);
+      return null;
+    }
+
     // Initial meld not completed (< 30 points) when the turn ends: take the tiles back, draw instead.
     const endWithoutBreak = () => {
       const p = state.meldPending;
       state.meldPending = null;
+      state.undoStack = [];
       state.table = p.table;
       state.hands[playerIndex] = p.hand;
       state.playedThisTurn[playerIndex] = false;
@@ -383,6 +434,7 @@ exports.handleMove = (data, state, playerIndex) => {
     // End turn without drawing (only if already played)
     if (endTurn && state.playedThisTurn[playerIndex]) {
       if (state.meldPending) return endWithoutBreak();
+      state.undoStack = [];
       state.playedThisTurn[playerIndex] = false;
       state.currentPlayer = (state.currentPlayer + 1) % state.hands.length;
       return null;
@@ -391,6 +443,7 @@ exports.handleMove = (data, state, playerIndex) => {
     if (pass) {
       if (state.meldPending) return endWithoutBreak();
       if (state.playedThisTurn[playerIndex]) return 'rk_already_played';
+      state.undoStack = [];
       if (drawAndEnd(state, hand)) return null;
       state.playedThisTurn[playerIndex] = false;
       state.currentPlayer = (state.currentPlayer + 1) % state.hands.length;
@@ -411,6 +464,17 @@ exports.handleMove = (data, state, playerIndex) => {
       // Check if these tiles form a valid set
       if (toPlay.length >= 3) {
         if (!isValidSet(toPlay)) return 'rk_cannot_form_set';
+
+        pushUndo(
+          state,
+          playerIndex,
+          state.table,
+          hand,
+          state.hasBroken[playerIndex],
+          state.playedThisTurn[playerIndex],
+          state.passesSinceLastPlay,
+          state.meldPending
+        );
 
         // Initial meld: the sets played this turn together must reach 30 points
         // (jokers count as the tile they stand for); earlier sets stay pending until then.
@@ -438,6 +502,7 @@ exports.handleMove = (data, state, playerIndex) => {
         if (remaining.length === 0 && state.hasBroken[playerIndex]) {
           state.winner = playerIndex;
           state.phase = 'over';
+          state.undoStack = [];
         }
         // Player can continue, manipulate, or end turn
         return null;
@@ -450,6 +515,17 @@ exports.handleMove = (data, state, playerIndex) => {
         if (!canAddToSet(tile, set)) return 'rk_cannot_join_set';
 
         if (!state.hasBroken[playerIndex] && requireBreak) return 'rk_need_break_ice';
+
+        pushUndo(
+          state,
+          playerIndex,
+          state.table,
+          hand,
+          state.hasBroken[playerIndex],
+          state.playedThisTurn[playerIndex],
+          state.passesSinceLastPlay,
+          state.meldPending
+        );
 
         state.hands[playerIndex] = remaining;
         set.push(tile);
@@ -466,6 +542,7 @@ exports.handleMove = (data, state, playerIndex) => {
         if (remaining.length === 0) {
           state.winner = playerIndex;
           state.phase = 'over';
+          state.undoStack = [];
         }
         return null;
       }
@@ -476,6 +553,7 @@ exports.handleMove = (data, state, playerIndex) => {
     // Draw if can't play (no action specified)
     if (state.meldPending) return endWithoutBreak();
     if (state.playedThisTurn[playerIndex]) return 'rk_already_played';
+    state.undoStack = [];
     if (drawAndEnd(state, hand)) return null;
     state.playedThisTurn[playerIndex] = false;
     state.currentPlayer = (state.currentPlayer + 1) % state.hands.length;
@@ -495,5 +573,6 @@ exports.playerView = function (state, playerIndex) {
   view.savedHand = blank(state.savedHand);
   view.savedHandIds = blank(state.savedHandIds);
   view.meldPending = state.meldPending ? { score: state.meldPending.score } : null;
+  delete view.undoStack;
   return view;
 };

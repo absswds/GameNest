@@ -531,6 +531,19 @@
     supportsAI: true,
     maxPlayers: 2,
   };
+  zhCatalog.airhockey = {
+    name: '桌上冰球',
+    icon: '🏒',
+    subtitle: '实时双人对抗，推杆击球射门',
+    description: '双人实时桌上冰球：拖动球拍击打冰球，借边库反弹射门，先拿到目标分数者获胜，支持人机对练。',
+    players: '2人',
+    duration: '约5分钟',
+    category: '运动竞技',
+    tags: ['实时', '物理', '双人'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 2,
+  };
   zhCatalog.guandan = {
     name: '掼蛋',
     icon: '🃏',
@@ -544,6 +557,70 @@
     supportsAI: true,
     maxPlayers: 4,
     cover: '/assets/game-covers/guandan.webp',
+  };
+  zhCatalog.minigolf = {
+    name: '迷你高尔夫',
+    icon: '⛳',
+    subtitle: '九个原创球洞，比谁杆数最少',
+    description: '1～6 人轮流推杆：绕过沙坑、水塘、坡道和移动挡板，九洞总杆数最少者获胜。',
+    players: '1-6人',
+    duration: '约10分钟',
+    category: '运动竞技',
+    tags: ['高尔夫', '物理', '多人'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 6,
+  };
+  zhCatalog.reflexparty = {
+    name: '手速大比拼',
+    icon: '⚡',
+    subtitle: '16种反应小挑战，手快有分',
+    description: '全员同时挑战，狂点、找不同、打地鼠、掐秒表、看颜色别看字等16种小游戏随机出现，难度可选，每轮按速度排名计分，最后三局双倍！',
+    players: '2-8人',
+    duration: '约3分钟',
+    category: '派对同乐',
+    tags: ['手速', '反应', '派对'],
+  };
+  zhCatalog.bubblegulp = {
+    name: '泡泡吞吞',
+    icon: '🫧',
+    subtitle: '实时大乱斗，越吞越大',
+    description: '2～8 人实时竞技：在场地里吃豆长大，吞掉比你小的泡泡，倒计时结束时最大者获胜，支持 AI。',
+    players: '2-8人',
+    duration: '约3分钟',
+    category: '实时对战',
+    tags: ['实时', '街机', '多人'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 8,
+  };
+  zhCatalog.charades = {
+    name: '你比我猜',
+    icon: '🎭',
+    subtitle: '一人比划大家抢猜，默契对决',
+    description: '2～12 人聚会猜词：轮流当表演者看词比划，大家大声抢答，点中猜对者两人各加一分；也支持单机传玩的贴额头猜词！',
+    players: '2-12人',
+    duration: '约10分钟',
+    category: '派对同乐',
+    tags: ['聚会', '比划', '猜词'],
+    featured: false,
+    supportsAI: false,
+    maxPlayers: 12,
+    cover: '/assets/game-covers/charades.webp',
+  };
+  zhCatalog.turtlesoup = {
+    name: '海龟汤',
+    icon: '🍲',
+    subtitle: '一问一答，从只言片语还原真相',
+    description: '2～12 人深夜推理派对：主持人掌握汤底，大家只能问是或不是的问题，逐步揭开关键点并还原离奇故事的真相！',
+    players: '2-12人',
+    duration: '约15分钟',
+    category: '派对同乐',
+    tags: ['聚会', '推理', '猜谜'],
+    featured: false,
+    supportsAI: false,
+    maxPlayers: 12,
+    cover: '/assets/game-covers/turtlesoup.webp',
   };
   var catalog = zhCatalog;
 
@@ -588,7 +665,7 @@
     'sanguo',
     'snakebattle',
     'battleship',
-    'undercover', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool', 'guandan'
+    'undercover', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool', 'airhockey', 'guandan', 'minigolf', 'reflexparty', 'bubblegulp', 'charades', 'turtlesoup'
   ];
 
   function getLangPack() {
@@ -608,7 +685,7 @@
   }
 
   // Games that can be started and played solo (no AI / opponent needed). Read by the lobby player filter and room-client.js.
-  window.SOLO_GAMES = ['2048', 'sudoku', 'minesweeper', 'sheeptile', 'numberbomb', 'twentyfour', 'suikabattle', 'drawguess', 'quizrace', 'blackjack'];
+  window.SOLO_GAMES = ['2048', 'sudoku', 'minesweeper', 'sheeptile', 'numberbomb', 'twentyfour', 'suikabattle', 'drawguess', 'quizrace', 'blackjack', 'minigolf'];
 
   window.gameCatalog = {
     byId: function(id) {

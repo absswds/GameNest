@@ -22,7 +22,7 @@
   var EASE_IN_OUT = 'cubic-bezier(0.77,0,0.175,1)';
   var EASE_POP = 'cubic-bezier(0.34,1.56,0.64,1)';
 
-  var S = null, me = -1, selCards = [], selTargets = [], timer = null, lastKey = '';
+  var S = null, me = -1, watching = false, selCards = [], selTargets = [], timer = null, lastKey = '';
   var host = null, root = null, askTotal = 0, showLog = false, openSkill = '', openSeat = -1, openCard = null, cardIndex = {};
   var prev = null, cramped = false, lastHandHtml = '', rafId = 0, lastPlayRect = null;
   var eventQueue = [], activeEvent = null, eventTimer = null;
@@ -42,7 +42,7 @@
   }
 
   function P(i) { return S.players[i]; }
-  function gname(i) { return i === me ? t('sg_you') : t('sg_g_' + P(i).general); }
+  function gname(i) { return !watching && i === me ? t('sg_you') : t('sg_g_' + P(i).general); }
   function cname(c) { return t('sg_c_' + (c.name || c)); }
   function isRed(c) { return c.suit === 'H' || c.suit === 'D'; }
   function rank(c) { return RANK[c.rank] || c.rank; }
@@ -51,7 +51,8 @@
     if (name === 'sha' || name === 'shan' || name === 'tao') return 'basic';
     return EQUIPS.indexOf(name) >= 0 ? 'equip' : 'trick';
   }
-  var SLOT_ICON = { weapon: '⚔', armor: '🛡', plus: '+1', minus: '-1' };
+  function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function slotIcon(slot) { return { weapon: gIcon('sword'), armor: gIcon('shield'), plus: '+1', minus: '-1' }[slot]; }
   function cdesc(c) { return t('sg_cd_' + (c.name || c)); }
   function weaponName(i) { return P(i).equip.weapon && P(i).equip.weapon.name; }
   function $(r) { return root && root.querySelector('[data-r="' + r + '"]'); }
@@ -65,7 +66,7 @@
       (name === 'tao' && g === 'huatuo' && isRed(c) && S.current !== me);
   }
 
-  function myAsk() { return S && S.ask && S.ask.to === me && S.winner === null ? S.ask : null; }
+  function myAsk() { return !watching && S && S.ask && S.ask.to === me && S.winner === null ? S.ask : null; }
 
   // Which hand/equip cards may be selected for the current question
   function cardEnabled(c) {
@@ -88,6 +89,7 @@
 
   function handCard(id) {
     var h = P(me).hand;
+    if (!Array.isArray(h)) return null;
     for (var i = 0; i < h.length; i++) if (h[i].id === id) return h[i];
     return null;
   }
@@ -147,7 +149,7 @@
       if (!c) return;
       cardIndex[c.id] = c;
       var click = clickable ? ' type="button" onclick="window._sgCardInfo(' + c.id + ')"' : '';
-      out += '<' + tag + ' class="eq-' + slot + '"' + click + ' title="' + esc(cname(c) + '：' + cdesc(c)) + '"><i>' + SLOT_ICON[slot] + '</i><em>' + esc(cname(c)) + '</em></' + tag + '>';
+      out += '<' + tag + ' class="eq-' + slot + '"' + click + ' title="' + esc(cname(c) + '：' + cdesc(c)) + '"><i>' + slotIcon(slot) + '</i><em>' + esc(cname(c)) + '</em></' + tag + '>';
     });
     (p.judge || []).forEach(function(c) {
       cardIndex[c.id] = c;
@@ -160,7 +162,7 @@
   function seatHtml(i, x, y, fsMode) {
     var p = P(i), a = S.ask, mine = i === me;
     var cls = 'sg-seat' + (mine ? ' mine' : '') + (!p.alive ? ' dead' : '') + (S.current === i && S.winner === null ? ' turn' : '') +
-      (a && a.to === i && S.winner === null && (!mine || fsMode) ? ' asked' : '') + (selTargets.indexOf(i) >= 0 ? ' picked' : '') + (selectableSeat(i) ? ' pickable' : '') +
+      (a && a.to === i && S.winner === null && (!mine || fsMode || watching) ? ' asked' : '') + (selTargets.indexOf(i) >= 0 ? ' picked' : '') + (selectableSeat(i) ? ' pickable' : '') +
       (selCards.length && myAsk() && myAsk().type === 'play' && !mine && !selectableSeat(i) ? ' off' : '');
     var role = p.role ? '<span class="rl r-' + p.role + '">' + t('sg_role_' + p.role) + '</span>' : '';
     var order = selTargets.indexOf(i) >= 0 ? '<b class="sg-order">' + (selTargets.length > 1 ? (selTargets.indexOf(i) + 1) : t('sg_target')) + '</b>' : '';
@@ -318,9 +320,13 @@
   function prompt() {
     if (S.winner !== null) {
       var key = S.winner === -2 ? 'sg_win_lord' : S.winner === -3 ? 'sg_win_rebel' : 'sg_win_spy';
-      return { hint: '<em>' + t(key) + '</em>', btns: '', mainBtns: '', subBtns: '', rightHint: '' };
+      return { hint: (watching ? esc(t('sg_spectating')) + ' · ' : '') + '<em>' + t(key) + '</em>', btns: '', mainBtns: '', subBtns: '', rightHint: '' };
     }
     var a = S.ask;
+    if (watching) {
+      var waitText = a && S.players[a.to] ? tf('sg_waiting', esc(gname(a.to))) : '';
+      return { hint: esc(t('sg_spectating')) + (waitText ? ' · ' + waitText : ''), btns: '', mainBtns: '', subBtns: '', wait: true, rightHint: '', fsCenter: '', fsMe: '' };
+    }
     if (!a) return { hint: '', btns: '', mainBtns: '', subBtns: '', rightHint: '' };
     if (a.to !== me) {
       var turnHint = S.current >= 0 && S.players[S.current] ? tf('sg_turn_of', esc(gname(S.current))) : '';
@@ -382,8 +388,9 @@
   }
 
   function handHtml() {
-    var p = P(me), a = myAsk();
-    var cards = p.hand.map(function(c) {
+    if (watching) return '';
+    var p = P(me), a = myAsk(), h = Array.isArray(p.hand) ? p.hand : [];
+    var cards = h.map(function(c) {
       var en = cardEnabled(c);
       return cardHtml(c, { id: c.id, click: en ? 'window._sgCard(' + c.id + ')' : null, sel: selCards.indexOf(c.id) >= 0, off: !en && !!a });
     }).join('');
@@ -397,6 +404,7 @@
   }
 
   function skillsHtml() {
+    if (watching) return '';
     var p = P(me);
     return (SKILLS[p.general] || []).map(function(k) {
       return '<button class="sg-skill' + (ACTIVE[p.general] === k ? '' : ' passive') + (openSkill === k ? ' open' : '') + '" onclick="window._sgSkill(\'' + k + '\')">' + esc(t('sg_s_' + k)) + '</button>';
@@ -424,13 +432,13 @@
       var eq = ['weapon', 'armor', 'plus', 'minus'].filter(function(slot) { return q.equip && q.equip[slot]; });
       if (eq.length) {
         body += '<div class="sec">' + t('sg_info_equip') + '</div>';
-        eq.forEach(function(slot) { body += '<p><em>' + SLOT_ICON[slot] + ' ' + esc(cname(q.equip[slot])) + '</em>' + esc(cdesc(q.equip[slot])) + '</p>'; });
+        eq.forEach(function(slot) { body += '<p><em>' + slotIcon(slot) + ' ' + esc(cname(q.equip[slot])) + '</em>' + esc(cdesc(q.equip[slot])) + '</p>'; });
       }
       if (q.judge && q.judge.length) {
         body += '<div class="sec">' + t('sg_info_judge') + '</div>';
         q.judge.forEach(function(c) { body += '<p><em>' + esc(cname(c)) + '</em>' + esc(cdesc(c)) + '</p>'; });
       }
-      return '<div class="sg-pop info" onclick="window._sgInfo(' + openSeat + ')"><b>' + esc(t('sg_g_' + q.general)) + (openSeat === me ? ' <small>' + esc(t('sg_you')) + '</small>' : '') + '</b>' + body + '</div>';
+      return '<div class="sg-pop info" onclick="window._sgInfo(' + openSeat + ')"><b>' + esc(t('sg_g_' + q.general)) + (openSeat === me && !watching ? ' <small>' + esc(t('sg_you')) + '</small>' : '') + '</b>' + body + '</div>';
     }
     if (openSkill) return '<div class="sg-pop" onclick="window._sgSkill(\'\')"><b>' + esc(t('sg_s_' + openSkill)) + '</b>' + esc(t('sg_sd_' + openSkill)) + '</div>';
     if (showLog && !fsMode) {
@@ -485,9 +493,17 @@
       '<button class="sg-chip btn" onclick="window._sgLog()">' + t('sg_log_title') + '</button>';
     $('meEq').innerHTML = fs ? equipHtml(P(me), true) : '';
     $('me').innerHTML = seatHtml(me, undefined, undefined, fs);
-    $('skills').innerHTML = skillsHtml();
-    $('rightHint').innerHTML = fs ? (pr.rightHint || '') : '';
-    $('btns').innerHTML = fs ? (pr.fsMe || '') : pr.btns;
+    $('skills').innerHTML = watching ? '' : skillsHtml();
+    $('rightHint').innerHTML = watching ? '' : (fs ? (pr.rightHint || '') : '');
+    $('btns').innerHTML = watching ? '' : (fs ? (pr.fsMe || '') : pr.btns);
+    if (fs) {
+      var dashEl = root.querySelector('.sg-dash'), meWrap = root.querySelector('.sg-me'), meBox = $('me');
+      if (dashEl) {
+        var mh = meWrap ? meWrap.offsetHeight : (meBox ? meBox.offsetHeight : 0);
+        if (mh) dashEl.style.setProperty('--meh', Math.max(mh, 60) + 'px');
+        if (meWrap && meWrap.offsetWidth) dashEl.style.setProperty('--mew', meWrap.offsetWidth + 'px');
+      }
+    }
     var hh = handHtml();
     if (hh !== lastHandHtml) { $('hand').innerHTML = hh; lastHandHtml = hh; }
     fitHand();
@@ -499,8 +515,6 @@
       seatsEl.innerHTML = others.map(function(i) { return seatHtml(i, undefined, undefined, true); }).join('');
       root.firstChild.classList.remove('cramped');
       $('center').innerHTML = centerHtml(true, pr);
-      var dashEl = root.querySelector('.sg-dash'), meBox = $('me');
-      if (dashEl && meBox) dashEl.style.setProperty('--meh', Math.max(meBox.offsetHeight, 60) + 'px');
       placeCenterFs();
     } else {
       var pos = positions(others.length, portrait, short || cramped);
@@ -707,7 +721,7 @@
       winner: S.winner,
       logSig: log.length ? JSON.stringify(log[log.length - 1]) : null,
       logLen: log.length,
-      handIds: P(me).hand.map(function(c) { return c.id; }),
+      handIds: !watching && Array.isArray(P(me).hand) ? P(me).hand.map(function(c) { return c.id; }) : [],
       settleHeadKey: settleKeyOf(st),
       settleHtml: pz ? pz.outerHTML : '',
     };
@@ -756,7 +770,7 @@
         if (+it.dataset.k < fresh || !it.animate) return;
         var pid = +it.dataset.p;
         var srcEl = seatEl(pid);
-        var from = (pid === me && lastPlayRect) ? lastPlayRect : (srcEl && srcEl.getBoundingClientRect());
+        var from = (!watching && pid === me && lastPlayRect) ? lastPlayRect : (srcEl && srcEl.getBoundingClientRect());
         if (!from) return;
         if (reduced) {
           it.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: EASE_OUT, fill: 'backwards' });
@@ -828,7 +842,7 @@
     });
 
     // 4) Draw cards: slide from deck to hand with 50 ms stagger (first 8 staggered)
-    var drawnIds = P(me).hand.map(function(c) { return c.id; }).filter(function(id) { return prev.handIds.indexOf(id) < 0; });
+    var drawnIds = watching || !Array.isArray(P(me).hand) ? [] : P(me).hand.map(function(c) { return c.id; }).filter(function(id) { return prev.handIds.indexOf(id) < 0; });
     if (drawnIds.length) {
       var deckEl = root.querySelector('[data-r="deck"]') || $('center');
       var deckRect = deckEl && deckEl.getBoundingClientRect();
@@ -855,10 +869,10 @@
     // 5) Win event card
     if (prev.winner === null && S.winner !== null) {
       var wkey = S.winner === -2 ? 'sg_win_lord' : S.winner === -3 ? 'sg_win_rebel' : 'sg_win_spy';
-      var iWon = Array.isArray(S.winners) && S.winners.indexOf(me) >= 0;
+      var iWon = !watching && Array.isArray(S.winners) && S.winners.indexOf(me) >= 0;
       eventQueue.push({
-        tone: iWon ? 'win' : 'lose',
-        badge: iWon ? t('sg_event_victory') : t('sg_event_defeat'),
+        tone: watching ? 'win' : (iWon ? 'win' : 'lose'),
+        badge: watching ? t('sg_spectating') : t(iWon ? 'sg_event_victory' : 'sg_event_defeat'),
         title: t(wkey),
         sub: t('sg_tap_dismiss'),
       });
@@ -868,11 +882,17 @@
     prev = snapshot();
   }
 
+  function askLeftMs(state) {
+    if (!state || state.winner !== null || !state.ask) return 0;
+    if (window.ServerClock) return window.ServerClock.msLeft(state);
+    return state.ask.deadline ? Math.max(0, state.ask.deadline - Date.now()) : 0;
+  }
+
   function tick() {
     if (!S) return;
-    var left = S.winner === null && S.ask && S.ask.deadline ? Math.max(0, (S.ask.deadline - Date.now()) / 1000) : 0;
+    var left = askLeftMs(S) / 1000;
     var frac = askTotal > 0 ? Math.min(1, left / askTotal) : 0;
-    var urgent = left > 0 && left <= 5 && S.ask.to === me;
+    var urgent = left > 0 && left <= 5 && !watching && S.ask && S.ask.to === me;
     var bar = document.getElementById('sgBar'), sec = document.getElementById('sgSec');
     if (bar && sec) {
       bar.style.width = (frac * 100) + '%';
@@ -895,6 +915,7 @@
     lastPlayRect = originEl ? originEl.getBoundingClientRect() : null;
   }
   window._sgCard = function(id) {
+    if (watching) return;
     var i = selCards.indexOf(id), max = maxSelect();
     if (i >= 0) selCards.splice(i, 1);
     else if (max === 1) selCards = [id];
@@ -903,6 +924,7 @@
     draw();
   };
   window._sgSeat = function(i) {
+    if (watching) return;
     var k = selTargets.indexOf(i);
     if (k >= 0) selTargets.splice(k, 1);
     else { selTargets.push(i); if (selTargets.length > 2) selTargets.shift(); }
@@ -921,8 +943,9 @@
   };
   window._sgSkill = function(k) { openSkill = openSkill === k ? '' : k; openSeat = -1; openCard = null; showLog = false; draw(); };
   window._sgLog = function() { showLog = !showLog; openSkill = ''; openSeat = -1; openCard = null; draw(); };
-  window._sgClear = function() { selCards = []; selTargets = []; draw(); };
+  window._sgClear = function() { if (watching) return; selCards = []; selTargets = []; draw(); };
   window._sgPlay = function(k) {
+    if (watching) return;
     var o = playOptions()[k];
     if (!o) return;
     capturePlayOrigin();
@@ -931,16 +954,17 @@
     else if (o.need > 0) data.targets = selTargets.slice();
     send(data);
   };
-  window._sgEnd = function() { send({ type: 'end' }); };
+  window._sgEnd = function() { if (watching) return; send({ type: 'end' }); };
   window._sgRespond = function() {
+    if (watching) return;
     capturePlayOrigin();
     send(selCards.length === 2 ? { type: 'respond', cardIds: selCards.slice() } : { type: 'respond', cardId: selCards[0] });
   };
-  window._sgPass = function() { send({ type: 'pass' }); };
-  window._sgDiscard = function() { send({ type: 'discard', cardIds: selCards.slice() }); };
-  window._sgPick = function(zone, id) { send({ type: 'pick', zone: zone, cardId: id }); };
-  window._sgWugu = function(id) { send({ type: 'wugu', cardId: id }); };
-  window._sgConfirm = function(yes) { send({ type: 'confirm', yes: yes }); };
+  window._sgPass = function() { if (watching) return; send({ type: 'pass' }); };
+  window._sgDiscard = function() { if (watching) return; send({ type: 'discard', cardIds: selCards.slice() }); };
+  window._sgPick = function(zone, id) { if (watching) return; send({ type: 'pick', zone: zone, cardId: id }); };
+  window._sgWugu = function(id) { if (watching) return; send({ type: 'wugu', cardId: id }); };
+  window._sgConfirm = function(yes) { if (watching) return; send({ type: 'confirm', yes: yes }); };
 
   var CSS = '' +
     '.sg-root{position:relative;container-type:size;container-name:sg;margin:0 auto;border-radius:18px;overflow:hidden;max-width:100%}' +
@@ -1118,7 +1142,7 @@
     /* -------- fullscreen landscape mode (body.gn-fs only) -------- */
     'body.gn-fs .board-wrap:has(.sg-root){padding:0;width:100%;height:100%;max-width:none;align-items:stretch}' +
     'body.gn-fs #boardArea:has(.sg-root){width:100%;height:100%;max-width:none}' +
-    'body.gn-fs .sg-root{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0;margin:0}' +
+    'body.gn-fs .sg-root{width:100vw;height:100vh;height:100dvh;max-width:100vw;max-height:100vh;max-height:100dvh;border-radius:0;margin:0}' +
     'body.gn-fs .sg{display:block;--mw:clamp(132px,17cqw,190px);--mp:clamp(52px,12cqh,76px);--ch:28cqh;--hz:calc(var(--ch) + 36px);--rw:calc(var(--mw) + 56px)}' +
     /* table: one row of others on top, play area in the middle, hand + my general below */
     'body.gn-fs .sg-table{position:absolute;inset:0;display:flex;flex-direction:column;padding:10px 0 var(--hz)}' +
@@ -1155,6 +1179,7 @@
     'body.gn-fs .sg-fs-sc{display:flex;flex-direction:column;align-items:center;gap:4px;max-width:100%;transform-origin:50% 50%}' +
     'body.gn-fs .sg-fs-played{display:flex;flex-direction:column;align-items:center;gap:3px}' +
     'body.gn-fs .sg-fs-act{flex:none;display:flex;flex-direction:column;align-items:center;gap:6px}' +
+    '@media (orientation:portrait){body.gn-fs .sg-fs-act{width:max-content;max-width:calc(100cqw - 24px)}}' +
     'body.gn-fs .sg-fs-ask{font-size:13px;font-weight:700;color:#fff3d6;background:rgba(20,12,8,.65);border:1px solid rgba(217,180,106,.4);padding:3px 12px;border-radius:12px;text-align:center;max-width:100%}' +
     'body.gn-fs .sg-fs-ask.wait{font-weight:500;color:#cdbb95}' +
     'body.gn-fs .sg-fs-ask em{font-style:normal;color:var(--gold2)}' +
@@ -1174,6 +1199,7 @@
     'body.gn-fs .sg-hand .sg-card:active{transform:translateY(calc(var(--fan-y,0px) - 4px)) scale(.97)}' +
     'body.gn-fs .sg-me{position:absolute;right:8px;bottom:6px;display:grid;grid-template-columns:auto var(--mw);grid-template-areas:". eq" "sk me";gap:4px 6px;align-items:end;min-width:0;max-width:none}' +
     'body.gn-fs .sg-me-eq{grid-area:eq;display:flex;min-height:0;min-width:0;justify-content:flex-end}' +
+    'body.gn-fs .sg-me-eq:empty{display:none}' +
     'body.gn-fs .sg-me-eq .sg-eq{flex-wrap:wrap;justify-content:flex-end;gap:4px;padding:0}' +
     'body.gn-fs .sg-me-eq button{all:unset;position:relative;cursor:pointer;display:inline-flex;align-items:center;gap:3px;font-size:11px;line-height:20px;padding:0 6px;border-radius:5px;background:linear-gradient(#5d4526,#3a2a17);border:1px solid rgba(217,180,106,.55);color:#f6e7c1;white-space:nowrap;transition:transform 120ms cubic-bezier(0.23,1,0.32,1)}' +
     'body.gn-fs .sg-me-eq button i{font-style:normal;font-size:10px;color:var(--gold2)}' +
@@ -1201,6 +1227,7 @@
     'body.gn-fs .sg-log-list li.empty{color:#a8977a;border:0;text-align:center;padding:24px 0}' +
     '@media(pointer:coarse){body.gn-fs .sg-me-eq button::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}}' +
     'body.gn-fs .sg-chip.rd{display:inline-block}' +
+    '@container sg (orientation:portrait){body.gn-fs .sg{--ch:min(28cqh,38cqw)}body.gn-fs .sg-hand{right:calc(max(var(--rw),var(--mew,0px) + 16px))}}' +
     '@media (hover:hover){body.gn-fs .sg-seats .sg-seat.pickable:hover{transform:translateY(-3px)}}' +
     '@container sg (max-height:500px){' +
       'body.gn-fs .sg{--ch:30cqh}' +
@@ -1223,7 +1250,7 @@
       container.innerHTML = '<div class="sg-root" id="sgRoot"></div>';
       host = container;
       root = document.getElementById('sgRoot');
-      S = null; selCards = []; selTargets = []; lastKey = ''; showLog = false; openSkill = ''; openSeat = -1; openCard = null; cardIndex = {};
+      S = null; me = -1; watching = false; selCards = []; selTargets = []; lastKey = ''; showLog = false; openSkill = ''; openSeat = -1; openCard = null; cardIndex = {};
       prev = null; lastHandHtml = ''; lastPlayRect = null; cancelAnimationFrame(rafId); clearEventCards();
       clearInterval(timer);
       timer = setInterval(tick, 250);
@@ -1236,15 +1263,18 @@
     },
     render: function(state, container, playerIndex) {
       S = state;
-      me = playerIndex;
+      watching = !(Number.isInteger(playerIndex) && playerIndex >= 0 && state && state.players && state.players[playerIndex]);
+      me = watching ? 0 : playerIndex;
       if (!S || !S.players || !S.players.length || !S.players[me]) return;
       var key = (S.ask ? S.ask.seq : 'x') + ':' + S.winner;
       if (key !== lastKey) {
         selCards = []; selTargets = []; lastKey = key;
-        askTotal = S.ask && S.ask.deadline ? Math.max(1, (S.ask.deadline - Date.now()) / 1000) : 0;
+        var remMs = askLeftMs(S);
+        askTotal = remMs > 0 ? Math.max(1, remMs / 1000) : 0;
       }
-      var ids = S.players[me].hand.map(function(c) { return c.id; });
-      selCards = selCards.filter(function(id) { return ids.indexOf(id) >= 0 || Object.keys(S.players[me].equip).some(function(s) { return S.players[me].equip[s].id === id; }); });
+      var myHand = S.players[me].hand;
+      var ids = watching || !Array.isArray(myHand) ? [] : myHand.map(function(c) { return c.id; });
+      selCards = watching ? [] : selCards.filter(function(id) { return ids.indexOf(id) >= 0 || (S.players[me].equip && Object.keys(S.players[me].equip).some(function(s) { return S.players[me].equip[s] && S.players[me].equip[s].id === id; })); });
       if (!root.style.height) { fit(); return; }
       draw();
     },

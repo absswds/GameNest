@@ -8,7 +8,7 @@ for (const file of fs.readdirSync(path.join(__dirname, '..', 'games'))) {
   if (mod.name) games.push(mod.name);
 }
 const tutorials = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'tutorials.js'), 'utf8');
-const keys = [...tutorials.matchAll(/^    (?:'([^']+)'|([a-z0-9-]+)): \{/gm)].map(match => match[1] || match[2]);
+const keys = [...tutorials.matchAll(/^    (?:'([^']+)'|([a-z0-9-]+)): \{|^  TUTORIALS_ZH\.([a-z0-9]+) = \{/gm)].map(match => match[1] || match[2] || match[3]);
 const missing = games.filter(game => !keys.includes(game));
 const orphaned = keys.filter(key => !games.includes(key));
 const drawguessStart = tutorials.indexOf('    drawguess: {');

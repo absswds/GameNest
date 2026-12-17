@@ -3,6 +3,7 @@ window.Renderers = window.Renderers || {};
 window.Renderers['quizrace'] = (() => {
   const OPTION_LABELS = ['A', 'B', 'C', 'D'];
   const TILE_COLORS = ['#e5484d', '#3b82f6', '#f5a524', '#22a06b'];
+  const gi = (name) => (window.GameIcons ? window.GameIcons.svg(name) : '');
   const FALLBACK_AVATARS = ['😊', '🦊', '🐼', '🐯', '🐸', '🐵', '🦄', '🐙'];
 
   // Inline SVG shape icons (A = circle, B = diamond, C = triangle, D = square)
@@ -24,6 +25,7 @@ window.Renderers['quizrace'] = (() => {
 
   let lastQuestionKey = null;
   let lastPhase = null;
+  let hasRendered = false;
   let prevAnswered = [];
   let prevScores = {};
   let prevRanks = {};
@@ -526,6 +528,13 @@ window.Renderers['quizrace'] = (() => {
         transition: border-color var(--dur-fast, 120ms) ease,
                     background-color var(--dur-fast, 120ms) ease;
       }
+      .qr-bubble-emoji {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+      }
       .qr-answer-bubble.has-answered .qr-bubble-circle {
         border-color: #22a06b;
         background: rgba(34, 160, 107, 0.12);
@@ -1000,6 +1009,15 @@ window.Renderers['quizrace'] = (() => {
           transform: none !important;
         }
       }
+
+      :root[data-theme="dark"] .qr-wrap {
+        --ge-ink: #f1f1f3;
+        --ge-ink-soft: #9da2ac;
+        --ge-paper: #1f2228;
+        --ge-line: rgba(255, 255, 255, 0.12);
+      }
+      :root[data-theme="dark"] .qr-chip-q { background: #3a3f4b; }
+      :root[data-theme="dark"] .qr-podium-avatar { background: #2a2e36; }
     `;
     document.head.appendChild(st);
   }
@@ -1085,6 +1103,11 @@ window.Renderers['quizrace'] = (() => {
       if (name) return String(name);
     }
     return tr('player', currentLang() === 'en' ? 'Player ' : '玩家') + (p + 1);
+  }
+
+  function setAvatar(el, av, cls, who) {
+    if (window.AvatarUI) window.AvatarUI.set(el, av, cls, who);
+    else if (el && el.textContent !== av) el.textContent = av;
   }
 
   function getPlayerAvatar(p) {
@@ -1246,6 +1269,12 @@ window.Renderers['quizrace'] = (() => {
       btn.addEventListener('click', () => {
         if (!currentCtx.canClick || typeof currentCtx.sendMove !== 'function') return;
         currentCtx.canClick = false;
+        if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+          window.GNSfx.play('tap');
+        }
+        if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+          try { window.GNHaptics.play('tick'); } catch (e) {}
+        }
         if (window.Motion && typeof window.Motion.pop === 'function') {
           window.Motion.pop(btn);
         }
@@ -1340,7 +1369,7 @@ window.Renderers['quizrace'] = (() => {
       }
       const avatarEl = document.createElement('div');
       avatarEl.className = 'qr-podium-avatar';
-      avatarEl.textContent = getPlayerAvatar(entry.player);
+      setAvatar(avatarEl, getPlayerAvatar(entry.player), 'fill', { index: entry.player, name: getPlayerLabel(entry.player) });
       col.appendChild(avatarEl);
 
       const nameEl = document.createElement('div');
@@ -1393,7 +1422,7 @@ window.Renderers['quizrace'] = (() => {
       const playerCell = document.createElement('div');
       playerCell.className = 'qr-over-player-cell';
       const avSpan = document.createElement('span');
-      avSpan.textContent = getPlayerAvatar(row.player);
+      setAvatar(avSpan, getPlayerAvatar(row.player), '', { index: row.player, name: getPlayerLabel(row.player) });
       const nmSpan = document.createElement('span');
       nmSpan.className = 'qr-over-player-name';
       nmSpan.textContent = getPlayerLabel(row.player);
@@ -1441,6 +1470,7 @@ window.Renderers['quizrace'] = (() => {
       clearTimer();
       lastQuestionKey = null;
       lastPhase = 'waiting';
+      hasRendered = false;
       prevAnswered = [];
       prevScores = {};
       prevRanks = {};
@@ -1458,9 +1488,13 @@ window.Renderers['quizrace'] = (() => {
     const isOver = state.phase === 'over' || state.winner !== null;
     if (isOver) {
       lastPhase = 'over';
+      hasRendered = true;
       renderGameOver(container, state, playerIndex);
       return;
     }
+
+    const isFirstRender = !hasRendered;
+    hasRendered = true;
 
     const lang = currentLang();
     const qData = (state.question && state.question[lang]) || (state.question && state.question.zh) || { q: '', opts: [] };
@@ -1528,7 +1562,7 @@ window.Renderers['quizrace'] = (() => {
     if (chipStreak) {
       if (myStreak >= 2) {
         chipStreak.hidden = false;
-        chipStreak.textContent = `🔥 ${myStreak} ${tr('qr_streak', lang === 'en' ? 'Streak' : '连对')}`;
+        chipStreak.innerHTML = `${gi('fire')} ${myStreak} ${tr('qr_streak', lang === 'en' ? 'Streak' : '连对')}`;
       } else {
         chipStreak.hidden = true;
       }
@@ -1546,15 +1580,14 @@ window.Renderers['quizrace'] = (() => {
     if (dblRibbon) {
       dblRibbon.hidden = !isDouble;
       if (isDouble) {
-        dblRibbon.textContent = `⚡ ${tr('qr_double_points', lang === 'en' ? 'Double points' : '双倍积分')}`;
+        dblRibbon.innerHTML = `${gi('boltpale')} ${tr('qr_double_points', lang === 'en' ? 'Double points' : '双倍积分')}`;
       }
     }
 
     if (isDouble && !doubleAnnounced && state.phase === 'question') {
       doubleAnnounced = true;
       if (window.Motion && typeof window.Motion.announce === 'function') {
-        window.Motion.announce({
-          title: tr('qr_double_announce', lang === 'en' ? 'Double points!' : '双倍积分！'),
+        window.Motion.announce(tr('qr_double_announce', lang === 'en' ? 'Double points!' : '双倍积分！'), {
           icon: '⚡',
           tone: 'warn',
         });
@@ -1618,7 +1651,7 @@ window.Renderers['quizrace'] = (() => {
 
         if (myStreak >= 3) {
           floatStreakEl.hidden = false;
-          floatStreakEl.textContent = `🔥 ${tr('qr_streak_label', lang === 'en' ? 'streak' : '连对')} ${myStreak}`;
+          floatStreakEl.innerHTML = `${gi('fire')} ${tr('qr_streak_label', lang === 'en' ? 'streak' : '连对')} ${myStreak}`;
         } else {
           floatStreakEl.hidden = true;
         }
@@ -1627,6 +1660,23 @@ window.Renderers['quizrace'] = (() => {
         revealResultEl.hidden = false;
         if ((wasHidden || isNewPhase) && window.Motion && typeof window.Motion.pop === 'function') {
           window.Motion.pop(revealResultEl);
+        }
+        if (!isFirstRender && isNewPhase && !isSpectator && typeof playerIndex === 'number' && playerIndex >= 0) {
+          if (myPts > 0) {
+            if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+              window.GNSfx.play('score', { pitch: myStreak >= 3 ? 1.12 : 1 });
+            }
+            if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+              try { window.GNHaptics.play('card'); } catch (e) {}
+            }
+          } else {
+            if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+              window.GNSfx.play('wrong');
+            }
+            if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+              try { window.GNHaptics.play('invalid'); } catch (e) {}
+            }
+          }
         }
       } else {
         revealResultEl.hidden = true;
@@ -1683,7 +1733,7 @@ window.Renderers['quizrace'] = (() => {
                 tag.title = getPlayerLabel(p);
                 const av = document.createElement('span');
                 av.className = 'qr-picker-avatar';
-                av.textContent = getPlayerAvatar(p);
+                setAvatar(av, getPlayerAvatar(p), '', { index: p, name: getPlayerLabel(p) });
                 const nm = document.createElement('span');
                 nm.className = 'qr-picker-name';
                 nm.textContent = getPlayerLabel(p);
@@ -1735,10 +1785,7 @@ window.Renderers['quizrace'] = (() => {
         const wasAns = !isNewQuestion && Boolean(prevAnswered[p]);
 
         const emojiEl = bubble.querySelector('.qr-bubble-emoji');
-        const avatarTxt = getPlayerAvatar(p);
-        if (emojiEl && emojiEl.textContent !== avatarTxt) {
-          emojiEl.textContent = avatarTxt;
-        }
+        setAvatar(emojiEl, getPlayerAvatar(p), 'fill', { index: p, name: getPlayerLabel(p) });
 
         const nameEl = bubble.querySelector('.qr-bubble-name');
         const nameTxt = getPlayerLabel(p);
@@ -1805,8 +1852,7 @@ window.Renderers['quizrace'] = (() => {
         if (rankEl) rankEl.textContent = String(rankIdx + 1);
 
         const avEl = rowEl.querySelector('.qr-lb-avatar');
-        const avTxt = getPlayerAvatar(p);
-        if (avEl && avEl.textContent !== avTxt) avEl.textContent = avTxt;
+        setAvatar(avEl, getPlayerAvatar(p), '', { index: p, name: getPlayerLabel(p) });
 
         const nmEl = rowEl.querySelector('.qr-lb-name');
         const nmTxt = getPlayerLabel(p);
@@ -1862,13 +1908,29 @@ window.Renderers['quizrace'] = (() => {
     lastPhase = state.phase;
   }
 
-  return { render };
+  function reset() {
+    clearTimer();
+    lastQuestionKey = null;
+    lastPhase = null;
+    hasRendered = false;
+    prevAnswered = [];
+    prevScores = {};
+    prevRanks = {};
+    doubleAnnounced = false;
+  }
+
+  return { render, reset };
 })();
 
 // Register with the shared renderer map (room-client calls render(state, container, playerIndex, winner)).
 window.gameRenderers = window.gameRenderers || new Map();
 window.gameRenderers.set('quizrace', {
-  init: function (container) { container.innerHTML = ''; },
+  init: function (container) {
+    if (window.Renderers && window.Renderers.quizrace && typeof window.Renderers.quizrace.reset === 'function') {
+      window.Renderers.quizrace.reset();
+    }
+    container.innerHTML = '';
+  },
   render: function (state, container, playerIndex) {
     window.Renderers.quizrace.render(container, state, playerIndex, function (move) { window.makeGameMove(move); }, !(playerIndex >= 0));
   },

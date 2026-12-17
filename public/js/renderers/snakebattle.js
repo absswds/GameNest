@@ -10,6 +10,8 @@
   var DEATH_MS = 400;
   var FLOAT_MS = 600;
   var SCORE_ROLL_MS = 600;
+  var SWIPE_STEP_PX = 24;
+  var OPPOSITE_DIRECTION = { up: 'down', down: 'up', left: 'right', right: 'left' };
   var COLORS = ['#ef5350', '#42a5f5', '#66bb6a', '#ffb300', '#ab47bc', '#26a69a'];
   var KEY_TO_DIRECTION = {
     ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
@@ -57,11 +59,57 @@
     return !!(document.body && document.body.classList.contains('gn-fs'));
   }
 
+  // Scores left, board in the middle, pad right: fullscreen, or a phone held sideways
+  function isWide() {
+    return isFullscreen() || (window.innerHeight < 540 && window.innerWidth > window.innerHeight);
+  }
+
+  function swipeToDirection(dx, dy, threshold) {
+    var minDist = threshold == null ? SWIPE_STEP_PX : threshold;
+    if (Math.hypot(dx, dy) < minDist) return null;
+    return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+  }
+
+  function isReverseDirection(direction, heading) {
+    return !!(direction && heading && OPPOSITE_DIRECTION[heading] === direction);
+  }
+
+  function inferSnakeHeading(snake) {
+    if (!snake) return null;
+    if (snake.direction && OPPOSITE_DIRECTION[snake.direction]) return snake.direction;
+    if (snake.body && snake.body.length >= 2) {
+      var dx = snake.body[0].x - snake.body[1].x;
+      var dy = snake.body[0].y - snake.body[1].y;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        if (dx > 0) return 'right';
+        if (dx < 0) return 'left';
+      } else {
+        if (dy > 0) return 'down';
+        if (dy < 0) return 'up';
+      }
+    }
+    return null;
+  }
+
+  function stepSwipe(state, clientX, clientY, threshold) {
+    if (!state) return null;
+    var dx = clientX - state.x;
+    var dy = clientY - state.y;
+    var dir = swipeToDirection(dx, dy, threshold);
+    if (!dir) return null;
+    state.x = clientX;
+    state.y = clientY;
+    if (dir === state.lastDir) return null;
+    return dir;
+  }
+
   function sendDirection(direction) {
     var state = window._sbState;
     var me = state && state.snakes && state.snakes[window._sbPlayerIndex];
-    if (!state || state.winner != null || !me || !me.alive) return;
+    if (!state || state.winner != null || !me || !me.alive) return false;
+    if (isReverseDirection(direction, inferSnakeHeading(me))) return false;
     window.makeGameMove({ direction: direction });
+    return true;
   }
 
   function formatTimeLeft(state) {
@@ -78,12 +126,16 @@
     var state = window._sbState;
     if (!state) return;
 
-    var fs = isFullscreen();
-    lastFsMode = fs;
+    var wide = isWide();
+    lastFsMode = wide;
     var width, height;
+    var shell = document.getElementById('sbShell');
+    if (shell) {
+      shell.classList.toggle('sb-wide', wide);
+      shell.style.width = shell.style.height = '';
+    }
 
-    if (fs) {
-      var shell = document.getElementById('sbShell');
+    if (wide) {
       var leftEl = document.getElementById('sbLeft');
       var rightEl = document.getElementById('sbRight');
       var stage = containerEl.closest('#gameStage');
@@ -94,7 +146,15 @@
       var stagePadBottom = stageCS ? (parseFloat(stageCS.paddingBottom) || 0) : 0;
 
       var shellW = Math.min(window.innerWidth - stagePadX, wrapRect.width > 0 ? wrapRect.width : window.innerWidth - stagePadX);
-      var shellH = Math.max(180, window.innerHeight - Math.max(0, wrapRect.top) - stagePadBottom);
+      // Page position, not screen position: after a rotation the page may still be scrolled
+      var wrapTop = wrapRect.top + (isFullscreen() ? 0 : window.scrollY || 0);
+      var shellH = Math.max(180, window.innerHeight - Math.max(0, wrapTop) - stagePadBottom);
+      if (shell && !isFullscreen()) {
+        shellW = wrap.clientWidth;
+        shellH -= 14;
+        shell.style.width = shellW + 'px';
+        shell.style.height = shellH + 'px';
+      }
       var cs = shell ? getComputedStyle(shell) : null;
       var padX = cs ? ((parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)) : 20;
       var padY = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 16;
@@ -193,7 +253,8 @@
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.roundRect(partX, partY, size, size, radius);
+    if (ctx.roundRect) ctx.roundRect(partX, partY, size, size, radius);
+    else ctx.rect(partX, partY, size, size); // WebView / Chrome before 99
     ctx.fill();
     if (isHead) {
       ctx.strokeStyle = isSelf ? '#fff5bf' : 'rgba(255,255,255,.5)';
@@ -206,7 +267,7 @@
   function drawFrame(now) {
     if (!canvas || !ctx || !targetSnapshot) return;
     var reduced = isReducedMotion();
-    var progress = (previousSnapshot && !reduced) ? Math.min(1, (now - animationStart) / TICK_MS) : 1;
+    var progress = (previousSnapshot && !reduced) ? Math.max(0, Math.min(1, (now - animationStart) / TICK_MS)) : 1;
     var state = interpolatedState(progress);
     var playerIndex = window._sbPlayerIndex;
 
@@ -232,7 +293,7 @@
       var foodScale = 1;
       var foodAlpha = 1;
       if (foodAnim && foodAnim.x === state.food.x && foodAnim.y === state.food.y) {
-        var ft = Math.min(1, (now - foodAnim.start) / FOOD_POP_MS);
+        var ft = Math.max(0, Math.min(1, (now - foodAnim.start) / FOOD_POP_MS));
         if (ft < 1) {
           if (reduced) {
             foodAlpha = ft;
@@ -248,10 +309,7 @@
       ctx.translate((state.food.x + 0.5) * cell, (state.food.y + 0.52) * cell);
       ctx.scale(foodScale, foodScale);
       ctx.globalAlpha = foodAlpha;
-      ctx.font = Math.max(16, cell * 0.82) + 'px system-ui';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('🍎', 0, 0);
+      if (window.GameIcons) window.GameIcons.draw(ctx, 'apple', 0, 0, Math.max(18, cell * 0.95));
       ctx.restore();
     }
 
@@ -390,7 +448,7 @@
     }
     var start = performance.now();
     function step(now) {
-      var t = Math.min(1, (now - start) / SCORE_ROLL_MS);
+      var t = Math.max(0, Math.min(1, (now - start) / SCORE_ROLL_MS));
       var e = easeOut(t);
       el.textContent = String(Math.round(from + (targetScore - from) * e));
       if (t < 1) {
@@ -548,6 +606,7 @@
       '.sb-player i{width:9px;height:9px;border-radius:50%;display:block}' +
       '.sb-player.sb-self{border-color:#c8a45c;box-shadow:0 0 0 2px rgba(200,164,92,.15)}' +
       '.sb-player.sb-out{opacity:.38;text-decoration:line-through}' +
+      ':root[data-theme="dark"] .sb-player{background:var(--surface);border-color:var(--border);color:var(--text)}' +
       '.sb-canvas{display:block;border-radius:18px;box-shadow:0 10px 26px rgba(21,44,34,.23);touch-action:none;background:#18231f}' +
       '.sb-status{min-height:22px;text-align:center;color:#6a6a6a;font-size:14px;font-weight:700}' +
       '.sb-pad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(2,52px);gap:7px;justify-content:center}' +
@@ -559,54 +618,86 @@
       '.sb-pad .sb-right-btn{grid-column:3;grid-row:2}' +
       '@media(max-width:380px){.sb-pad{grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,47px)}.sb-player{font-size:11px;padding:4px 7px}}' +
 
-      // Fullscreen landscape mode (body.gn-fs)
+      // Wide mode: fullscreen, or a phone held sideways
       'body.gn-fs #boardArea{width:100%;height:100%;min-height:0;display:flex;align-items:center;justify-content:center}' +
-      'body.gn-fs .sb-shell{width:100%;height:100%;display:grid;grid-template-columns:clamp(156px,21vw,216px) minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px;box-sizing:border-box;overflow:hidden}' +
-      'body.gn-fs .sb-players,body.gn-fs .sb-status{display:none}' +
-      'body.gn-fs .sb-left{display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:6px;padding-top:58px;min-width:0;min-height:0;overflow:hidden}' +
-      'body.gn-fs .sb-center{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}' +
-      'body.gn-fs .sb-right{display:flex;align-items:center;justify-content:center;align-self:stretch;min-width:0;min-height:0;touch-action:none}' +
-      'body.gn-fs .sb-canvas{border-radius:14px;box-shadow:var(--ge-shadow-lift,0 10px 26px rgba(21,44,34,.28))}' +
-      'body.gn-fs .sb-fs-head{background:var(--ge-paper,#fffdf8);border:1px solid var(--ge-line,rgba(28,27,25,.12));border-radius:12px;padding:6px 9px;box-shadow:var(--ge-shadow-rest,0 2px 6px rgba(0,0,0,.06));display:flex;flex-direction:column;gap:2px;flex-shrink:0}' +
-      'body.gn-fs .sb-fs-timer{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:700;color:var(--ge-ink-soft,#5d5850)}' +
-      'body.gn-fs .sb-fs-timer strong{font-size:14px;font-weight:800;color:var(--ge-ink,#1c1b19);font-variant-numeric:tabular-nums}' +
-      'body.gn-fs .sb-fs-timer.is-urgent strong{color:var(--ge-red,#c0392b)}' +
-      'body.gn-fs .sb-fs-status{font-size:11px;font-weight:700;color:var(--ge-ink,#1c1b19);line-height:1.25}' +
-      'body.gn-fs .sb-board{display:flex;flex-direction:column;gap:5px;min-height:0;overflow-y:auto;scrollbar-width:none}' +
-      'body.gn-fs .sb-board::-webkit-scrollbar{display:none}' +
-      'body.gn-fs .sb-row{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:11px;background:var(--ge-paper,#fffdf8);border:1.5px solid var(--ge-line,rgba(28,27,25,.12));color:var(--ge-ink,#1c1b19);transition:opacity var(--dur,200ms) cubic-bezier(0.23,1,0.32,1);min-width:0}' +
-      'body.gn-fs .sb-row.is-leader{border-color:var(--ge-gold,#b9954f);background:#faf4e4;box-shadow:0 0 0 1px rgba(185,149,79,.3)}' +
-      'body.gn-fs .sb-row.is-self{box-shadow:inset 3px 0 0 var(--ge-ink,#1c1b19)}' +
-      'body.gn-fs .sb-row.is-leader.is-self{box-shadow:inset 3px 0 0 var(--ge-gold,#b9954f),0 0 0 1px rgba(185,149,79,.3)}' +
-      'body.gn-fs .sb-row.is-dead{opacity:.45}' +
-      'body.gn-fs .sb-row.is-dead .sb-row-name{text-decoration:line-through}' +
-      'body.gn-fs .sb-swatch{width:11px;height:11px;border-radius:4px;flex-shrink:0}' +
-      'body.gn-fs .sb-row-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}' +
-      'body.gn-fs .sb-row-top{display:flex;align-items:center;gap:4px;min-width:0}' +
-      'body.gn-fs .sb-row-name{font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      'body.gn-fs .sb-row-you{flex-shrink:0;font-size:9px;font-weight:800;padding:1px 4px;border-radius:999px;background:rgba(28,27,25,.08);color:var(--ge-ink,#1c1b19)}' +
-      'body.gn-fs .sb-row-sub{font-size:10px;font-weight:600;color:var(--ge-ink-soft,#5d5850);line-height:1.15}' +
-      'body.gn-fs .sb-row-metrics{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;font-variant-numeric:tabular-nums}' +
-      'body.gn-fs .sb-score-num{font-size:14px;font-weight:800;color:var(--ge-ink,#1c1b19)}' +
-      'body.gn-fs .sb-len-num{font-size:10px;font-weight:700;color:var(--ge-ink-soft,#5d5850)}' +
-      'body.gn-fs .sb-pad{grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,64px);gap:6px}' +
-      'body.gn-fs .sb-pad button{min-width:64px;min-height:64px;border:1px solid var(--ge-line,rgba(28,27,25,.12));border-radius:16px;background:var(--ge-paper,#fffdf8);color:var(--ge-ink,#1c1b19);font-size:24px;box-shadow:var(--ge-shadow-rest,0 2px 6px rgba(0,0,0,.08));transition:transform var(--dur-fast,120ms) cubic-bezier(0.23,1,0.32,1),background-color var(--dur-fast,120ms) cubic-bezier(0.23,1,0.32,1)}' +
-      'body.gn-fs .sb-pad button:active{transform:scale(.97);background:#efe8d8}' +
-      'body.gn-fs .sb-pad.is-disabled{opacity:.45}' +
-      '@media(max-height:430px){body.gn-fs .sb-left{gap:4px}body.gn-fs .sb-fs-head{padding:4px 7px}body.gn-fs .sb-board{gap:4px}body.gn-fs .sb-row{padding:4px 7px}}' +
-      '@media(min-width:1024px) and (min-height:540px){body.gn-fs .sb-shell{gap:14px;padding:12px 16px}body.gn-fs .sb-pad{grid-template-columns:repeat(3,72px);grid-template-rows:repeat(2,72px);gap:8px}body.gn-fs .sb-pad button{min-width:72px;min-height:72px;font-size:26px}}' +
-      '@media(prefers-reduced-motion:reduce){body.gn-fs .sb-pad button{transition:background-color var(--dur-fast,120ms) linear}body.gn-fs .sb-pad button:active{transform:none}}'
+      '.sb-shell.sb-wide{width:100%;height:100%;display:grid;grid-template-columns:clamp(156px,21vw,216px) minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px;box-sizing:border-box;overflow:hidden}' +
+      '.sb-wide .sb-players,.sb-wide .sb-status{display:none}' +
+      '.sb-wide .sb-left{display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:6px;min-width:0;min-height:0;overflow:hidden}' +
+      'body.gn-fs .sb-left{padding-top:58px}' +
+      '.sb-wide .sb-center{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}' +
+      '.sb-wide .sb-right{display:flex;align-items:center;justify-content:center;align-self:stretch;min-width:0;min-height:0;touch-action:none}' +
+      '.sb-wide .sb-canvas{border-radius:14px;box-shadow:var(--ge-shadow-lift,0 10px 26px rgba(21,44,34,.28))}' +
+      '.sb-wide .sb-fs-head{background:var(--ge-paper,#fffdf8);border:1px solid var(--ge-line,rgba(28,27,25,.12));border-radius:12px;padding:6px 9px;box-shadow:var(--ge-shadow-rest,0 2px 6px rgba(0,0,0,.06));display:flex;flex-direction:column;gap:2px;flex-shrink:0}' +
+      '.sb-wide .sb-fs-timer{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:700;color:var(--ge-ink-soft,#5d5850)}' +
+      '.sb-wide .sb-fs-timer strong{font-size:14px;font-weight:800;color:var(--ge-ink,#1c1b19);font-variant-numeric:tabular-nums}' +
+      '.sb-wide .sb-fs-timer.is-urgent strong{color:var(--ge-red,#c0392b)}' +
+      '.sb-wide .sb-fs-status{font-size:11px;font-weight:700;color:var(--ge-ink,#1c1b19);line-height:1.25}' +
+      '.sb-wide .sb-board{display:flex;flex-direction:column;gap:5px;min-height:0;overflow-y:auto;scrollbar-width:none}' +
+      '.sb-wide .sb-board::-webkit-scrollbar{display:none}' +
+      '.sb-wide .sb-row{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:11px;background:var(--ge-paper,#fffdf8);border:1.5px solid var(--ge-line,rgba(28,27,25,.12));color:var(--ge-ink,#1c1b19);transition:opacity var(--dur,200ms) cubic-bezier(0.23,1,0.32,1);min-width:0}' +
+      '.sb-wide .sb-row.is-leader{border-color:var(--ge-gold,#b9954f);background:#faf4e4;box-shadow:0 0 0 1px rgba(185,149,79,.3)}' +
+      '.sb-wide .sb-row.is-self{box-shadow:inset 3px 0 0 var(--ge-ink,#1c1b19)}' +
+      '.sb-wide .sb-row.is-leader.is-self{box-shadow:inset 3px 0 0 var(--ge-gold,#b9954f),0 0 0 1px rgba(185,149,79,.3)}' +
+      '.sb-wide .sb-row.is-dead{opacity:.45}' +
+      '.sb-wide .sb-row.is-dead .sb-row-name{text-decoration:line-through}' +
+      '.sb-wide .sb-swatch{width:11px;height:11px;border-radius:4px;flex-shrink:0}' +
+      '.sb-wide .sb-row-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}' +
+      '.sb-wide .sb-row-top{display:flex;align-items:center;gap:4px;min-width:0}' +
+      '.sb-wide .sb-row-name{font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.sb-wide .sb-row-you{flex-shrink:0;font-size:9px;font-weight:800;padding:1px 4px;border-radius:999px;background:rgba(28,27,25,.08);color:var(--ge-ink,#1c1b19)}' +
+      '.sb-wide .sb-row-sub{font-size:10px;font-weight:600;color:var(--ge-ink-soft,#5d5850);line-height:1.15}' +
+      '.sb-wide .sb-row-metrics{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;font-variant-numeric:tabular-nums}' +
+      '.sb-wide .sb-score-num{font-size:14px;font-weight:800;color:var(--ge-ink,#1c1b19)}' +
+      '.sb-wide .sb-len-num{font-size:10px;font-weight:700;color:var(--ge-ink-soft,#5d5850)}' +
+      '.sb-wide .sb-pad{grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,64px);gap:6px}' +
+      '.sb-wide .sb-pad button{min-width:64px;min-height:64px;border:1px solid var(--ge-line,rgba(28,27,25,.12));border-radius:16px;background:var(--ge-paper,#fffdf8);color:var(--ge-ink,#1c1b19);font-size:24px;box-shadow:var(--ge-shadow-rest,0 2px 6px rgba(0,0,0,.08));transition:transform var(--dur-fast,120ms) cubic-bezier(0.23,1,0.32,1),background-color var(--dur-fast,120ms) cubic-bezier(0.23,1,0.32,1)}' +
+      '.sb-wide .sb-pad button:active{transform:scale(.97);background:#efe8d8}' +
+      '.sb-wide .sb-pad.is-disabled{opacity:.45}' +
+      '@media(max-height:430px){.sb-wide .sb-left{gap:4px}.sb-wide .sb-fs-head{padding:4px 7px}.sb-wide .sb-board{gap:4px}.sb-wide .sb-row{padding:4px 7px}}' +
+      '@media(min-width:1024px) and (min-height:540px){.sb-shell.sb-wide{gap:14px;padding:12px 16px}.sb-wide .sb-pad{grid-template-columns:repeat(3,72px);grid-template-rows:repeat(2,72px);gap:8px}.sb-wide .sb-pad button{min-width:72px;min-height:72px;font-size:26px}}' +
+      '@media(prefers-reduced-motion:reduce){.sb-wide .sb-pad button{transition:background-color var(--dur-fast,120ms) linear}.sb-wide .sb-pad button:active{transform:none}}'
     );
   }
 
-  function handleSwipeEnd(startPos, endEvent) {
-    if (!startPos) return null;
-    var dx = endEvent.clientX - startPos.x;
-    var dy = endEvent.clientY - startPos.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return null;
-    sendDirection(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
-    return null;
+  function bindSwipeSurface(el, getState, setState, ignoreTargetFn) {
+    if (!el) return;
+    el.addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'mouse' && event.button != null && event.button !== 0) return;
+      if (ignoreTargetFn && ignoreTargetFn(event)) return;
+      if (event.preventDefault) event.preventDefault();
+      try {
+        if (el.setPointerCapture && event.pointerId != null) el.setPointerCapture(event.pointerId);
+      } catch (e) {}
+      setState({ id: event.pointerId, x: event.clientX, y: event.clientY, lastDir: null });
+    });
+    el.addEventListener('pointermove', function (event) {
+      var st = getState();
+      if (!st || (st.id != null && event.pointerId !== st.id)) return;
+      if (event.preventDefault) event.preventDefault();
+      var dir = stepSwipe(st, event.clientX, event.clientY);
+      if (dir && sendDirection(dir)) st.lastDir = dir;
+    });
+    function finish(event) {
+      var st = getState();
+      if (!st || (st.id != null && event.pointerId !== st.id)) return;
+      if (event.type === 'pointerup') {
+        var dir = stepSwipe(st, event.clientX, event.clientY);
+        if (dir) sendDirection(dir);
+      }
+      setState(null);
+    }
+    el.addEventListener('pointerup', finish);
+    el.addEventListener('pointercancel', finish);
+    el.addEventListener('lostpointercapture', finish);
   }
+
+  window._sbControls = {
+    SWIPE_STEP_PX: SWIPE_STEP_PX,
+    swipeToDirection: swipeToDirection,
+    isReverseDirection: isReverseDirection,
+    inferSnakeHeading: inferSnakeHeading,
+    stepSwipe: stepSwipe,
+  };
 
   window.gameRenderers = window.gameRenderers || new Map();
   window.gameRenderers.set('snakebattle', {
@@ -624,6 +715,8 @@
       deathAnims = {};
       scoreboardRows = [];
       prevScores = null;
+      swipeStart = null;
+      padSwipeStart = null;
       if (rafId) cancelAnimationFrame(rafId);
       rafId = null;
 
@@ -650,44 +743,43 @@
       ctx = canvas.getContext('2d');
 
       container.querySelectorAll('[data-direction]').forEach(function (button) {
-        var lastDownAt = 0;
-        button.addEventListener('pointerdown', function () {
+        var lastDownAt = -Infinity;
+        button.addEventListener('pointerdown', function (event) {
+          if (event && event.pointerType === 'mouse' && event.button != null && event.button !== 0) return;
           lastDownAt = performance.now();
+          if (swipeStart) swipeStart.lastDir = null;
+          if (padSwipeStart) padSwipeStart.lastDir = null;
           sendDirection(button.dataset.direction);
         });
         button.addEventListener('click', function () {
           if (performance.now() - lastDownAt < 500) return;
+          if (swipeStart) swipeStart.lastDir = null;
+          if (padSwipeStart) padSwipeStart.lastDir = null;
           sendDirection(button.dataset.direction);
         });
       });
 
-      canvas.addEventListener('pointerdown', function (event) {
-        swipeStart = { x: event.clientX, y: event.clientY };
-      });
-      canvas.addEventListener('pointerup', function (event) {
-        handleSwipeEnd(swipeStart, event);
-        swipeStart = null;
-      });
-      canvas.addEventListener('pointercancel', function () { swipeStart = null; });
+      bindSwipeSurface(
+        canvas,
+        function () { return swipeStart; },
+        function (v) { swipeStart = v; }
+      );
 
       var rightEl = document.getElementById('sbRight');
-      if (rightEl) {
-        rightEl.addEventListener('pointerdown', function (event) {
-          if (event.target && event.target.closest && event.target.closest('button')) return;
-          padSwipeStart = { x: event.clientX, y: event.clientY };
-        });
-        rightEl.addEventListener('pointerup', function (event) {
-          handleSwipeEnd(padSwipeStart, event);
-          padSwipeStart = null;
-        });
-        rightEl.addEventListener('pointercancel', function () { padSwipeStart = null; });
-      }
+      bindSwipeSurface(
+        rightEl,
+        function () { return padSwipeStart; },
+        function (v) { padSwipeStart = v; },
+        function (event) { return !!(event.target && event.target.closest && event.target.closest('button')); }
+      );
 
       if (window._sbKeyHandler) window.removeEventListener('keydown', window._sbKeyHandler);
       window._sbKeyHandler = function (event) {
         var direction = KEY_TO_DIRECTION[event.key];
         if (!direction || !containerEl || !document.body.contains(containerEl)) return;
         event.preventDefault();
+        if (swipeStart) swipeStart.lastDir = null;
+        if (padSwipeStart) padSwipeStart.lastDir = null;
         sendDirection(direction);
       };
       window.addEventListener('keydown', window._sbKeyHandler);
@@ -737,17 +829,35 @@
         nextSnap.snakes.forEach(function (snake, index) {
           var prevSnake = prev.snakes[index];
           if (!prevSnake) return;
-          if (snake.score > prevSnake.score && snake.body && snake.body.length > 0) {
-            var gain = snake.score - prevSnake.score;
-            floatingTexts.push({
-              text: '+' + gain,
-              gx: snake.body[0].x + 0.5,
-              gy: snake.body[0].y + 0.35,
-              color: COLORS[index % COLORS.length],
-              start: now,
-            });
+          if (snake.score > prevSnake.score) {
+            if (index === playerIndex) {
+              if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('pop');
+              if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+                try { window.GNHaptics.play('tick'); } catch (e) {}
+              }
+            } else if (!(playerIndex >= 0)) {
+              if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('pop', { volume: 0.45 });
+            }
+            if (snake.body && snake.body.length > 0) {
+              var gain = snake.score - prevSnake.score;
+              floatingTexts.push({
+                text: '+' + gain,
+                gx: snake.body[0].x + 0.5,
+                gy: snake.body[0].y + 0.35,
+                color: COLORS[index % COLORS.length],
+                start: now,
+              });
+            }
           }
           if (prevSnake.alive && !snake.alive && !deathAnims[index]) {
+            if (index === playerIndex) {
+              if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('lose');
+              if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+                try { window.GNHaptics.play('lose'); } catch (e) {}
+              }
+            } else {
+              if (window.GNSfx && typeof window.GNSfx.play === 'function') window.GNSfx.play('hit', { volume: 0.6 });
+            }
             deathAnims[index] = {
               start: now,
               done: false,
@@ -764,7 +874,7 @@
 
       updateInfo(state, playerIndex, isFirstRender || isReset);
 
-      if (!canvas.style.width || lastFsMode !== isFullscreen()) {
+      if (!canvas.style.width || lastFsMode !== isWide()) {
         resize();
         if (hasActiveAnimations(now)) rafId = requestAnimationFrame(drawAnimationFrame);
       } else {

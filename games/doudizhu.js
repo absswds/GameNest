@@ -80,7 +80,9 @@ exports.createState = function() {
     lastPlay: null,
     passStreak: 0,
     passed: [false, false, false],
-    winner: null,
+    seenCards: [],
+    winner: null,  // one round: -2 landlord / -3 farmers; several rounds: first seat of winners
+    winners: null, // several rounds: every seat on the highest cumulativeScore
     multiplier: 1,
     // 叫抢 fields
     callPhase: 'call',
@@ -138,7 +140,9 @@ function resetRoundState(state) {
   state.lastPlay = null;
   state.passStreak = 0;
   state.passed = [false, false, false];
+  state.seenCards = [];
   state.winner = null;
+  state.winners = null;
   state.roundWinner = null;
   state.multiplier = 1;
   state.calledPlayers = [];
@@ -216,13 +220,18 @@ function detectType(cards) {
     return { type: 'consecutive_pairs', rank: groups[2][0], length: n/2 };
   if (n >= 6 && n % 3 === 0 && groups[3].length === n/3 && isConsecutive(groups[3], n/3) && groups[3][n/3-1] < 12)
     return { type: 'plane', rank: groups[3][0], length: n/3 };
-  if (groups[3].length >= 2 && isConsecutive(groups[3], groups[3].length) && groups[3][groups[3].length-1] < 12) {
-    var triCount = groups[3].length;
-    var remaining = n - triCount * 3;
-    if (remaining === triCount) return { type: 'plane_wings_1', rank: groups[3][0], length: triCount };
-    if (remaining === triCount * 2 && groups[2].length === triCount && n === triCount * 5)
-      return { type: 'plane_wings_2', rank: groups[3][0], length: triCount };
+  // Plane + singles: the wings may themselves be a triple (333444555 + 777), so look for the
+  // highest run of n/4 triples instead of requiring every triple to be part of the body.
+  if (n >= 8 && n % 4 === 0) {
+    var body = n / 4;
+    for (var b = groups[3].length - body; b >= 0; b--) {
+      var run = groups[3].slice(b, b + body);
+      if (isConsecutive(run, body) && run[body - 1] < 12) return { type: 'plane_wings_1', rank: run[0], length: body };
+    }
   }
+  var triCount = groups[3].length;
+  if (triCount >= 2 && n === triCount * 5 && groups[2].length === triCount && isConsecutive(groups[3], triCount) && groups[3][triCount - 1] < 12)
+    return { type: 'plane_wings_2', rank: groups[3][0], length: triCount };
   if (groups[4].length === 1 && n === 6) return { type: 'four_two', rank: groups[4][0] };
   if (groups[4].length === 1 && n === 8 && groups[2].length === 2) return { type: 'four_two_pairs', rank: groups[4][0] };
   return null;
@@ -441,6 +450,8 @@ exports.handleMove = function(data, state, playerIndex) {
     state.lastPlay = { player: playerIndex, cards: played, play: playType };
     state.passStreak = 0;
     state.passed = [false, false, false];
+    if (!Array.isArray(state.seenCards)) state.seenCards = [];
+    for (var sc = 0; sc < played.length; sc++) state.seenCards.push(played[sc].id);
 
     // Bomb/rocket multiplier
     if (playType.type === 'bomb' || playType.type === 'rocket') state.gameMultiplier *= 2;
@@ -454,8 +465,15 @@ exports.handleMove = function(data, state, playerIndex) {
       // state.winner is only set when the whole match is over; otherwise the
       // game goes on through roundEnd / continue_vote (handleMove refuses moves once winner is set).
       if (state.totalRounds <= 1 || state.currentRound >= state.totalRounds) {
-        state.winner = state.roundWinner;
-        if (state.totalRounds > 1) state.phase = 'over';
+        if (state.totalRounds > 1) {
+          // A match goes to the highest total, not to whoever won the last round; ties share it
+          var top = Math.max.apply(null, state.cumulativeScore);
+          state.winners = state.cumulativeScore.map(function(v, i) { return v === top ? i : -1; }).filter(function(i) { return i >= 0; });
+          state.winner = state.winners[0];
+          state.phase = 'over';
+        } else {
+          state.winner = state.roundWinner;
+        }
       } else {
         // currentRound stays the round just finished; startNewBiddingRound advances it
         // Check continue vote: if NEXT round will be the last

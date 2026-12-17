@@ -44,6 +44,27 @@ exports.initGame = (state, playerCount) => {
   state.winner = null;
 };
 
+function eliminate(state, playerIndex) {
+  state.eliminated[playerIndex] = true;
+  const alive = state.eliminated.filter(e => !e).length;
+  if (alive === 0 || state._playerCount === 1) {
+    let best = 0;
+    for (let i = 1; i < state._playerCount; i++) {
+      if (state.scores[i] > state.scores[best]) best = i;
+    }
+    state.winner = best;
+    state.phase = 'gameover';
+  } else if (alive === 1 && state._playerCount > 1) {
+    state.winner = state.eliminated.indexOf(false);
+    state.phase = 'gameover';
+  }
+}
+
+// A player left for good: their box counts as full, or the others would wait for it forever.
+exports.onPlayerLeft = (state, playerIndex) => {
+  if (state.phase === 'playing' && !state.eliminated[playerIndex]) eliminate(state, playerIndex);
+};
+
 exports.handleMove = (data, state, playerIndex) => {
   if (state.phase !== 'playing') return 'g_game_over';
   if (state.eliminated[playerIndex]) return 'sk_you_are_out';
@@ -70,19 +91,7 @@ exports.handleMove = (data, state, playerIndex) => {
 
   if (data.type === 'gameover') {
     // Client reports box overflow
-    state.eliminated[playerIndex] = true;
-    const alive = state.eliminated.filter(e => !e).length;
-    if (alive === 0 || state._playerCount === 1) {
-      let best = 0;
-      for (let i = 1; i < state._playerCount; i++) {
-        if (state.scores[i] > state.scores[best]) best = i;
-      }
-      state.winner = best;
-      state.phase = 'gameover';
-    } else if (alive === 1 && state._playerCount > 1) {
-      state.winner = state.eliminated.indexOf(false);
-      state.phase = 'gameover';
-    }
+    eliminate(state, playerIndex);
     return null;
   }
 

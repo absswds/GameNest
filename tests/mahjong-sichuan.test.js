@@ -458,7 +458,7 @@ test('rain: 暗杠 (self-kong) scores from all non-winners', () => {
   const s = game.createState();
   s._options = { mahjongMode: 'sichuan', mj_rain: true };
   game.initGame(s, 4);
-  dealAllVoid(s, ['wan', 'tong', 'tiao', 'wan']);
+  dealAllVoid(s, ['tiao', 'tong', 'tiao', 'wan']); // void-suit tiles cannot be konged
   // Player 0 has 4x wan:1 and draws, then self-kongs
   s.hands[0] = [
     t('wan', 1, 8001), t('wan', 1, 8002), t('wan', 1, 8003), t('wan', 1, 8004),

@@ -1,301 +1,214 @@
-// Connect Four renderer — Canvas with gravity drop animation
+// Connect Four renderer — a standing board with punched holes, discs fall behind its front
 (function() {
   window.gameRenderers = window.gameRenderers || new Map();
   var ROWS = 6, COLS = 7;
+  var LANE = 0.98;   // room above the board for the disc you are about to drop, in cells
+  var FRAME = 0.16;  // board frame around the holes, in cells
+  var FEET = 0.2;
 
-  var canvas, ctx, W, margin, cs;
-
-  // Hover column for preview
+  var canvas, ctx, W, H, cs, ox, oy; // ox/oy = top-left corner of the hole grid
   var hoverCol = -1;
-
-  // Animation state machine
-  var animState = {
-    running: false,
-    rafId: null,
-    type: 'none',       // 'none' | 'drop'
-    startTime: 0,
-    // Drop animation
-    dropCol: -1,
-    dropRow: -1,         // target row
-    dropSide: 0,         // which player
-    dropStartY: 0,       // start Y (above board)
-    dropEndY: 0,         // target Y
-    dropProgress: 0,
-  };
-
-  // Snapshot of previous board for detecting opponent moves
+  var drop = null;      // { row, col, side, start, fall, total }
+  var rafId = null;
   var prevBoard = null;
-  var prevLastMove = null;
-
-  // Winning cells for highlight
+  var lastKey = '';     // last move already shown ("row,col"), so a move is never animated twice
+  var mine = null;      // own disc drawn before the server has confirmed it
   var winCells = null;
 
-  // ---- Drawing helpers ----
+  function cellX(c) { return ox + (c + 0.5) * cs; }
+  function cellY(r) { return oy + (r + 0.5) * cs; }
+  function laneY() { return oy - (FRAME + LANE / 2) * cs; }
+  function myIndex() { return parseInt(sessionStorage.getItem('playerIndex')); }
 
-  function drawPiece(x, y, side, radius, alpha) {
-    var r = radius || cs * 0.40;
-    var a = alpha || 1.0;
+  function landingRow(board, col) {
+    for (var r = ROWS - 1; r >= 0; r--) if (board[r][col] === null) return r;
+    return -1;
+  }
 
-    ctx.globalAlpha = a;
+  // ---- Drawing ----
 
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.18)';
-    ctx.beginPath();
-    ctx.arc(x + 1.5, y + 2.5, r, 0, Math.PI * 2);
-    ctx.fill();
+  function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); }
 
-    // Piece body
-    var grad = ctx.createRadialGradient(x - r * 0.25, y - r * 0.3, r * 0.1, x, y, r);
+  // Yellow discs carry a star, red ones a ring, so the sides differ by more than colour.
+  function drawDisc(x, y, side, alpha) {
+    var r = cs * 0.45;
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    var g = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
+    g.addColorStop(0, side === 0 ? '#ffe478' : '#ff8072');
+    g.addColorStop(1, side === 0 ? '#f0ae1c' : '#cf3030');
+    ctx.fillStyle = g;
+    circle(x, y, r); ctx.fill();
+    ctx.strokeStyle = side === 0 ? '#c98a0c' : '#9c1f22';
+    ctx.lineWidth = Math.max(1.5, cs * 0.035);
+    circle(x, y, r * 0.74); ctx.stroke();
+    ctx.fillStyle = side === 0 ? 'rgba(176, 116, 4, 0.62)' : 'rgba(128, 18, 22, 0.5)';
     if (side === 0) {
-      // Yellow
-      grad.addColorStop(0, '#fff44f');
-      grad.addColorStop(0.6, '#ffd700');
-      grad.addColorStop(1, '#e6b800');
+      ctx.beginPath();
+      for (var i = 0; i < 10; i++) {
+        var a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.18 : r * 0.42;
+        if (i) ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a));
+        else ctx.moveTo(x + rr * Math.cos(a), y + rr * Math.sin(a));
+      }
+      ctx.closePath(); ctx.fill();
     } else {
-      // Red
-      grad.addColorStop(0, '#ff6b6b');
-      grad.addColorStop(0.6, '#e63946');
-      grad.addColorStop(1, '#c0392b');
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = r * 0.17;
+      circle(x, y, r * 0.32); ctx.stroke();
     }
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 
-    // Border
-    ctx.strokeStyle = side === 0 ? '#b8960a' : '#922b21';
+  function roundRect(x, y, w, h, r) {
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawFront(bx, by, bw, bh) {
+    // One path with the holes cut out
+    var g = ctx.createLinearGradient(0, by, 0, by + bh);
+    g.addColorStop(0, '#3f83dc');
+    g.addColorStop(1, '#1f57ab');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    roundRect(bx, by, bw, bh, cs * 0.3);
+    var r, c, hr = cs * 0.4;
+    for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+      ctx.moveTo(cellX(c) + hr, cellY(r));
+      ctx.arc(cellX(c), cellY(r), hr, 0, Math.PI * 2);
+    }
+    ctx.fill('evenodd');
+    // Rims: dark where the edge turns away from the light, bright where it catches it
+    ctx.lineWidth = Math.max(1.5, cs * 0.05);
+    for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+      ctx.strokeStyle = 'rgba(8, 32, 78, 0.55)';
+      ctx.beginPath(); ctx.arc(cellX(c), cellY(r), hr, Math.PI * 0.95, Math.PI * 1.85); ctx.stroke();
+      ctx.strokeStyle = 'rgba(176, 212, 255, 0.55)';
+      ctx.beginPath(); ctx.arc(cellX(c), cellY(r), hr, -Math.PI * 0.05, Math.PI * 0.85); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.globalAlpha = 1.0;
+    ctx.beginPath(); roundRect(bx + 1, by + 1, bw - 2, bh - 2, cs * 0.28); ctx.stroke();
   }
-
-  function drawWinHighlight(x, y, r) {
-    ctx.strokeStyle = '#ffd700';
-    ctx.lineWidth = 4;
-    ctx.shadowColor = 'rgba(255,215,0,0.6)';
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(x, y, r + 3, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-  }
-
-  // ---- Animation loop ----
-
-  function startAnimLoop() {
-    if (animState.running) return;
-    animState.running = true;
-    animState.startTime = performance.now();
-    animTick();
-  }
-
-  function stopAnimLoop() {
-    animState.running = false;
-    animState.type = 'none';
-    if (animState.rafId) {
-      cancelAnimationFrame(animState.rafId);
-      animState.rafId = null;
-    }
-  }
-
-  function animTick(now) {
-    if (!animState.running) return;
-    now = now || performance.now();
-    var elapsed = now - animState.startTime;
-
-    if (animState.type === 'drop') {
-      var duration = 400;
-      var t = Math.min(elapsed / duration, 1.0);
-      // Ease-in cubic for gravity feel
-      t = t * t * t;
-      animState.dropProgress = t;
-      if (t >= 1.0) {
-        animState.dropProgress = 1.0;
-        animState.type = 'none';
-        animState.running = false;
-      }
-    }
-
-    drawFrame(now);
-
-    if (animState.running) {
-      animState.rafId = requestAnimationFrame(animTick);
-    } else {
-      animState.rafId = null;
-    }
-  }
-
-  // ---- Board diff for opponent move detection ----
-
-  function detectMove(prev, curr, prevLM, currLM) {
-    if (!prevLM || !currLM) return null;
-    if (prevLM.row === currLM.row && prevLM.col === currLM.col) return null;
-    // Use lastMove from state to detect opponent's drop
-    return { col: currLM.col, row: currLM.row, side: curr[currLM.row][currLM.col] };
-  }
-
-  function cloneBoard(board) {
-    return board.map(function(row) { return row.slice(); });
-  }
-
-  // ---- Find winning cells ----
-
-  function findWinCells(board, side) {
-    var dirs = [[0,1],[1,0],[1,1],[1,-1]];
-    for (var r = 0; r < ROWS; r++) {
-      for (var c = 0; c < COLS; c++) {
-        if (board[r][c] !== side) continue;
-        for (var d = 0; d < dirs.length; d++) {
-          var dr = dirs[d][0], dc = dirs[d][1];
-          var cells = [{row:r, col:c}];
-          for (var i = 1; i < 4; i++) {
-            var nr = r + dr * i, nc = c + dc * i;
-            if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && board[nr][nc] === side) {
-              cells.push({row:nr, col:nc});
-            } else break;
-          }
-          if (cells.length >= 4) return cells.slice(0, 4);
-        }
-      }
-    }
-    return null;
-  }
-
-  // ---- Main draw ----
 
   function drawFrame(now) {
     var state = window._c4State;
     if (!state || !state.board) return;
+    var board = state.board;
+    ctx.clearRect(0, 0, W, H);
 
-    var dpr = window.devicePixelRatio || 1;
-    ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    var bx = ox - FRAME * cs, by = oy - FRAME * cs;
+    var bw = (COLS + 2 * FRAME) * cs, bh = (ROWS + 2 * FRAME) * cs;
+    var pi = myIndex();
+    var myTurn = state.winner == null && state.currentPlayer === pi && !mine;
+    var target = myTurn && hoverCol >= 0 ? landingRow(board, hoverCol) : -1;
+    var r, c;
 
-    // Board background
-    var pad = cs * 0.12;
-    var boardW = cs * COLS + pad * 2;
-    var boardH = cs * ROWS + pad * 2;
-    var bgX = margin - cs * 0.5 - pad;
-    var bgY = margin - cs * 0.5 - pad;
-
-    // Blue board background with rounded corners
-    ctx.fillStyle = '#1565c0';
-    ctx.beginPath();
-    rrect(ctx, bgX, bgY, boardW, boardH, 12);
-    ctx.fill();
-
-    // Inner shadow
-    ctx.fillStyle = '#0d47a1';
-    ctx.beginPath();
-    rrect(ctx, bgX + 4, bgY + 4, boardW - 8, boardH - 8, 8);
-    ctx.fill();
-
-    // Draw cells (dark holes)
-    for (var r = 0; r < ROWS; r++) {
-      for (var c = 0; c < COLS; c++) {
-        var cx = margin + c * cs;
-        var cy = margin + r * cs;
-        var cellR = cs * 0.42;
-
-        // Cell hole
-        ctx.fillStyle = '#0a3d7a';
-        ctx.beginPath();
-        ctx.arc(cx, cy, cellR, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Inner shadow for depth
-        var holeGrad = ctx.createRadialGradient(cx - cellR * 0.2, cy - cellR * 0.2, 0, cx, cy, cellR);
-        holeGrad.addColorStop(0, 'rgba(0,0,0,0.15)');
-        holeGrad.addColorStop(1, 'rgba(0,0,0,0.05)');
-        ctx.fillStyle = holeGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, cellR, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // Feet and the dark space behind the holes
+    ctx.fillStyle = '#17417f';
+    ctx.beginPath(); roundRect(bx + cs * 0.25, by + bh - cs * 0.3, cs * 1.1, cs * 0.3 + FEET * cs, cs * 0.12); ctx.fill();
+    ctx.beginPath(); roundRect(bx + bw - cs * 1.35, by + bh - cs * 0.3, cs * 1.1, cs * 0.3 + FEET * cs, cs * 0.12); ctx.fill();
+    ctx.fillStyle = '#102f5e';
+    ctx.beginPath(); roundRect(bx + 2, by + 2, bw - 4, bh - 4, cs * 0.28); ctx.fill();
+    if (target >= 0) {
+      ctx.fillStyle = 'rgba(150, 195, 255, 0.28)';
+      ctx.fillRect(cellX(hoverCol) - cs / 2, oy, cs, (target + 1) * cs);
     }
 
-    // Hover preview
-    if (hoverCol >= 0 && hoverCol < COLS && state.winner === null) {
-      var pi = parseInt(sessionStorage.getItem('playerIndex'));
-      if (state.currentPlayer === pi && state.board[0][hoverCol] === null) {
-        var hx = margin + hoverCol * cs;
-        var hy = margin - cs * 0.5;
-        drawPiece(hx, hy, pi, cs * 0.35, 0.35);
-      }
+    // Discs sit behind the front
+    for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+      if (board[r][c] === null || (drop && drop.row === r && drop.col === c)) continue;
+      drawDisc(cellX(c), cellY(r), board[r][c], winCells && !isWinCell(r, c) ? 0.5 : 1);
     }
-
-    // Pieces (skip animated piece)
-    for (var r = 0; r < ROWS; r++) {
-      for (var c = 0; c < COLS; c++) {
-        var side = state.board[r][c];
-        if (side === null) continue;
-
-        // Skip piece being animated
-        if (animState.type === 'drop' && r === animState.dropRow && c === animState.dropCol) continue;
-
-        var px = margin + c * cs;
-        var py = margin + r * cs;
-        drawPiece(px, py, side, cs * 0.40, 1.0);
-      }
+    if (mine && !drop && board[mine.row][mine.col] === null) drawDisc(cellX(mine.col), cellY(mine.row), mine.side);
+    if (target >= 0) {
+      drawDisc(cellX(hoverCol), cellY(target), pi, 0.32);
+      drawDisc(cellX(hoverCol), laneY(), pi);
     }
+    if (drop) drawDisc(cellX(drop.col), dropY(now), drop.side);
 
-    // Drop animation overlay
-    if (animState.type === 'drop') {
-      var dx = margin + animState.dropCol * cs;
-      var startY = animState.dropStartY;
-      var endY = animState.dropEndY;
-      var progress = animState.dropProgress;
-      var currentY = startY + (endY - startY) * progress;
+    drawFront(bx, by, bw, bh);
 
-      // Draw the dropping piece with slight scale pulse
-      var pulse = 1.0 + 0.03 * Math.sin(progress * Math.PI);
-      drawPiece(dx, currentY, animState.dropSide, cs * 0.40 * pulse, 1.0);
+    // Last disc gets a pale ring, the winning ones a thick ring
+    var lm = state.lastMove;
+    if (lm && !winCells && !drop) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = Math.max(2, cs * 0.055);
+      circle(cellX(lm.col), cellY(lm.row), cs * 0.4); ctx.stroke();
     }
-
-    // Win highlight
-    if (winCells) {
-      var cellR = cs * 0.40;
-      for (var i = 0; i < winCells.length; i++) {
-        var wx = margin + winCells[i].col * cs;
-        var wy = margin + winCells[i].row * cs;
-        drawWinHighlight(wx, wy, cellR);
-      }
-    }
-
-    // Status bar
-    var sy = margin + cs * (ROWS + 0.8);
-    var pi = parseInt(sessionStorage.getItem('playerIndex'));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    if (state.winner == null) {
-      if (state.currentPlayer === pi) {
-        ctx.fillStyle = '#c8a45c';
-        ctx.font = 'bold 16px system-ui,-apple-system,sans-serif';
-        ctx.fillText(_t('c4_status_your_turn'), W / 2, sy);
-      } else {
-        var cp = (window.gamePlayers || [])[state.currentPlayer];
-        ctx.fillStyle = '#555';
-        ctx.font = '14px system-ui,-apple-system,sans-serif';
-        ctx.fillText(_t('c4_status_opp_turn') + (cp ? cp.name : _t('c4_waiting')), W / 2, sy);
-      }
+    if (winCells && !drop) {
+      ctx.strokeStyle = '#fff6d8';
+      ctx.lineWidth = Math.max(3, cs * 0.09);
+      winCells.forEach(function(w) { circle(cellX(w.col), cellY(w.row), cs * 0.4); ctx.stroke(); });
     }
   }
 
-  function rrect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    ctx.lineTo(x + r, y + h);
-    ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.lineTo(x, y + r);
-    ctx.arcTo(x, y, x + r, y, r);
-    ctx.closePath();
+  // ---- Drop animation: constant acceleration, then two small bounces ----
+
+  var BOUNCES = [0.1, 0.022]; // rebound height as a share of the fall
+
+  function startDrop(row, col, side) {
+    stopAnim();
+    lastKey = row + ',' + col;
+    if (window.Motion && window.Motion.reduced()) return;
+    var fall = 135 * Math.sqrt(row + 1 + LANE / 2);
+    var total = fall;
+    BOUNCES.forEach(function(b) { total += 2 * fall * Math.sqrt(b); });
+    drop = { row: row, col: col, side: side, start: performance.now(), fall: fall, total: total };
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function dropY(now) {
+    var from = laneY(), to = cellY(drop.row);
+    var t = Math.max(0, (now || performance.now()) - drop.start);
+    if (t <= drop.fall) return from + (to - from) * Math.pow(t / drop.fall, 2);
+    t -= drop.fall;
+    for (var i = 0; i < BOUNCES.length; i++) {
+      var half = drop.fall * Math.sqrt(BOUNCES[i]);
+      if (t <= 2 * half) return to - (to - from) * BOUNCES[i] * (1 - Math.pow(t / half - 1, 2));
+      t -= 2 * half;
+    }
+    return to;
+  }
+
+  function tick(now) {
+    rafId = null;
+    if (!drop) return;
+    if (now - drop.start >= drop.total) drop = null;
+    drawFrame(now);
+    if (drop) rafId = requestAnimationFrame(tick);
+  }
+
+  function stopAnim() {
+    drop = null;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+
+  // ---- Winning line (can be longer than four) ----
+
+  function findWinCells(board, side) {
+    var dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    var found = {};
+    for (var r = 0; r < ROWS; r++) for (var c = 0; c < COLS; c++) {
+      for (var d = 0; d < dirs.length; d++) {
+        var line = [];
+        for (var i = 0; i < 4; i++) {
+          var nr = r + dirs[d][0] * i, nc = c + dirs[d][1] * i;
+          if (nr >= ROWS || nc < 0 || nc >= COLS || board[nr][nc] !== side) break;
+          line.push({ row: nr, col: nc });
+        }
+        if (line.length === 4) line.forEach(function(w) { found[w.row + ',' + w.col] = w; });
+      }
+    }
+    var cells = Object.keys(found).map(function(k) { return found[k]; });
+    return cells.length ? cells : null;
+  }
+
+  function isWinCell(r, c) {
+    return winCells.some(function(w) { return w.row === r && w.col === c; });
   }
 
   // ---- Renderer registration ----
@@ -304,28 +217,36 @@
     init: function(container) {
       canvas = document.createElement('canvas');
       canvas.id = 'c4Canvas';
-      canvas.style.cssText = 'width:100%;display:block;border-radius:16px;touch-action:manipulation;';
+      canvas.style.cssText = 'display:block;margin:0 auto;touch-action:manipulation;';
+      if (canvas.setAttribute) {
+        var _c4Info = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('connect4') : null;
+        var _c4Lang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+        var _c4Cat = window.__LANG && window.__LANG[_c4Lang] && window.__LANG[_c4Lang].catalog && window.__LANG[_c4Lang].catalog.connect4;
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (_c4Info && _c4Info.name) || (_c4Cat && _c4Cat.name) || (_c4Lang === 'en' ? 'Connect Four' : '四子棋'));
+      }
       container.appendChild(canvas);
       ctx = canvas.getContext('2d');
 
-      // Reset state on init (e.g. game restart)
-      stopAnimLoop();
+      stopAnim();
       hoverCol = -1;
       prevBoard = null;
-      prevLastMove = null;
+      lastKey = '';
+      mine = null;
       winCells = null;
 
       var resize = function() {
         // Measure the stage column (narrower than the window in the wide three-column layout)
-        var avW = window.boardFit ? window.boardFit(container).w : window.innerWidth - (window.innerWidth > 600 ? 80 : 32);
-        var avH = window.innerHeight - 240;
-        // 7 columns + some padding; portrait-friendly
-        W = Math.min(avW, avH * 1.2, 700);
-        W = Math.max(W, 280);
+        var fit = window.boardFit ? window.boardFit(container) : null;
+        var avW = fit ? fit.w : window.innerWidth - (window.innerWidth > 600 ? 80 : 32);
+        var avH = fit ? fit.h : window.innerHeight - 206;
+        var unitsW = COLS + 2 * FRAME, unitsH = LANE + ROWS + 2 * FRAME + FEET;
+        cs = Math.max(30, Math.min((avW - 4) / unitsW, (avH - 6) / unitsH, 88));
+        W = Math.floor(cs * unitsW + 4);
+        H = Math.ceil(cs * unitsH + 4);
+        ox = (W - COLS * cs) / 2;
+        oy = (LANE + FRAME) * cs;
         var dpr = window.devicePixelRatio || 1;
-        cs = (W - 60) / COLS;
-        margin = 30 + cs * 0.5;
-        var H = margin * 2 + cs * (ROWS - 1);
         canvas.width = W * dpr;
         canvas.height = H * dpr;
         canvas.style.width = W + 'px';
@@ -333,162 +254,79 @@
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.scale(dpr, dpr);
         // Setting canvas.width wipes it; redraw now instead of waiting for the next move.
-        if (!animState.running) drawFrame(null);
+        drawFrame();
       };
       resize();
       if (window._c4Resize) window.removeEventListener('resize', window._c4Resize);
       window._c4Resize = resize;
       window.addEventListener('resize', resize);
 
-      // Click handler — drop piece in column
-      canvas.addEventListener('click', function(e) {
+      function colFromClientX(clientX, rect) {
+        var r = rect || canvas.getBoundingClientRect();
+        var col = Math.floor(((clientX - r.left) * (W / r.width) - ox) / cs);
+        return (col >= 0 && col < COLS) ? col : -1;
+      }
+
+      function setHover(col) {
+        if (hoverCol === col) return;
+        hoverCol = col;
+        if (!drop) drawFrame();
+      }
+
+      function dropColumn(col) {
         var state = window._c4State;
-        var pi = parseInt(sessionStorage.getItem('playerIndex'));
-        if (!state || state.winner != null) return;
-        if (state.currentPlayer !== pi) return;
-
-        var rect = canvas.getBoundingClientRect();
-        var x = (e.clientX - rect.left) * (W / rect.width);
-        var col = Math.round((x - margin) / cs);
-        if (col < 0 || col >= COLS) return;
-
-        // Check column is legal
-        var legalMoves = state.legalMoves || [];
-        if (legalMoves.indexOf(col) === -1) return;
-
-        // Find target row
-        var targetRow = -1;
-        for (var r = ROWS - 1; r >= 0; r--) {
-          if (state.board[r][col] === null) { targetRow = r; break; }
-        }
-        if (targetRow === -1) return;
-
-        // Start drop animation
-        stopAnimLoop();
-        animState.type = 'drop';
-        animState.dropCol = col;
-        animState.dropRow = targetRow;
-        animState.dropSide = pi;
-        animState.dropStartY = margin - cs * 0.5;
-        animState.dropEndY = margin + targetRow * cs;
-        animState.dropProgress = 0;
-        startAnimLoop();
-
+        var pi = myIndex();
+        if (!state || state.winner != null || state.currentPlayer !== pi || mine) return false;
+        if (col < 0 || (state.legalMoves || []).indexOf(col) === -1) return false;
+        var row = landingRow(state.board, col);
+        if (row === -1) return false;
+        mine = { row: row, col: col, side: pi };
+        startDrop(row, col, pi);
+        drawFrame();
         window.makeGameMove({ col: col });
-      });
+        return true;
+      }
 
-      // Mouse move — track hover column
-      canvas.addEventListener('mousemove', function(e) {
-        var rect = canvas.getBoundingClientRect();
-        var x = (e.clientX - rect.left) * (W / rect.width);
-        var col = Math.round((x - margin) / cs);
-        if (col >= 0 && col < COLS) {
-          if (hoverCol !== col) {
-            hoverCol = col;
-            if (!animState.running) drawFrame(null);
-          }
-        } else {
-          if (hoverCol !== -1) {
-            hoverCol = -1;
-            if (!animState.running) drawFrame(null);
-          }
-        }
-      });
+      canvas.addEventListener('click', function(e) { dropColumn(colFromClientX(e.clientX)); });
+      canvas.addEventListener('mousemove', function(e) { setHover(colFromClientX(e.clientX)); });
+      canvas.addEventListener('mouseleave', function() { setHover(-1); });
 
-      canvas.addEventListener('mouseleave', function() {
-        hoverCol = -1;
-        if (!animState.running) drawFrame(null);
-      });
-
-      // Touch support
+      // Touch: slide to aim, lift to drop, slide off the board to cancel
       canvas.addEventListener('touchstart', function(e) {
         e.preventDefault();
-        var touch = e.touches[0];
-        var rect = canvas.getBoundingClientRect();
-        var x = (touch.clientX - rect.left) * (W / rect.width);
-        var col = Math.round((x - margin) / cs);
-        if (col >= 0 && col < COLS) {
-          hoverCol = col;
-          if (!animState.running) drawFrame(null);
-        }
+        if (e.touches && e.touches[0]) setHover(colFromClientX(e.touches[0].clientX));
       }, { passive: false });
-
+      canvas.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+        var touch = e.touches && e.touches[0];
+        if (!touch) return;
+        var rect = canvas.getBoundingClientRect();
+        var inside = touch.clientY >= rect.top && touch.clientY <= rect.bottom;
+        setHover(inside ? colFromClientX(touch.clientX, rect) : -1);
+      }, { passive: false });
+      canvas.addEventListener('touchcancel', function() { setHover(-1); });
       canvas.addEventListener('touchend', function(e) {
         e.preventDefault();
-        if (hoverCol >= 0) {
-          // Simulate click at hover column
-          var state = window._c4State;
-          var pi = parseInt(sessionStorage.getItem('playerIndex'));
-          if (state && state.winner === null && state.currentPlayer === pi) {
-            var legalMoves = state.legalMoves || [];
-            if (legalMoves.indexOf(hoverCol) !== -1) {
-              var targetRow = -1;
-              for (var r = ROWS - 1; r >= 0; r--) {
-                if (state.board[r][hoverCol] === null) { targetRow = r; break; }
-              }
-              if (targetRow !== -1) {
-                stopAnimLoop();
-                animState.type = 'drop';
-                animState.dropCol = hoverCol;
-                animState.dropRow = targetRow;
-                animState.dropSide = pi;
-                animState.dropStartY = margin - cs * 0.5;
-                animState.dropEndY = margin + targetRow * cs;
-                animState.dropProgress = 0;
-                startAnimLoop();
-                window.makeGameMove({ col: hoverCol });
-              }
-            }
-          }
-        }
+        var col = hoverCol;
         hoverCol = -1;
+        if (!dropColumn(col) && !drop) drawFrame();
       }, { passive: false });
     },
 
     render: function(state, container, playerIndex, winner) {
       window._c4State = state;
       if (!canvas || !state || !state.board) return;
+      mine = null;
 
-      // Detect opponent's move
-      if (!animState.running && prevBoard && prevLastMove) {
-        var move = detectMove(prevBoard, state.board, prevLastMove, state.lastMove);
-        if (move) {
-          // Find the actual row where the piece landed
-          var targetRow = -1;
-          for (var r = ROWS - 1; r >= 0; r--) {
-            if (state.board[r][move.col] !== null) { targetRow = r; break; }
-          }
-          if (targetRow !== -1) {
-            stopAnimLoop();
-            animState.type = 'drop';
-            animState.dropCol = move.col;
-            animState.dropRow = targetRow;
-            animState.dropSide = move.side;
-            animState.dropStartY = margin - cs * 0.5;
-            animState.dropEndY = margin + targetRow * cs;
-            animState.dropProgress = 0;
-            startAnimLoop();
-          }
-        }
-      }
+      // A disc we have not shown yet (the opponent's) falls in; the first render after joining does not animate
+      var lm = state.lastMove;
+      var key = lm ? lm.row + ',' + lm.col : '';
+      if (key && key !== lastKey && prevBoard && prevBoard[lm.row][lm.col] === null) startDrop(lm.row, lm.col, state.board[lm.row][lm.col]);
+      lastKey = key;
+      prevBoard = state.board.map(function(row) { return row.slice(); });
 
-      // Save current board for next comparison
-      prevBoard = cloneBoard(state.board);
-      prevLastMove = state.lastMove ? { row: state.lastMove.row, col: state.lastMove.col } : null;
-
-      // Find winning cells
-      if (state.winner !== null && state.winner >= 0) {
-        winCells = findWinCells(state.board, state.winner);
-      } else {
-        winCells = null;
-      }
-
-      // If animation is running, drawFrame handles it
-      if (animState.running) return;
-
-      var dpr = window.devicePixelRatio || 1;
-      ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      drawFrame(null);
+      winCells = state.winner != null && state.winner >= 0 ? findWinCells(state.board, state.winner) : null;
+      drawFrame();
     }
   });
 })();

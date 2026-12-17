@@ -207,7 +207,7 @@
     '}',
     '#gameStage:has(.pool-wrap.sideways) .player-bar, #gameStage:has(.pool-wrap.sideways) .game-status { display:none !important; }',
     '#gameStage:has(.pool-wrap.sideways) .board-wrap { padding-bottom:0 !important; }',
-    'body:has(.pool-wrap.sideways) { padding-top:4px !important; padding-bottom:4px !important; height:100dvh; max-height:100dvh; overflow:hidden; }',
+    'body:has(.pool-wrap.sideways) { padding-top:4px !important; padding-bottom:4px !important; height:100vh;height:100dvh; max-height:100vh;max-height:100dvh; overflow:hidden; }',
     '.pool-wrap.sideways { gap:4px; max-width:none; }',
     '.pool-wrap.sideways .pool-hud { gap:6px; }',
     '.pool-wrap.sideways .pool-seat { padding:2px 7px; border-radius:8px; border-width:1.5px; }',
@@ -235,14 +235,23 @@
     '.pool-wrap.sideways .pool-btn { width:100%; min-height:34px; padding:4px 6px; font-size:13px; white-space:nowrap; }',
     '.pool-wrap.sideways .pool-hint { display:none !important; }',
     '.pool-fs-only { display:none; }',
-    'body.gn-fs:has(.pool-wrap) { overflow:hidden; height:100dvh; max-height:100dvh; padding:0 !important; }',
+    'body.gn-fs:has(.pool-wrap) { overflow:hidden; height:100vh;height:100dvh; max-height:100vh;max-height:100dvh; padding:0 !important; }',
     'body.gn-fs:has(.pool-wrap) #gameStage { width:100%; height:100%; max-width:none !important; padding:0 !important; margin:0 !important; }',
     'body.gn-fs:has(.pool-wrap) .board-wrap { width:100%; height:100%; padding:0 !important; margin:0 !important; }',
     'body.gn-fs:has(.pool-wrap) #boardArea { width:100%; height:100%; padding:0 !important; margin:0 !important; max-width:none !important; }',
-    'body.gn-fs .pool-wrap { width:100vw; height:100dvh; max-width:none; padding:4px 6px 6px; box-sizing:border-box; overflow:hidden; background:radial-gradient(ellipse at 50% 54%, #1f2b25 0%, #111815 100%); color:var(--ge-paper, #fffdf8); display:grid; grid-template-columns:var(--pool-fs-left, 70px) minmax(0, 1fr) var(--pool-fs-right, 102px); grid-template-rows:var(--pool-fs-top, 56px) minmax(0, 1fr); column-gap:6px; row-gap:4px; align-items:stretch; }',
+    'body.gn-fs .pool-wrap { width:100vw; height:100vh;height:100dvh; max-width:none; padding:4px 6px 6px; box-sizing:border-box; overflow:hidden; background:radial-gradient(ellipse at 50% 54%, #1f2b25 0%, #111815 100%); color:var(--ge-paper, #fffdf8); display:grid; grid-template-columns:var(--pool-fs-left, 70px) minmax(0, 1fr) var(--pool-fs-right, 102px); grid-template-rows:var(--pool-fs-top, 56px) minmax(0, 1fr); column-gap:6px; row-gap:4px; align-items:stretch; }',
     'body.gn-fs .pool-wrap #poolHud, body.gn-fs .pool-wrap #poolBar { display:none !important; }',
     'body.gn-fs .pool-wrap .pool-main { display:contents; }',
     'body.gn-fs .pool-wrap .pool-fs-top { grid-column:1 / -1; grid-row:1; display:grid; grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr); align-items:center; gap:8px; padding:2px 6px 2px 68px; min-width:0; box-sizing:border-box; }',
+    /* upright phone: the turn pill gets its own row, beside the names it covered the balls */
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-top { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); grid-template-rows:auto auto; gap:6px 10px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-mid { grid-column:1 / -1; grid-row:2; min-width:0; padding-right:100px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-snooker-mid { flex-wrap:wrap; justify-content:center; row-gap:0; white-space:normal; max-width:100%; box-sizing:border-box; border-radius:16px; }',
+    /* and the balls shrink to the half of the screen they have, or the two rows run into each other */
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-side { gap:6px; } body.gn-fs .pool-wrap.fs-upright .pool-fs-avatar { width:34px; height:34px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-rack { gap:2px; align-self:stretch; min-width:0; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-bdot, body.gn-fs .pool-wrap.fs-upright .pool-fs-eight-dot { flex:0 1 14px; width:auto; height:auto; min-width:0; aspect-ratio:1; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-bdot-q { font-size:8px; }',
     'body.gn-fs .pool-wrap .pool-fs-side { display:flex; align-items:center; gap:8px; min-width:0; }',
     'body.gn-fs .pool-wrap .pool-fs-side--opp { flex-direction:row-reverse; text-align:right; }',
     'body.gn-fs .pool-wrap .pool-fs-avatar { width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; flex-shrink:0; background:rgba(255,253,248,0.12); border:2px solid rgba(255,253,248,0.18); font-size:18px; font-weight:800; color:var(--ge-paper, #fffdf8); box-sizing:border-box; transition:box-shadow 220ms cubic-bezier(0.23,1,0.32,1), border-color 220ms cubic-bezier(0.23,1,0.32,1); }',
@@ -324,6 +333,21 @@
     'body.gn-fs .pool-wrap .pool-fs-confirm-btn:active:not(:disabled) { transform:scale(0.97); }',
     'body.gn-fs .pool-wrap .pool-fs-confirm-btn:disabled { opacity:0.38; cursor:not-allowed; }',
     'body.gn-fs .pool-wrap .pool-fs-place-hint { font-size:11px; font-weight:600; color:rgba(255,253,248,0.78); text-align:center; line-height:1.25; }',
+    /* Upright phone: the width goes to the table. Two narrow strips beside it; the cue ball, or the
+       confirm button while the cue ball is being placed, sits at the end of the turn row. */
+    'body.gn-fs .pool-wrap.fs-upright { padding:4px 4px 6px; column-gap:4px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-top { align-content:start; grid-template-rows:auto minmax(0, 1fr); }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-cue-track, body.gn-fs .pool-wrap.fs-upright .pool-fs-ruler { min-width:0; border-radius:14px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-cue-badge { left:2px; right:2px; padding:3px 1px; text-wrap:balance; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-ruler { grid-column:3; grid-row:2; width:auto; margin:8px 0 4px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-ruler-ticks { padding-right:6px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-ruler-label { left:0; right:0; bottom:0; padding:4px 0 6px; background:#0f1713; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-right { display:contents; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-spin-ball, body.gn-fs .pool-wrap.fs-upright .pool-fs-spin-label, body.gn-fs .pool-wrap.fs-upright .pool-fs-place-wrap { grid-column:1 / -1; grid-row:1; justify-self:end; align-self:end; z-index:2; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-spin-ball { min-width:0; min-height:0; margin-right:4px; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-spin-label { margin:0 86px 2px 0; }',
+    'body.gn-fs .pool-wrap.fs-upright .pool-fs-place-wrap { width:96px; gap:4px; margin-right:4px; }',
+    'body.gn-fs .pool-wrap.fs-upright.placing .pool-fs-spin-ball, body.gn-fs .pool-wrap.fs-upright.placing .pool-fs-spin-label { display:none; }',
     '@media (min-height: 600px) {',
     '  body.gn-fs .pool-wrap .pool-fs-avatar { width:42px; height:42px; font-size:20px; }',
     '  body.gn-fs .pool-wrap .pool-fs-name { font-size:14px; }',
@@ -449,11 +473,6 @@
   var groupOverlayEl = null;
   var groupOverlayTimer = null;
 
-  var poolAudioCtx = null;
-  var lastClickMs = 0;
-  var lastThudMs = 0;
-  var lastPocketMs = 0;
-
   function applyVariantConfig(state) {
     var nextSnooker = !!(state && state.variant === 'snooker');
     if (configInitialized && nextSnooker === isSnooker) return false;
@@ -483,151 +502,43 @@
     return true;
   }
 
-  function isMuted() {
-    try {
-      return localStorage.getItem('gn_muted') === '1';
-    } catch (_e) {
-      return false;
-    }
-  }
-
   function ensureAudioCtxUnlocked() {
-    if (window._poolAudioUnlock) return;
-    window._poolAudioUnlock = function () {
-      try {
-        var AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        if (!poolAudioCtx) poolAudioCtx = new AC();
-        if (poolAudioCtx.state === 'suspended') {
-          poolAudioCtx.resume().catch(function () {});
-        }
-      } catch (_e) {}
-    };
-    document.addEventListener('pointerdown', window._poolAudioUnlock, { passive: true });
-    document.addEventListener('keydown', window._poolAudioUnlock, { passive: true });
-  }
-
-  function getReadyAudioCtx() {
-    if (isMuted()) return null;
-    if (!poolAudioCtx || poolAudioCtx.state !== 'running') return null;
-    return poolAudioCtx;
-  }
-
-  function getNoiseBuffer(ac) {
-    if (ac._poolNoiseBuf) return ac._poolNoiseBuf;
-    var len = Math.floor(ac.sampleRate * 0.12);
-    var buf = ac.createBuffer(1, len, ac.sampleRate);
-    var data = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+    if (window.GNSfx && typeof window.GNSfx.unlock === 'function') {
+      window.GNSfx.unlock();
     }
-    ac._poolNoiseBuf = buf;
-    return buf;
   }
 
-  function playCueStrike(power) {
-    var ac = getReadyAudioCtx();
-    if (!ac) return;
-    try {
-      var now = ac.currentTime;
-      var p = clamp(Number(power) || 0.5, 0.05, 1);
-      var vol = 0.18 + 0.42 * p;
-
-      var osc = ac.createOscillator();
-      var g = ac.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(190 + p * 80, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.055);
-      g.gain.setValueAtTime(vol, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
-      osc.connect(g);
-      g.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.07);
-
-      var src = ac.createBufferSource();
-      src.buffer = getNoiseBuffer(ac);
-      var flt = ac.createBiquadFilter();
-      flt.type = 'bandpass';
-      flt.frequency.setValueAtTime(1600, now);
-      flt.Q.setValueAtTime(2.2, now);
-      var ng = ac.createGain();
-      ng.gain.setValueAtTime(vol * 0.55, now);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-      src.connect(flt);
-      flt.connect(ng);
-      ng.connect(ac.destination);
-      src.start(now);
-      src.stop(now + 0.038);
-    } catch (_e) {}
+  function playCueStrike(power, isLocal) {
+    var p = clamp(Number(power) || 0.5, 0.05, 1);
+    if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+      window.GNSfx.play('hit', { volume: clamp(0.3 + 0.7 * p, 0.2, 1), pitch: 0.85 + p * 0.25 });
+    }
+    if (isLocal && window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+      try { window.GNHaptics.play(p > 0.6 ? 'card' : 'tick'); } catch (_e) {}
+    }
   }
 
   function playBallClick(intensity) {
-    var ac = getReadyAudioCtx();
-    if (!ac) return;
-    var ms = performance.now();
-    if (ms - lastClickMs < 32) return;
-    lastClickMs = ms;
-    try {
-      var now = ac.currentTime;
-      var amp = clamp(Number(intensity) || 0.4, 0.1, 1);
-      var osc = ac.createOscillator();
-      var g = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(2150 + amp * 550, now);
-      osc.frequency.exponentialRampToValueAtTime(1150, now + 0.024);
-      g.gain.setValueAtTime(0.12 + 0.28 * amp, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
-      osc.connect(g);
-      g.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.03);
-    } catch (_e) {}
+    var amp = clamp(Number(intensity) || 0.4, 0.1, 1);
+    if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+      window.GNSfx.play('hit', { volume: clamp(0.2 + 0.8 * amp, 0.15, 1), pitch: 1.55 + amp * 0.35, minIntervalMs: 40 });
+    }
   }
 
   function playCushionThud(intensity) {
-    var ac = getReadyAudioCtx();
-    if (!ac) return;
-    var ms = performance.now();
-    if (ms - lastThudMs < 45) return;
-    lastThudMs = ms;
-    try {
-      var now = ac.currentTime;
-      var amp = clamp(Number(intensity) || 0.4, 0.1, 1);
-      var osc = ac.createOscillator();
-      var g = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(125, now);
-      osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
-      g.gain.setValueAtTime(0.14 + 0.3 * amp, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-      osc.connect(g);
-      g.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.09);
-    } catch (_e) {}
+    var amp = clamp(Number(intensity) || 0.4, 0.1, 1);
+    if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+      window.GNSfx.play('wall', { volume: clamp(0.25 + 0.75 * amp, 0.15, 1), minIntervalMs: 45 });
+    }
   }
 
-  function playPocketDrop() {
-    var ac = getReadyAudioCtx();
-    if (!ac) return;
-    var ms = performance.now();
-    if (ms - lastPocketMs < 80) return;
-    lastPocketMs = ms;
-    try {
-      var now = ac.currentTime;
-      var osc = ac.createOscillator();
-      var g = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(92, now + 0.12);
-      g.gain.setValueAtTime(0.26, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      osc.connect(g);
-      g.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.15);
-    } catch (_e) {}
+  function playPocketDrop(isFoul) {
+    if (window.GNSfx && typeof window.GNSfx.play === 'function') {
+      window.GNSfx.play(isFoul ? 'wrong' : 'score', { pitch: isFoul ? 0.9 : 0.95 });
+    }
+    if (window.GNHaptics && typeof window.GNHaptics.play === 'function') {
+      try { window.GNHaptics.play(isFoul ? 'invalid' : 'card'); } catch (_e) {}
+    }
   }
 
   function findNearestPocket(x, y) {
@@ -1166,12 +1077,19 @@
     return 1.12 - 0.12 * easeOutBezier((x - 0.65) / 0.35);
   }
 
+  function layoutKeyNow() {
+    var w = window.innerWidth, h = window.innerHeight;
+    var kind = isFullscreenMode() ? (h > w * 1.2 ? 'fsp' : 'fs') : (h < 540 && w > h ? 's' : (h > w ? 'p' : 'l'));
+    return w + 'x' + h + ':' + (containerEl ? containerEl.clientWidth : 0) + ':' + kind + ':' + (isSnooker ? 'sn' : '8b');
+  }
+
   function resizeCanvas() {
     if (!canvas || !ctx || !containerEl) return;
     var isFs = isFullscreenMode();
     if (isFs) {
       isSideways = false;
-      isPortrait = false;
+      // iPhones cannot lock the screen to landscape: stand the table up when the phone is held upright
+      isPortrait = window.innerHeight > window.innerWidth * 1.2;
     } else {
       isSideways = window.innerHeight < 540 && window.innerWidth > window.innerHeight;
       isPortrait = !isSideways && window.innerHeight > window.innerWidth;
@@ -1179,6 +1097,7 @@
 
     if (wrapEl) {
       wrapEl.classList.toggle('fs', isFs);
+      wrapEl.classList.toggle('fs-upright', isFs && isPortrait);
       wrapEl.classList.toggle('sideways', !isFs && isSideways);
       wrapEl.classList.toggle('portrait', !isFs && isPortrait);
       if (!isFs) {
@@ -1198,29 +1117,29 @@
     if (isFs) {
       var vw = window.innerWidth || 640;
       var vh = window.innerHeight || 360;
-      var topH = vh >= 560 ? 64 : 56;
-      var leftW = clamp(Math.round(vw * 0.085), 68, 84);
-      var rightW = clamp(Math.round(vw * 0.12), 96, 124);
-      var spinSize = clamp(Math.min(rightW - 10, Math.round(vh * 0.23)), 84, 108);
+      var topH = isPortrait ? 126 : (vh >= 560 ? 64 : 56);
+      var leftW = isPortrait ? 46 : clamp(Math.round(vw * 0.085), 68, 84);
+      var rightW = isPortrait ? 46 : clamp(Math.round(vw * 0.12), 96, 124);
+      var spinSize = isPortrait ? 74 : clamp(Math.min(rightW - 10, Math.round(vh * 0.23)), 84, 108);
       if (wrapEl) {
         wrapEl.style.setProperty('--pool-fs-top', topH + 'px');
         wrapEl.style.setProperty('--pool-fs-left', leftW + 'px');
         wrapEl.style.setProperty('--pool-fs-right', rightW + 'px');
         wrapEl.style.setProperty('--pool-fs-spin', spinSize + 'px');
       }
-      var availWFs = Math.max(200, vw - leftW - rightW - 24);
+      var availWFs = Math.max(200, vw - leftW - rightW - (isPortrait ? 16 : 24));
       var availHFs = Math.max(120, vh - topH - 14);
-      var scaleFs = Math.min(availWFs / CW, availHFs / CH);
-      dispW = Math.max(200, Math.floor(CW * scaleFs));
-      dispH = Math.max(100, Math.floor(CH * scaleFs));
+      var tw = isPortrait ? CH : CW, th = isPortrait ? CW : CH;
+      var scaleFs = Math.min(availWFs / tw, availHFs / th);
+      dispW = Math.max(isPortrait ? 100 : 200, Math.floor(tw * scaleFs));
+      dispH = Math.max(100, Math.floor(th * scaleFs));
       if (barEl) barEl.style.height = '';
     } else if (isSideways) {
-      var ga = document.getElementById('gameActions');
-      var gaH = (ga && ga.offsetParent) ? ga.offsetHeight + 6 : 0;
+      // #gameActions sits beside the player names here (style.css), so it takes no height
       var topY = containerEl ? Math.max(0, containerEl.getBoundingClientRect().top) : 44;
       var sideBarW = 108 + 8;
       var availW = Math.max(180, fit.w - sideBarW);
-      var availH = Math.max(100, window.innerHeight - topY - hudH - nomH - gaH - 12);
+      var availH = Math.max(100, window.innerHeight - topY - hudH - nomH - 12);
       var scaleS = Math.min(availW / CW, availH / CH);
       dispW = Math.max(180, Math.floor(CW * scaleS));
       dispH = Math.max(100, Math.floor(CH * scaleS));
@@ -1251,7 +1170,7 @@
     canvas.style.width = dispW + 'px';
     canvas.style.height = dispH + 'px';
 
-    lastLayoutKey = window.innerWidth + 'x' + window.innerHeight + ':' + (containerEl ? containerEl.clientWidth : 0) + ':' + (isFs ? 'fs' : (isSideways ? 's' : (isPortrait ? 'p' : 'l'))) + ':' + (isSnooker ? 'sn' : '8b');
+    lastLayoutKey = layoutKeyNow();
 
     if (isFs) syncFsCueUI();
     draw();
@@ -2377,11 +2296,16 @@
     el.querySelector('.pool-group-badge').textContent = badgeText;
   }
 
+  function setAvatar(el, av, cls, who) {
+    if (window.AvatarUI) window.AvatarUI.set(el, av, cls, who);
+    else if (el && el.textContent !== av) el.textContent = av;
+  }
+
   function updateFsSide(sideKey, seatIdx, state, ballById, activeSeat) {
     var refs = fsSideRefs && fsSideRefs[sideKey];
     if (!refs) return;
     var info = getPlayerInfo(seatIdx);
-    refs.avatar.textContent = info.avatar;
+    setAvatar(refs.avatar, info.avatar, 'fill', { index: seatIdx, name: info.name });
     refs.avatar.classList.toggle('pool-fs-avatar--active', activeSeat === seatIdx);
     refs.name.textContent = info.name;
 
@@ -2730,6 +2654,7 @@
       var showFsPlace = mine && currentState.phase === 'ball_in_hand';
       fsRulerEl.style.display = showFsPlace ? 'none' : 'block';
       fsPlaceWrapEl.style.display = showFsPlace ? 'flex' : 'none';
+      if (wrapEl) wrapEl.classList.toggle('placing', !!showFsPlace);
       if (fsConfirmPlaceBtnEl) {
         fsConfirmPlaceBtnEl.disabled = !isValidCuePosLocal(displayBalls, placeX, placeY, kitchenOnly);
       }
@@ -3006,10 +2931,7 @@
     updateHUD();
     updateBar();
     maybeShowGroupPopup(currentState);
-    var curFs = isFullscreenMode();
-    var curSideways = !curFs && window.innerHeight < 540 && window.innerWidth > window.innerHeight;
-    var curPortrait = !curFs && !curSideways && window.innerHeight > window.innerWidth;
-    var layoutKey = window.innerWidth + 'x' + window.innerHeight + ':' + (containerEl ? containerEl.clientWidth : 0) + ':' + (curFs ? 'fs' : (curSideways ? 's' : (curPortrait ? 'p' : 'l'))) + ':' + (isSnooker ? 'sn' : '8b');
+    var layoutKey = layoutKeyNow();
     if (layoutKey !== lastLayoutKey) {
       resizeCanvas();
     } else {
@@ -3126,7 +3048,7 @@
         cancelAnimationFrame(rafId);
         rafId = null;
       }
-      playCueStrike(shot.power);
+      playCueStrike(shot.power, false);
       var spawnedAny = false;
       if (frames.length >= 2) {
         var parsed = [];
@@ -3134,14 +3056,14 @@
         var evs = extractSoundEvents(parsed, shot.fps || 30);
         for (var j = 0; j < evs.length; j++) {
           if (evs[j].type === 'pocket' && evs[j].pocket) {
-            if (!spawnedAny) playPocketDrop();
+            if (!spawnedAny) playPocketDrop(!!shot.foul);
             spawnPocketEffect(evs[j].ballId, evs[j].pocket, performance.now(), !!shot.foul);
             spawnedAny = true;
           }
         }
       }
       if (!spawnedAny && Array.isArray(shot.potted) && shot.potted.length > 0) {
-        playPocketDrop();
+        playPocketDrop(!!shot.foul);
         for (var k = 0; k < shot.potted.length; k++) {
           var pid = shot.potted[k];
           if (fInit[pid]) {
@@ -3201,7 +3123,7 @@
       if (ev.type === 'click') playBallClick(ev.intensity);
       else if (ev.type === 'cushion') playCushionThud(ev.intensity);
       else if (ev.type === 'pocket') {
-        playPocketDrop();
+        playPocketDrop(!!shot.foul);
         if (ev.pocket) {
           spawnPocketEffect(ev.ballId, ev.pocket, performance.now(), !!shot.foul);
         }
@@ -3301,7 +3223,7 @@
         var aimElapsed = now - oppAimPreview.startTime;
         if (aimElapsed >= oppAimPreview.duration) {
           oppAimPreview = null;
-          playCueStrike(shot.power);
+          playCueStrike(shot.power, false);
           ballStartTime = now;
           rafId = requestAnimationFrame(ballStep);
           return;
@@ -3314,7 +3236,7 @@
     } else {
       oppAimPreview = null;
       updateBar();
-      playCueStrike(shot.power);
+      playCueStrike(shot.power, true);
       ballStartTime = performance.now();
       rafId = requestAnimationFrame(ballStep);
     }
@@ -4106,10 +4028,7 @@
       lastNomSeq = seq;
     }
 
-    var curFs = isFullscreenMode();
-    var curSideways = !curFs && window.innerHeight < 540 && window.innerWidth > window.innerHeight;
-    var curPortrait = !curFs && !curSideways && window.innerHeight > window.innerWidth;
-    var layoutKey = window.innerWidth + 'x' + window.innerHeight + ':' + (containerEl ? containerEl.clientWidth : 0) + ':' + (curFs ? 'fs' : (curSideways ? 's' : (curPortrait ? 'p' : 'l'))) + ':' + (isSnooker ? 'sn' : '8b');
+    var layoutKey = layoutKeyNow();
 
     if (lastQueuedSeq === null) {
       currentState = state;

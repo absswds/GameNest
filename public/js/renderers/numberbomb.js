@@ -7,6 +7,8 @@
   window.gameRenderers = window.gameRenderers || new Map();
 
   function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
   function pname(i, me) {
     if (i === me) return _t('nb_side_you');
     return window.getPlayerName ? window.getPlayerName(i) : 'P' + (i + 1);
@@ -47,9 +49,9 @@
     var plist = '';
     for (var i = 0; i < (state.lives || []).length; i++) {
       var dead = state.lives[i] <= 0, hearts = '';
-      for (var h = 0; h < state.lives[i]; h++) hearts += '❤️';
+      for (var h = 0; h < state.lives[i]; h++) hearts += gi('heart');
       plist += '<div class="nb-prow' + (i === playerIndex ? ' me' : '') + (dead ? ' out' : '') + (!over && !dead && state.currentPlayer === i ? ' turn' : '') + '">' +
-        '<span class="nb-pwho">' + esc(pname(i, playerIndex)) + '</span><span>' + (dead ? '💀' : hearts) + '</span></div>';
+        '<span class="nb-pwho">' + esc(pname(i, playerIndex)) + '</span><span>' + (dead ? gi('skull') : hearts) + '</span></div>';
     }
     right.innerHTML =
       '<div class="nb-scard"><div class="nb-slabel">' + _t('nb_side_history') + '</div>' + (hist || '<div class="nb-log-empty">' + _t('nb_waiting_first_guess') + '</div>') + '</div>' +
@@ -87,8 +89,12 @@
           '<div class="nb-lives" id="nbLives"></div>' +
           // Main: bomb icon + range display
           '<div class="nb-card">' +
-            '<div class="nb-icon" id="nbBombIcon">💣</div>' +
+            '<div class="nb-icon" id="nbBombIcon">' + gi('bomb') + '</div>' +
             '<div class="nb-range" id="nbRange">1 ~ 100</div>' +
+            '<div class="nb-mbar-wrap" id="nbMbarWrap">' +
+              '<div class="nb-sbar nb-mbar" id="nbMbar"><i id="nbMbarFill" style="left:0%;width:100%"></i></div>' +
+              '<div class="nb-mticks"><span>1</span><span id="nbMbarCount"></span><span>100</span></div>' +
+            '</div>' +
             // Input row
             '<div class="nb-input-row">' +
               '<input class="nb-input" type="text" inputmode="numeric" pattern="[0-9]*" id="nbInput" placeholder="?" maxlength="3" autocomplete="off">' +
@@ -114,7 +120,7 @@
           // Message log
           '<div class="nb-log" id="nbLog"><div class="nb-log-empty">' + _t('nb_waiting_first_guess') + '</div></div>' +
           // Bomb hit flash overlay
-          '<div class="nb-boom" id="nbBoom"><div class="nb-boom-text">💥</div></div>' +
+          '<div class="nb-boom" id="nbBoom"><div class="nb-boom-text">' + gi('boom') + '</div></div>' +
         '</div><aside class="nb-side" id="nbRight"></aside></div>';
 
       injectStylesOnce('nb-styles', '' +
@@ -123,7 +129,7 @@
           '.nb-side{display:none;width:' + SIDE_W + 'px;flex:none;flex-direction:column;gap:12px;}' +
           '.nb-wrap.wide .nb-side{display:flex;}' +
           '.nb-wrap.wide .nb-shell{flex:none;width:360px;margin:0;}' +
-          '.nb-wrap.wide .nb-lives,.nb-wrap.wide .nb-log{display:none;}' +
+          '.nb-wrap.wide .nb-lives,.nb-wrap.wide .nb-log,.nb-wrap.wide .nb-mbar-wrap{display:none;}' +
           '.nb-scard{padding:12px 14px;border-radius:var(--radius-sm);background:var(--bg);font-size:13px;}' +
           '.nb-slabel{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;}' +
           '.nb-slabel span{font-weight:400;white-space:nowrap;}' +
@@ -167,6 +173,11 @@
           // Range display
           '.nb-range{font-size:28px;font-weight:900;color:#fff;letter-spacing:2px;' +
             'text-shadow:0 2px 8px rgba(200,164,92,.3);font-variant-numeric:tabular-nums;font-family:SF Mono,Consolas,monospace;}' +
+          '.nb-mbar-wrap{width:100%;max-width:240px;margin-top:-6px;}' +
+          '.nb-mbar{margin:0 0 3px;height:8px;background:rgba(255,255,255,.1);}' +
+          '.nb-mbar i{background:linear-gradient(90deg,#e0b85c,#f39c12);}' +
+          '.nb-mbar.danger i{background:#e74c3c;}' +
+          '.nb-mticks{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.55);font-variant-numeric:tabular-nums;}' +
           // Input
           '.nb-input-row{width:100%;}' +
           '.nb-input{width:100%;background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.1);border-radius:14px;' +
@@ -220,7 +231,7 @@
           '.nb-wrap.sideways .nb-prow{padding:3px 6px;}' +
           '.nb-wrap.sideways .nb-tips{display:none;}' +
           '.nb-wrap.sideways .nb-card{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:6px 10px;padding:8px 10px;border-radius:14px;}' +
-          '.nb-wrap.sideways .nb-icon{display:none;}' +
+          '.nb-wrap.sideways .nb-icon,.nb-wrap.sideways .nb-mbar-wrap{display:none;}' +
           '.nb-wrap.sideways .nb-range{font-size:18px;letter-spacing:1px;white-space:nowrap;}' +
           '.nb-wrap.sideways .nb-input{padding:4px 8px;height:36px;min-height:36px;font-size:18px;border-radius:9px;}' +
           '.nb-wrap.sideways .nb-pad{grid-column:1/-1;grid-template-columns:repeat(6,1fr);gap:4px;max-width:none;}' +
@@ -248,14 +259,14 @@
         var html = '';
         for (var i = 0; i < state.lives.length; i++) {
           var hearts = '';
-          for (var h = 0; h < state.lives[i]; h++) hearts += '❤️';
+          for (var h = 0; h < state.lives[i]; h++) hearts += gi('heart');
           var isDead = state.lives[i] <= 0;
           var deadCls = isDead ? ' dead' : '';
           var selfCls = i === playerIndex ? ' self' : '';
           var hitCls = (state.lastGuess && state.lastGuess.hit && state.lastGuess.player === i) ? ' hit' : '';
           html += '<div class="nb-life-pill' + deadCls + selfCls + hitCls + '">' +
             '<span>' + esc(pname(i, playerIndex)) + '</span>' +
-            '<span class="nb-life-hearts">' + (isDead ? '💀' : hearts) + '</span>' +
+            '<span class="nb-life-hearts">' + (isDead ? gi('skull') : hearts) + '</span>' +
             '</div>';
         }
         livesEl.innerHTML = html;
@@ -272,6 +283,18 @@
           rangeEl.style.color = '#fff';
         }
       }
+      var low = Math.max(1, state.low || 1);
+      var high = Math.min(100, state.high || 100);
+      var span = Math.max(1, high - low + 1);
+      var mbar = document.getElementById('nbMbar');
+      var mbarFill = document.getElementById('nbMbarFill');
+      var mbarCount = document.getElementById('nbMbarCount');
+      if (mbarFill) {
+        mbarFill.style.left = (low - 1) + '%';
+        mbarFill.style.width = span + '%';
+      }
+      if (mbar) mbar.classList.toggle('danger', low === high);
+      if (mbarCount) mbarCount.textContent = _tf('nb_side_left', span);
 
       // Message log
       var logEl = document.getElementById('nbLog');
@@ -296,24 +319,24 @@
         statusEl.className = 'nb-status';
         if (winner !== null && winner !== undefined) {
           if (winner >= 0) {
-            statusEl.textContent = '🏆 ' + (winner === playerIndex ? _t('nb_you_win') : _tf('nb_player_wins', pname(winner, playerIndex)));
+            statusEl.innerHTML = gi('trophy') + ' ' + esc(winner === playerIndex ? _t('nb_you_win') : _tf('nb_player_wins', pname(winner, playerIndex)));
             statusEl.classList.add('win');
           } else if (winner === -1) {
-            statusEl.textContent = _t('nb_draw');
+            statusEl.innerHTML = art(esc(_t('nb_draw')));
             statusEl.classList.add('danger');
           }
         } else if (state.lives && state.lives[playerIndex] <= 0) {
-          statusEl.textContent = _t('nb_eliminated');
+          statusEl.innerHTML = art(esc(_t('nb_eliminated')));
           statusEl.classList.add('muted');
         } else if (state.currentPlayer === playerIndex) {
           if (state.low === state.high) {
-            statusEl.textContent = _tf('nb_forced_guess', state.low);
+            statusEl.innerHTML = art(esc(_tf('nb_forced_guess', state.low)));
             statusEl.classList.add('danger');
           } else {
-            statusEl.textContent = _t('nb_your_turn');
+            statusEl.innerHTML = art(esc(_t('nb_your_turn')));
           }
         } else {
-          statusEl.textContent = _tf('nb_waiting_player', pname(state.currentPlayer, playerIndex));
+          statusEl.innerHTML = art(esc(_tf('nb_waiting_player', pname(state.currentPlayer, playerIndex))));
           statusEl.classList.add('muted');
         }
       }
@@ -321,7 +344,7 @@
       // Bomb icon — swap on game end
       var iconEl = document.getElementById('nbBombIcon');
       if (iconEl && winner !== null && winner !== undefined) {
-        iconEl.textContent = winner >= 0 ? '🎉' : '💀';
+        iconEl.innerHTML = gi(winner >= 0 ? 'party' : 'skull');
         iconEl.classList.add('win');
       }
 

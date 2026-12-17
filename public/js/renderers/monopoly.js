@@ -4,10 +4,10 @@
   window.gameRenderers = window.gameRenderers || new Map();
 
   var PLAYER_COLORS = ['#E74C3C','#3498DB','#2ECC71','#F39C12','#9B59B6','#1ABC9C'];
-  var PLAYER_EMOJIS = ['🔴','🔵','🟢','🟡','🟣','🩵'];
-  var DICE_FACES = ['⚀','⚁','⚂','⚃','⚄','⚅'];
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function drawIcon(name, x, y, size, tint, shade) { if (window.GameIcons) window.GameIcons.draw(ctx, name, x, y, size, tint, shade); }
 
-  var canvas, ctx, playerIndex, winnerIdx = null, _cont, wrapEl, sideEl, stageEl, cardLayerEl;
+  var canvas, ctx, playerIndex, winnerIdx = null, _cont, wasConnected = false, wrapEl, sideEl, stageEl, cardLayerEl;
   var W, H, CS, CO;        // 画布尺寸、边格短边、角格边长
   var cells = [];          // 28 个格子的几何
   var latestState = null;  // 最新服务端 state
@@ -22,7 +22,8 @@
   var anim = { running: false, rafId: null, queue: [], cur: null, startTime: 0, moving: null, floats: [], dice: null, total: null };
 
   function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return true;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
   function isAnimBusy() {
     return anim.running || !!anim.cur || anim.queue.length > 0;
@@ -65,6 +66,11 @@
     return (r * 0.299 + g * 0.587 + b * 0.114) > 156 ? '#2d2114' : '#fffdf7';
   }
   function nameOf(i) { return (window._players && window._players[i]) ? window._players[i].name : _t('mp_player') + ' ' + (i + 1); }
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
   function spName(sp) { return (window.__ACTIVE_LANG === 'en' && sp && sp.nameEn) ? sp.nameEn : (sp ? sp.name : ''); }
 
   // ---------- 布局 ----------
@@ -78,14 +84,20 @@
     }
     if (wrapEl) {
       // phone held sideways: board on the left, controls in a narrow column on the right
+      wrapEl.classList.toggle('mono-sideways', sideways);
       wrapEl.style.flexDirection = sideways ? 'row' : 'column';
       wrapEl.style.alignItems = sideways ? 'flex-start' : 'center';
       wrapEl.style.justifyContent = sideways ? 'center' : '';
       wrapEl.style.gap = sideways ? '12px' : '';
-      sideEl.style.cssText = sideways ? 'display:flex;flex-direction:column;align-items:center;width:210px;overflow-y:auto;' : 'display:contents;';
+      sideEl.style.cssText = sideways ? 'display:flex;flex-direction:column;align-items:center;width:220px;overflow-y:auto;' : 'display:contents;';
       sideEl.style.maxHeight = sideways ? Math.round(W) + 'px' : '';
       var pn = document.getElementById('mono-panel'), lg = document.getElementById('mono-legend');
-      if (pn) pn.style.maxWidth = sideways ? 'none' : W + 'px';
+      if (pn) {
+        pn.style.width = sideways ? '' : '100%';
+        pn.style.maxWidth = sideways ? 'none' : W + 'px';
+        pn.style.marginTop = sideways ? '0' : '10px';
+        pn.style.gap = sideways ? '5px' : '8px';
+      }
       if (lg) lg.style.maxWidth = sideways ? 'none' : W + 'px';
     }
     CS = W / 8.6;            // 6 边格 + 2 角格(1.3) = 6 + 2.6 = 8.6
@@ -212,6 +224,7 @@
     // 事件 log
     ctx.font = Math.floor(CS * 0.24) + 'px "Nunito", "LXGW WenKai", sans-serif';
     ctx.fillStyle = '#8a7a5e';
+    if (!eventLog.length && st.phase !== 'gameover') ctx.fillText(_t('mp_deed_hint'), W / 2, H / 2 + h * 0.27);
     for (var i = 0; i < eventLog.length; i++) {
       ctx.fillText(eventLog[i], W / 2, H / 2 + h * 0.27 + i * (CS * 0.3));
     }
@@ -263,25 +276,34 @@
     }
 
     // 类型图标 + 名称 + 价格
-    var cx = g.x + g.w / 2, cy = g.y + g.h / 2;
+    var cx = g.x + g.w / 2;
+    var textW = g.w - 4;
+    if (sp.type === 'property' && sp.color && (g.side === 'left' || g.side === 'right')) { // keep clear of the colour bar
+      cx += g.side === 'left' ? -bt / 2 : bt / 2;
+      textW -= bt;
+    }
     var icon = typeIcon(sp);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     var minDim = Math.min(g.w, g.h);
-    if (icon) {
-      ctx.font = Math.floor(minDim * 0.3) + 'px serif';
-      ctx.fillText(icon, cx, g.y + g.h * 0.36);
-    }
-    ctx.fillStyle = '#3a3020';
     var fs = Math.max(8, Math.floor(minDim * (icon ? 0.16 : 0.2)));
     ctx.font = fs + 'px "Nunito", "LXGW WenKai", sans-serif';
     var label = spName(sp) || (sp.type === 'chance' ? _t('mp_chance') : '');
+    var iconY = 0.36, iconSize = 0.36;
+    ctx.fillStyle = '#3a3020';
     if (label) {
-      var lines = wrapLabel(label, icon ? 8 : 10);
+      var fits = function (s) { return ctx.measureText(s).width <= textW; };
+      var lines = wrapLabel(label, icon ? 8 : 10, fits);
+      var widest = Math.max.apply(null, lines.map(function (ln) { return ctx.measureText(ln).width; }));
+      if (widest > textW) {
+        ctx.font = Math.max(6, fs * textW / widest) + 'px "Nunito", "LXGW WenKai", sans-serif';
+      }
       var textY = icon ? g.y + g.h * 0.64 : g.y + g.h * 0.45;
+      if (icon && lines.length > 1) { iconY = 0.2; iconSize = 0.28; textY = g.y + g.h * 0.58; }
       lines.forEach(function (ln, li) {
         ctx.fillText(ln, cx, textY + (li - (lines.length - 1) / 2) * (fs + 1));
       });
     }
+    if (icon) drawIcon(icon, cx, g.y + g.h * iconY, minDim * iconSize);
     if (sp.price) {
       ctx.fillStyle = g.side === 'top' ? priceTextColor(sp.color) : '#6b5537';
       ctx.font = '700 ' + Math.floor(fs * 0.9) + 'px "Nunito", "LXGW WenKai", sans-serif';
@@ -302,15 +324,17 @@
       // 房子/旅馆
       var houses = prop.houses || 0;
       if (houses > 0) {
-        var hy = g.y + g.h * 0.5;
+        // Between the name and the price, under the name unless the row would run into the colour bar
+        var hy = g.y + g.h * (g.side === 'top' ? 0.63 : 0.68);
+        var upright = g.side === 'left' || g.side === 'right';
+        var freeW = upright ? g.w - bt - ob : g.w;
+        var hs = houses >= 5 ? minDim * 0.3 : Math.min(minDim * 0.24, freeW * 0.96 / houses);
+        var half = (houses >= 5 ? hs : hs * houses) / 2;
+        var hx = g.side === 'left' ? Math.min(cx, g.x + freeW - half) : g.side === 'right' ? Math.max(cx, g.x + g.w - freeW + half) : cx;
         if (houses >= 5) {
-          ctx.font = Math.floor(Math.min(g.w, g.h) * 0.3) + 'px serif';
-          ctx.fillText('🏨', cx, hy);
+          drawIcon('hotel', hx, hy, hs);
         } else {
-          ctx.font = Math.floor(Math.min(g.w, g.h) * 0.2) + 'px serif';
-          var s = '';
-          for (var h = 0; h < houses; h++) s += '🏠';
-          ctx.fillText(s, cx, hy);
+          for (var h = 0; h < houses; h++) drawIcon('house', hx + (h - (houses - 1) / 2) * hs, hy, hs);
         }
       }
     }
@@ -321,9 +345,7 @@
     var bg = { go: '#d6f0d8', jail_visit: '#e8e8e8', free_parking: '#dff3df', go_to_jail: '#f6dcdc' }[sp.type] || '#f0ece0';
     ctx.fillStyle = bg; ctx.fillRect(g.x + 1, g.y + 1, g.w - 2, g.h - 2);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = Math.floor(g.w * 0.36) + 'px serif';
-    var icon = { go: '▶', jail_visit: '👮', free_parking: '🅿️', go_to_jail: '🚓' }[sp.type] || '';
-    ctx.fillText(icon, cx, cy - g.h * 0.12);
+    drawIcon({ go: 'go', jail_visit: 'jail', free_parking: 'parking', go_to_jail: 'policecar' }[sp.type], cx, cy - g.h * 0.12, g.w * 0.42);
     ctx.fillStyle = '#5a4a32'; ctx.font = 'bold ' + Math.floor(g.w * 0.17) + 'px "Nunito", "LXGW WenKai", sans-serif';
     var labelMap = { go: _t('mp_go'), jail_visit: _t('mp_jail_visit'), free_parking: _t('mp_free_parking'), go_to_jail: _t('mp_go_to_jail') };
     var label = labelMap[sp.type] || '';
@@ -331,18 +353,18 @@
   }
 
   function typeIcon(sp) {
-    return { railroad: '🚂', utility: '⚡', chance: '❓', tax: '💰' }[sp.type] || '';
+    return { railroad: 'train', utility: 'bolt', chance: 'chance', tax: 'money' }[sp.type] || '';
   }
 
-  function wrapLabel(s, per) {
-    if (s.length <= per) return [s];
+  function wrapLabel(s, per, fits) {
     var isCJK = /[\u4e00-\u9fff\u3400-\u4dbf]/.test(s);
+    if (s.length <= per && (isCJK || fits(s))) return [s];
     if (isCJK) return [s.slice(0, per), s.slice(per, per * 2)];
     var words = s.split(' ');
     var lines = []; var cur = '';
     for (var i = 0; i < words.length; i++) {
       var test = cur ? cur + ' ' + words[i] : words[i];
-      if (test.length > per && cur) { lines.push(cur); cur = words[i]; }
+      if ((test.length > per || !fits(test)) && cur) { lines.push(cur); cur = words[i]; }
       else cur = test;
     }
     if (cur) lines.push(cur);
@@ -479,7 +501,7 @@
 
     var hdr = document.createElement('div');
     hdr.className = 'mo-card-hdr';
-    hdr.textContent = '🎴 ' + ev.who;
+    hdr.innerHTML = gi('card') + '<span>' + escHtml(ev.who) + '</span>';
     front.appendChild(hdr);
 
     var txt = document.createElement('div');
@@ -596,7 +618,7 @@
 
     var iconEl = document.createElement('div');
     iconEl.className = 'mo-pop-icon';
-    iconEl.textContent = ev.icon || '🎴';
+    iconEl.innerHTML = gi(ev.icon || 'card');
     box.appendChild(iconEl);
 
     var titleEl = document.createElement('div');
@@ -677,6 +699,11 @@
   }
 
   function tick() {
+    if (wasConnected && (!_cont || !_cont.isConnected)) {
+      stopAnim();
+      anim.queue = [];
+      return;
+    }
     var now = Date.now();
     // 清理过期 float
     anim.floats = anim.floats.filter(function (f) { return now - f.start < f.dur; });
@@ -840,7 +867,7 @@
     var rolled = prevSnap && st.rollCount != null ? st.rollCount !== prevSnap.rollCount
       : moves.length > 0 && curMovesSig !== (prevSnap && prevSnap.movesSig) && moves[0].kind === 'walk' && moves[0].steps === (st.dice[0] + st.dice[1]);
     if (rolled && st.dice && st.dice[0]) {
-      evs.push({ type: 'dice', dur: isReduced() ? 150 : 1100, final: [st.dice[0], st.dice[1]] });
+      evs.push({ type: 'dice', dur: isReduced() ? 150 : 400, final: [st.dice[0], st.dice[1]] });
       // Hold on the result so the total can be read before the token starts walking.
       evs.push({ type: 'wait', dur: isReduced() ? 80 : 260 });
     }
@@ -876,7 +903,7 @@
         cardText: cText,
         effBadge: effBadge,
         tone: tone,
-        logLine: '🎴 ' + cText
+        logLine: cText
       });
     }
     function pushJailPopEv(pi) {
@@ -887,10 +914,10 @@
         manualDone: true,
         maxDur: 1100,
         dur: 900,
-        icon: '🚔',
+        icon: 'policecar',
         title: txt,
         tone: 'warn',
-        logLine: '🚔 ' + txt
+        logLine: txt
       });
     }
 
@@ -934,14 +961,14 @@
         manualDone: true,
         maxDur: 1800,
         dur: 1400,
-        icon: '💰',
+        icon: 'money',
         title: spLabel,
         sub: '-$' + tx.amount,
         tone: 'loss',
         space: tx.space,
         floatText: '-$' + tx.amount,
         floatColor: '#e74c3c',
-        logLine: '💰 ' + _tf('mp_paid_tax', actorLabel, spLabel, tx.amount)
+        logLine: _tf('mp_paid_tax', actorLabel, spLabel, tx.amount)
       });
     }
 
@@ -1039,6 +1066,7 @@
       tradeSig: tradeSignature(st.lastTrade),
       dice: st.dice ? [st.dice[0], st.dice[1]] : [0, 0],
       rollCount: st.rollCount,
+      round: st.round,
       owners: ownersOf(st),
       jail: (st.inJail || []).slice(),
       elim: (st.eliminated || []).slice()
@@ -1079,8 +1107,9 @@
     var effectBanner = buildCardEffectBanner(st, pi);
 
     var cashEl = document.createElement('div');
+    cashEl.className = 'mono-cash';
     cashEl.style.cssText = 'font-size:15px;font-weight:800;color:#5a4a32;';
-    cashEl.textContent = _tf('mp_cash', cash);
+    setText(cashEl, _tf('mp_cash', cash));
     panel.appendChild(cashEl);
 
     var roundInfo = buildRoundInfo(st);
@@ -1128,7 +1157,7 @@
       var buildable = getBuildableSpaces(st, pi);
       buildable.forEach(function (i) {
         var s = board[i];
-        addBtn(panel, '🏗 ' + spName(s) + ' (' + (st.properties[i].houses || 0) + '→' + ((st.properties[i].houses || 0) + 1) + ') $' + (s.price / 2), '', function () { wsSend({ type: 'build', spaceIndex: i }); }, '11px');
+        addBtn(panel, spName(s) + ' (' + (st.properties[i].houses || 0) + '→' + ((st.properties[i].houses || 0) + 1) + ') $' + (s.price / 2), '', function () { wsSend({ type: 'build', spaceIndex: i }); }, '11px', 'build');
       });
       addBtn(panel, _t('mp_trade'), '', function () { openTradeDialog(st, pi); });
       addBtn(panel, _t('mp_end_turn'), 'btn-primary', function () { wsSend({ type: 'end_turn' }); });
@@ -1150,6 +1179,7 @@
     var offer = st.tradeOffer;
     var board = st.board || [];
     var card = document.createElement('div');
+    card.className = 'mono-trade-offer-card';
     card.style.cssText = 'background:#fffdf7;border:2px solid #c8a45c;border-radius:10px;padding:12px;margin:8px 0;width:100%;max-width:480px;box-shadow:0 4px 12px rgba(0,0,0,0.08);';
 
     function propNames(arr) {
@@ -1170,7 +1200,8 @@
       card.appendChild(details);
 
       var btnRow = document.createElement('div');
-      btnRow.style.cssText = 'display:flex;gap:10px;justify-content:center;';
+      btnRow.className = 'mono-trade-offer-actions';
+      btnRow.style.cssText = 'display:flex;gap:8px;justify-content:center;width:100%;';
       addBtn(btnRow, _t('mp_trade_accept'), 'btn-primary', function() { wsSend({ type: 'trade_accept' }); });
       addBtn(btnRow, _t('mp_trade_decline'), '', function() { wsSend({ type: 'trade_decline' }); });
       card.appendChild(btnRow);
@@ -1181,7 +1212,8 @@
       card.appendChild(outMsg);
 
       var btnRow = document.createElement('div');
-      btnRow.style.cssText = 'display:flex;justify-content:center;';
+      btnRow.className = 'mono-trade-offer-actions';
+      btnRow.style.cssText = 'display:flex;justify-content:center;width:100%;';
       addBtn(btnRow, _t('mp_trade_cancel'), '', function() { wsSend({ type: 'trade_cancel' }); });
       card.appendChild(btnRow);
     } else {
@@ -1206,7 +1238,8 @@
 
     var header = document.createElement('div');
     header.style.cssText = 'font-size:16px;font-weight:700;color:#2c3e50;display:flex;justify-content:space-between;align-items:center;';
-    header.innerHTML = '<span>' + _t('mp_trade') + '</span>';
+    header.innerHTML = '<span></span>';
+    setText(header.firstChild, _t('mp_trade'));
     var closeCross = document.createElement('span');
     closeCross.style.cssText = 'cursor:pointer;font-size:18px;color:#888;';
     closeCross.textContent = '✕';
@@ -1347,7 +1380,8 @@
     renderTradeColumns();
 
     var footer = document.createElement('div');
-    footer.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:nowrap;';
+    footer.className = 'mono-trade-modal-actions';
+    footer.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:nowrap;width:100%;';
     addBtn(footer, _t('mp_trade_send'), 'btn-primary', function() {
       var targetIdx = parseInt(select.value, 10);
       var offerCash = offerSlider ? offerSlider.getValue() : 0;
@@ -1401,12 +1435,17 @@
     return el;
   }
 
-  function addBtn(panel, text, cls, onclick, fontSize) {
+  // Plain text, with any emoji from the language file swapped for its drawing
+  function setText(el, text, icon) {
+    if (window.GameIcons) el.innerHTML = (icon ? gi(icon) + ' ' : '') + window.GameIcons.inHtml(escHtml(text));
+    else el.textContent = text;
+  }
+
+  function addBtn(panel, text, cls, onclick, fontSize, icon) {
     var b = document.createElement('button');
     b.className = 'btn ' + (cls || '');
-    b.textContent = text;
+    setText(b, text, icon);
     b.style.whiteSpace = 'nowrap';
-    b.style.flexShrink = '0';
     if (fontSize) b.style.fontSize = fontSize;
     b.onclick = onclick;
     panel.appendChild(b);
@@ -1419,21 +1458,141 @@
     for (var p = 0; p < (st._playerCount || 0); p++) {
       var chip = document.createElement('div');
       var elim = st.eliminated && st.eliminated[p];
-      chip.style.cssText = 'padding:3px 10px;border-radius:12px;background:' + PLAYER_COLORS[p] + '22;border:1px solid ' + PLAYER_COLORS[p] + ';color:#333;' + (elim ? 'opacity:0.4;text-decoration:line-through;' : '');
-      chip.textContent = (p + 1) + '·' + nameOf(p) + ' $' + (st.cash[p] || 0);
-      if (p === playerIndex) chip.style.fontWeight = '700';
+      chip.className = 'mono-legend-chip' + (p === playerIndex ? ' is-me' : '') + (elim ? ' is-elim' : '');
+      chip.style.background = PLAYER_COLORS[p] + '22';
+      chip.style.borderColor = PLAYER_COLORS[p];
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'mono-chip-name';
+      nameSpan.textContent = (p + 1) + '·' + nameOf(p) + ' ';
+      var cashSpan = document.createElement('span');
+      cashSpan.className = 'mono-chip-cash';
+      cashSpan.textContent = '$' + (st.cash[p] || 0);
+      chip.appendChild(nameSpan);
+      chip.appendChild(cashSpan);
       legend.appendChild(chip);
     }
+  }
+
+  // ---------- 地契 ----------
+  // The print on a phone-sized board is tiny, so tapping a space (or resting the mouse on it) opens its deed.
+  var RAIL_RENT = [25, 50, 100, 200]; // mirrors RAILROAD_RENT in games/monopoly.js
+  var deed = { el: null, idx: -1, hoverTimer: null, byHover: false };
+
+  // What the deed says. Kept free of DOM so the test can compare it with the server's rules.
+  function deedInfo(st, idx) {
+    var sp = (st.board || [])[idx];
+    if (!sp || ['property', 'railroad', 'utility'].indexOf(sp.type) < 0) return null;
+    var props = st.properties || {};
+    var own = props[idx] || null;
+    var same = [];
+    st.board.forEach(function (b, i) {
+      if (b && b.type === sp.type && (sp.type !== 'property' || b.group === sp.group)) same.push(i);
+    });
+    var held = own ? same.filter(function (i) { return props[i] && props[i].owner === own.owner; }).length : 0;
+    var full = !!own && held === same.length;
+    var rows = [], now = -1;
+    if (sp.type === 'property') {
+      var h = own ? own.houses || 0 : -1;
+      rows = [{ k: _t('mp_deed_land'), v: sp.rent[0] }, { k: _t('mp_deed_full'), v: sp.rent[0] * 2 }];
+      for (var n = 1; n <= 4; n++) rows.push({ icon: 'house', k: '× ' + n, v: sp.rent[n] });
+      rows.push({ icon: 'hotel', k: '', v: sp.rent[5] });
+      if (own) now = h === 0 ? (full ? 1 : 0) : h + 1;
+    } else if (sp.type === 'railroad') {
+      rows = RAIL_RENT.map(function (v, i) { return { icon: 'train', k: '× ' + (i + 1), v: v }; });
+      if (own) now = held - 1;
+    }
+    return { sp: sp, owner: own ? own.owner : -1, rows: rows, now: now, build: sp.type === 'property' ? sp.price / 2 : 0 };
+  }
+  window._monoDeedInfo = deedInfo;
+
+  function closeDeed() {
+    clearTimeout(deed.hoverTimer);
+    if (deed.el) deed.el.remove();
+    deed.el = null; deed.idx = -1; deed.byHover = false;
+  }
+
+  function showDeed(idx, byHover) {
+    var info = latestState && deedInfo(latestState, idx);
+    if (!info) { closeDeed(); return; }
+    var fresh = deed.idx !== idx;
+    if (fresh) closeDeed();
+    window.injectStylesOnce('mono-deed-styles',
+      '.mono-deed{position:absolute;left:50%;top:50%;z-index:6;width:min(250px,74%);box-sizing:border-box;transform:translate(-50%,-50%);border-radius:14px;overflow:hidden;background:#fffdf8;color:#3a3020;line-height:1.35;box-shadow:0 2px 6px rgba(60,45,20,.2),0 18px 44px rgba(60,45,20,.36);cursor:pointer;}' +
+      '.mono-deed.is-hover{pointer-events:none;}' +
+      '.mono-deed-head{padding:10px 14px;text-align:center;font-size:19px;font-weight:800;}' +
+      '.mono-deed-body{padding:8px 14px 12px;font-size:14px;}' +
+      '.mono-deed-row{display:flex;justify-content:space-between;gap:12px;padding:3px 8px;margin:0 -8px;border-radius:7px;font-variant-numeric:tabular-nums;}' +
+      '.mono-deed-row.is-now{background:#f4e6c3;font-weight:800;}' +
+      '.mono-deed-foot{margin-top:6px;padding-top:7px;border-top:1px dashed #cbbfa6;}' +
+      '.mono-deed-own{display:inline-flex;align-items:center;gap:6px;min-width:0;}' +
+      '.mono-deed-own i{flex:none;width:11px;height:11px;border-radius:50%;}' +
+      '.mono-deed-own b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;}' +
+      '@media (orientation:landscape) and (max-height:540px){.mono-deed-head{padding:5px 12px;font-size:15px;}.mono-deed-body{padding:4px 14px 6px;font-size:12px;}.mono-deed-row{padding-block:1px;}.mono-deed-foot{margin-top:3px;padding-top:3px;}}');
+    var sp = info.sp;
+    var row = function (k, v, now) { return '<div class="mono-deed-row' + (now ? ' is-now' : '') + '"><span>' + k + '</span><span>' + v + '</span></div>'; };
+    var html = '<div class="mono-deed-head" style="background:' + (sp.color || '#6b5537') + ';color:' + (sp.color === '#F1C40F' || sp.color === '#F39C12' ? '#3a2a08' : '#fff') + '">' +
+      (typeIcon(sp) ? gi(typeIcon(sp)) + ' ' : '') + escHtml(spName(sp)) + '</div><div class="mono-deed-body">' +
+      info.rows.map(function (r, i) { return row((r.icon ? gi(r.icon) + ' ' : '') + r.k, '$' + r.v, i === info.now); }).join('') +
+      (sp.type === 'utility' ? '<div class="mono-deed-row">' + _t('mp_deed_utility') + '</div>' : '') +
+      '<div class="mono-deed-foot">' + row(_t('mp_deed_price'), '$' + sp.price) +
+      (info.build ? row(_t('mp_deed_build'), '$' + info.build) : '') +
+      row(_t('mp_deed_owner'), info.owner < 0 ? _t('mp_deed_none')
+        : '<span class="mono-deed-own"><i style="background:' + PLAYER_COLORS[info.owner % PLAYER_COLORS.length] + '"></i><b>' + escHtml(nameOf(info.owner)) + '</b></span>') +
+      '</div></div>';
+    if (!deed.el) {
+      deed.el = document.createElement('div');
+      deed.el.addEventListener('click', closeDeed);
+      stageEl.appendChild(deed.el);
+    }
+    deed.idx = idx; deed.byHover = !!byHover;
+    deed.el.className = 'mono-deed' + (byHover ? ' is-hover' : '');
+    if (deed.html !== html || fresh) { deed.el.innerHTML = html; deed.html = html; }
+    if (fresh && deed.el.animate) {
+      var small = isReduced() ? 'translate(-50%,-50%)' : 'translate(-50%,-50%) scale(.92)';
+      deed.el.animate([{ opacity: 0, transform: small }, { opacity: 1, transform: 'translate(-50%,-50%)' }], { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
+
+  function cellAt(e) {
+    var r = canvas.getBoundingClientRect();
+    var x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+    for (var i = 0; i < cells.length; i++) {
+      var g = cells[i];
+      if (g && x >= g.x && x < g.x + g.w && y >= g.y && y < g.y + g.h) return i;
+    }
+    return -1;
+  }
+
+  function bindDeeds() {
+    canvas.addEventListener('click', function (e) {
+      var i = cellAt(e);
+      if (i < 0 || (i === deed.idx && !deed.byHover)) closeDeed();
+      else showDeed(i, false);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      var i = cellAt(e);
+      canvas.style.cursor = i >= 0 && latestState && deedInfo(latestState, i) ? 'pointer' : '';
+      if (i === deed.idx || (deed.el && !deed.byHover)) return;
+      closeDeed();
+      if (i >= 0) deed.hoverTimer = setTimeout(function () { showDeed(i, true); }, 350);
+    });
+    canvas.addEventListener('pointerleave', function () {
+      clearTimeout(deed.hoverTimer);
+      if (deed.byHover) closeDeed();
+    });
   }
 
   // ---------- 渲染入口 ----------
   window.gameRenderers.set('monopoly', {
     init: function (container) {
+      if (window.injectStylesOnce) window.injectStylesOnce('mono-dark-styles', ':root[data-theme="dark"] .mono-cash{color:var(--text) !important}:root[data-theme="dark"] .mono-legend-chip{color:var(--text)}');
       container.innerHTML = '';
       latestState = displayState = prevSnap = null; eventLog = [];
       stopAnim(); anim.queue = []; anim.floats = [];
       clearIdle();
       _cont = container;
+      wasConnected = !!(container && container.isConnected);
       var wrap = document.createElement('div');
       wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;padding:6px;';
       container.appendChild(wrap);
@@ -1444,38 +1603,54 @@
       sideEl = document.createElement('div');
       canvas = document.createElement('canvas');
       canvas.style.cssText = 'border-radius:10px;box-shadow:0 4px 20px rgba(90,74,50,.18);display:block;';
+      if (canvas.setAttribute) {
+        var _mnInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('monopoly') : null;
+        var _mnLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+        var _mnCat = window.__LANG && window.__LANG[_mnLang] && window.__LANG[_mnLang].catalog && window.__LANG[_mnLang].catalog.monopoly;
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (_mnInfo && _mnInfo.name) || (_mnCat && _mnCat.name) || (_mnLang === 'en' ? 'Monopoly' : '大富翁'));
+      }
       stageEl.appendChild(canvas);
       cardLayerEl = document.createElement('div');
       cardLayerEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:10px;';
       stageEl.appendChild(cardLayerEl);
       wrap.appendChild(sideEl);
       ctx = canvas.getContext('2d');
-      computeSize();
-      if (window._monoResize) window.removeEventListener('resize', window._monoResize);
-      window._monoResize = function () { computeSize(); if (displayState) drawFrame(displayState); };
-      window.addEventListener('resize', window._monoResize);
       var panel = document.createElement('div');
       panel.id = 'mono-panel';
-      panel.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;max-width:' + W + 'px' + ';justify-content:center;';
+      panel.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;justify-content:center;';
       sideEl.appendChild(panel);
       var legend = document.createElement('div');
       legend.id = 'mono-legend';
-      legend.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;justify-content:center;max-width:' + W + 'px' + ';';
       sideEl.appendChild(legend);
+      computeSize();
+      closeDeed();
+      bindDeeds();
+      if (window._monoResize) window.removeEventListener('resize', window._monoResize);
+      window._monoResize = function () { computeSize(); if (displayState) drawFrame(displayState); };
+      window.addEventListener('resize', window._monoResize);
     },
 
     render: function (st, container, pi, winner) {
       playerIndex = pi;
       winnerIdx = (winner === null || winner === undefined) ? null : winner;
       if (!st || !st.positions) return;
+      if (container && container.isConnected) wasConnected = true;
 
       var firstOrNewGame = !displayState || !prevSnap;
+      var isReset = prevSnap && (
+        (st.rollCount != null && prevSnap.rollCount != null && st.rollCount < prevSnap.rollCount) ||
+        (st.round != null && prevSnap.round != null && st.round < prevSnap.round)
+      );
       latestState = st;
+      if (deed.el) showDeed(deed.idx, deed.byHover); // owner or houses may have changed
 
-      if (firstOrNewGame) {
+      if (firstOrNewGame || isReset) {
+        stopAnim();
+        anim.queue = [];
         displayState = cloneForDisplay(st);
         prevSnap = snapOf(st);
-        eventLog = [];
+        if (firstOrNewGame) eventLog = [];
         drawFrame(displayState);
         buildPanel(displayState);
         buildLegend(st);

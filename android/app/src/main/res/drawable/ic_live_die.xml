@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The die that walks along the seats in the Live Update -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFBF2" android:strokeColor="#FFB9954F" android:strokeWidth="1.6"
+        android:pathData="M7,2.5h10a4.5,4.5 0 0 1 4.5,4.5v10a4.5,4.5 0 0 1 -4.5,4.5h-10a4.5,4.5 0 0 1 -4.5,-4.5v-10a4.5,4.5 0 0 1 4.5,-4.5z" />
+    <path android:fillColor="#FF2B2620"
+        android:pathData="M6.2,8a1.8,1.8 0 1 0 3.6,0a1.8,1.8 0 1 0 -3.6,0z
+            M14.2,8a1.8,1.8 0 1 0 3.6,0a1.8,1.8 0 1 0 -3.6,0z
+            M6.2,16a1.8,1.8 0 1 0 3.6,0a1.8,1.8 0 1 0 -3.6,0z
+            M14.2,16a1.8,1.8 0 1 0 3.6,0a1.8,1.8 0 1 0 -3.6,0z" />
+    <path android:fillColor="#FFC8452F" android:pathData="M10,12a2,2 0 1 0 4,0a2,2 0 1 0 -4,0z" />
+</vector>

@@ -5,18 +5,81 @@
   var ROWS = 8, COLS = 8;
   var BOARD_COLOR = '#2f5d4a';
   var BOARD_BORDER = '#7a5a3a';
+  var _playerIndex = null;
+  var _ghost = null;
+  var _prevTurn = null;
+  var _tapHintDismissed = false;
+  var _docClickAttached = false;
 
-  var animState = {
-    running: false,
-    rafId: null,
-    type: 'none',
-    startTime: 0,
-    flipPieces: [],
-    flipDuration: 300,
-  };
+  function isCoarsePointer() {
+    return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  }
+
+  function currentPlayerIndex() {
+    if (_playerIndex !== null && !Number.isNaN(_playerIndex)) return _playerIndex;
+    var raw = parseInt(sessionStorage.getItem('playerIndex'), 10);
+    return Number.isNaN(raw) ? -1 : raw;
+  }
+
+  function isLegalReversiMove(state, row, col) {
+    var legalMoves = (state && state.legalMoves) || [];
+    for (var i = 0; i < legalMoves.length; i++) {
+      if (legalMoves[i].row === row && legalMoves[i].col === col) return true;
+    }
+    return false;
+  }
+
+  var PLACE_DUR = 150;
+  var FLIP_BASE_DELAY = 150;
+  var FLIP_DUR = 250;
+  var TOTAL_CAP = 500;
+  var PULSE_DUR = 200;
+
+  var _rafId = null;
+  var _placeAnim = null;      // { row, col, start, dur }
+  var _flipAnims = [];        // [{ row, col, fromSide, toSide, delay, dur, startTime, scaleX }]
+  var _flipStart = 0;
+  var _lastMovePulse = null;  // { row, col, start, dur }
 
   var prevBoard = null;
   var prevMoveLen = null, prevPassCount = null;
+
+  function nowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+  }
+
+  function isReduced() {
+    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
+  }
+
+  function hasActiveAnims() {
+    return !!(_placeAnim || _flipAnims.length > 0 || _lastMovePulse);
+  }
+
+  function ensureTick() {
+    if (_rafId || isReduced() || !canvas || canvas.isConnected === false) return;
+    if (hasActiveAnims() && typeof requestAnimationFrame === 'function') {
+      _rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function stopAnimLoop() {
+    _placeAnim = null;
+    _flipAnims = [];
+    _flipStart = 0;
+    _lastMovePulse = null;
+    if (_rafId) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(_rafId);
+      _rafId = null;
+    }
+  }
+
+  function redrawFrame() {
+    if (!canvas || !window._rvState || hasActiveAnims()) return;
+    var dpr = window.devicePixelRatio || 1;
+    ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    drawFrame(nowMs());
+  }
 
   function drawCell(r, c, x, y, size) {
     ctx.strokeStyle = 'rgba(0,0,0,0.12)';
@@ -24,9 +87,10 @@
     ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
   }
 
-  function drawPiece(x, y, radius, side, scaleX) {
+  function drawPiece(x, y, radius, side, scaleX, alpha) {
     var sx = scaleX !== undefined ? scaleX : 1;
     ctx.save();
+    if (alpha != null && alpha < 1) ctx.globalAlpha = alpha;
     ctx.translate(x, y);
     ctx.scale(sx, 1);
 
@@ -62,54 +126,64 @@
     ctx.restore();
   }
 
-  function startAnimLoop() {
-    if (animState.running) return;
-    animState.running = true;
-    animState.startTime = performance.now();
-    animTick();
-  }
-
-  function stopAnimLoop() {
-    animState.running = false;
-    animState.type = 'none';
-    animState.flipPieces = [];
-    if (animState.rafId) {
-      cancelAnimationFrame(animState.rafId);
-      animState.rafId = null;
+  function tick(now) {
+    _rafId = null;
+    if (!canvas || canvas.isConnected === false) {
+      stopAnimLoop();
+      return;
     }
-  }
+    var ts = typeof now === 'number' ? now : nowMs();
+    if (isReduced()) {
+      stopAnimLoop();
+      drawFrame(ts);
+      return;
+    }
 
-  function animTick(now) {
-    if (!animState.running) return;
-    now = now || performance.now();
-    var elapsed = now - animState.startTime;
-
-    if (animState.type === 'flip') {
+    if (_placeAnim && ts - _placeAnim.start >= _placeAnim.dur) {
+      _placeAnim = null;
+    }
+    if (_flipAnims.length > 0) {
+      var elapsed = ts - _flipStart;
       var allDone = true;
-      for (var i = 0; i < animState.flipPieces.length; i++) {
-        var fp = animState.flipPieces[i];
+      for (var i = 0; i < _flipAnims.length; i++) {
+        var fp = _flipAnims[i];
         var pieceElapsed = elapsed - fp.delay;
-        if (pieceElapsed < 0) { allDone = false; continue; }
-        var t = Math.min(pieceElapsed / animState.flipDuration, 1.0);
+        if (pieceElapsed < 0) {
+          fp.scaleX = 1;
+          allDone = false;
+          continue;
+        }
+        var t = Math.min(pieceElapsed / fp.dur, 1.0);
         fp.scaleX = 1 - 2 * t;
-        fp.progress = t;
         if (t < 1.0) allDone = false;
       }
-      if (allDone) stopAnimLoop();
+      if (allDone) {
+        _flipAnims = [];
+        _flipStart = 0;
+      }
+    }
+    if (_lastMovePulse && ts - _lastMovePulse.start >= _lastMovePulse.dur) {
+      _lastMovePulse = null;
     }
 
-    drawFrame(now);
-
-    if (animState.running) {
-      animState.rafId = requestAnimationFrame(animTick);
-    } else {
-      animState.rafId = null;
-    }
+    drawFrame(ts);
+    ensureTick();
   }
 
   function cloneBoard(board) {
     if (!board) return null;
     return board.map(function(row) { return row.slice(); });
+  }
+
+  function boardsEqual(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var r = 0; r < a.length; r++) {
+      if (!b[r] || a[r].length !== b[r].length) return false;
+      for (var c = 0; c < a[r].length; c++) {
+        if (a[r][c] !== b[r][c]) return false;
+      }
+    }
+    return true;
   }
 
   function detectFlip(prev, curr) {
@@ -133,7 +207,8 @@
 
   function drawFrame(now) {
     var state = window._rvState;
-    if (!state || !state.board) return;
+    if (!state || !state.board || !canvas) return;
+    var ts = typeof now === 'number' ? now : nowMs();
 
     var dpr = window.devicePixelRatio || 1;
     ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
@@ -170,7 +245,8 @@
       ctx.fill();
     }
 
-    if (state.lastMove && animState.type !== 'flip') {
+    var isFlipping = _flipAnims.length > 0;
+    if (state.lastMove && !isFlipping && !_placeAnim) {
       var lmx = margin + state.lastMove.col * cs + cs / 2;
       var lmy = margin + state.lastMove.row * cs + cs / 2;
       ctx.strokeStyle = '#c8a45c';
@@ -181,12 +257,12 @@
     }
 
     var legalMoves = state.legalMoves || [];
-    if (animState.type !== 'flip') {
+    var pi2 = currentPlayerIndex();
+    if (!isFlipping && !_placeAnim) {
       for (var mi = 0; mi < legalMoves.length; mi++) {
         var mv = legalMoves[mi];
         var dotX = margin + mv.col * cs + cs / 2;
         var dotY = margin + mv.row * cs + cs / 2;
-        var pi2 = parseInt(sessionStorage.getItem('playerIndex'));
         var dotColor = pi2 === 0 ? 'rgba(30,30,30,0.4)' : 'rgba(255,255,255,0.5)';
         ctx.fillStyle = dotColor;
         ctx.beginPath();
@@ -197,11 +273,10 @@
 
     var pieceRadius = cs * 0.38;
     var animFlipMap = {};
-    if (animState.type === 'flip') {
-      for (var ai = 0; ai < animState.flipPieces.length; ai++) {
-        var afp = animState.flipPieces[ai];
-        var key = afp.row + ',' + afp.col;
-        animFlipMap[key] = afp;
+    if (isFlipping) {
+      for (var ai = 0; ai < _flipAnims.length; ai++) {
+        var afp = _flipAnims[ai];
+        animFlipMap[afp.row + ',' + afp.col] = afp;
       }
     }
 
@@ -214,7 +289,11 @@
         var py = margin + pr * cs + cs / 2;
         var fKey = pr + ',' + pc;
 
-        if (animFlipMap[fKey]) {
+        if (_placeAnim && _placeAnim.row === pr && _placeAnim.col === pc && ts - _placeAnim.start < _placeAnim.dur) {
+          var pp = Math.max(0, Math.min(1, (ts - _placeAnim.start) / _placeAnim.dur));
+          var pe = 1 - Math.pow(1 - pp, 2);
+          drawPiece(px, py, pieceRadius * (1.25 - 0.25 * pe), val, 1, 0.45 + 0.55 * pe);
+        } else if (animFlipMap[fKey]) {
           var fp = animFlipMap[fKey];
           var absScaleX = Math.abs(fp.scaleX);
           var displaySide = fp.scaleX > 0 ? fp.fromSide : fp.toSide;
@@ -225,47 +304,41 @@
       }
     }
 
-    var scoreY = margin;
-    var scoreX = margin - 40;
-    if (scoreX > 30) {
-      ctx.fillStyle = '#333';
-      ctx.beginPath();
-      ctx.arc(scoreX, scoreY + 12, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 9px system-ui,-apple-system,sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('' + (state.scores ? state.scores[0] : 2), scoreX, scoreY + 13);
-
-      ctx.fillStyle = '#eee';
-      ctx.strokeStyle = '#999';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(scoreX, scoreY + 36, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#333';
-      ctx.fillText('' + (state.scores ? state.scores[1] : 2), scoreX, scoreY + 37);
-    }
-
-    var statusY = margin + boardH + 28;
-    ctx.fillStyle = '#333';
-    ctx.font = 'bold 15px system-ui,-apple-system,sans-serif';
-    ctx.textAlign = 'center';
-    var pi3 = parseInt(sessionStorage.getItem('playerIndex'));
-    if (state.winner != null) {
-      ctx.font = '13px system-ui,-apple-system,sans-serif';
-      ctx.fillStyle = '#666';
-      ctx.fillText((state.scores ? state.scores[0] : 0) + ' : ' + (state.scores ? state.scores[1] : 0), W / 2, statusY + 20);
-    } else {
-      if (state.currentPlayer === pi3) {
-        ctx.fillStyle = '#c8a45c';
-        ctx.fillText(window._t('rv_your_turn'), W / 2, statusY);
-      } else {
-        var cp = (window.gamePlayers || [])[state.currentPlayer];
-        ctx.fillText(window._t('rv_opponent_turn') + ' · ' + (cp ? cp.name : window._t('ch_waiting')), W / 2, statusY);
+    if (_lastMovePulse) {
+      var lpElapsed = ts - _lastMovePulse.start;
+      if (lpElapsed >= 0 && lpElapsed < _lastMovePulse.dur) {
+        var lpP = lpElapsed / _lastMovePulse.dur;
+        var lpE = 1 - Math.pow(1 - lpP, 2);
+        var lpx = margin + _lastMovePulse.col * cs + cs / 2;
+        var lpy = margin + _lastMovePulse.row * cs + cs / 2;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(200, 164, 92, ' + (0.82 * (1 - lpP)).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(2, cs * 0.06) * (1 - 0.35 * lpP);
+        ctx.beginPath();
+        ctx.arc(lpx, lpy, cs * (0.38 + 0.22 * lpE), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
     }
+
+    var hasGhost = !!(_ghost && !isFlipping && !_placeAnim && state.winner == null && state.currentPlayer === pi2 && isLegalReversiMove(state, _ghost.row, _ghost.col));
+    if (hasGhost) {
+      var gx = margin + _ghost.col * cs + cs / 2;
+      var gy = margin + _ghost.row * cs + cs / 2;
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      drawPiece(gx, gy, pieceRadius, pi2, 1);
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = '#c8a45c';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(gx, gy, pieceRadius + 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (window.setStageHint) window.setStageHint(isCoarsePointer() && hasGhost && !_tapHintDismissed ? window._t('board_tap_again') : '');
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -287,10 +360,21 @@
       canvas = document.createElement('canvas');
       canvas.id = 'rvCanvas';
       canvas.style.cssText = 'width:100%;display:block;border-radius:16px;touch-action:manipulation;';
+      if (canvas.setAttribute) {
+        var _rvInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('reversi') : null;
+        var _rvLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
+        var _rvCat = window.__LANG && window.__LANG[_rvLang] && window.__LANG[_rvLang].catalog && window.__LANG[_rvLang].catalog.reversi;
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', (_rvInfo && _rvInfo.name) || (_rvCat && _rvCat.name) || (_rvLang === 'en' ? 'Reversi' : '黑白棋'));
+      }
       container.appendChild(canvas);
       ctx = canvas.getContext('2d');
       prevMoveLen = null;
       prevPassCount = null;
+      _playerIndex = null;
+      _ghost = null;
+      _prevTurn = null;
+      _tapHintDismissed = false;
 
       stopAnimLoop();
       prevBoard = null;
@@ -298,20 +382,24 @@
       var resize = function() {
         var fit = window.boardFit(container);
         var avW = fit.w;
-        var avH = fit.h - 50;
+        var avH = fit.h - 8;
         W = Math.min(avW, avH, 720);
         W = Math.max(W, 240);
         var dpr = window.devicePixelRatio || 1;
         margin = 14;
         cs = (W - margin * 2) / Math.max(COLS, 8);
-        H = margin * 2 + cs * Math.max(ROWS, 8) + 50;
+        H = margin * 2 + cs * Math.max(ROWS, 8) + 4;
         canvas.width = W * dpr; canvas.height = H * dpr;
         canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.scale(dpr, dpr);
-        if (animState.type !== 'flip') {
+        // Animations are stored as squares + start time, so they carry on at the new size
+        if (window._rvState) {
+          if (window._rvState.board) prevBoard = cloneBoard(window._rvState.board);
+          prevMoveLen = (window._rvState.moveHistory || []).length;
+          prevPassCount = window._rvState.passCount || 0;
           var dpr2 = window.devicePixelRatio || 1;
           ctx.clearRect(0, 0, canvas.width / dpr2, canvas.height / dpr2);
-          drawFrame(null);
+          drawFrame(nowMs());
         }
       };
       resize(); if (window._reversiResize) window.removeEventListener('resize', window._reversiResize); window._reversiResize = resize; window.addEventListener('resize', resize);
@@ -320,50 +408,112 @@
         var rect = canvas.getBoundingClientRect();
         var x = (e.clientX - rect.left) * (W / rect.width);
         var y = (e.clientY - rect.top) * (H / rect.height);
-        var col = Math.round((x - margin - cs / 2) / cs);
-        var row = Math.round((y - margin - cs / 2) / cs);
-        if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return;
+        var col = Math.floor((x - margin) / cs);
+        var row = Math.floor((y - margin) / cs);
 
         var state = window._rvState;
-        var pi = parseInt(sessionStorage.getItem('playerIndex'));
+        var pi = currentPlayerIndex();
         if (!state || state.winner != null) return;
-        if (state.currentPlayer !== pi) return;
 
-        var legalMoves = state.legalMoves || [];
-        var isLegal = false;
-        for (var i = 0; i < legalMoves.length; i++) {
-          if (legalMoves[i].row === row && legalMoves[i].col === col) {
-            isLegal = true;
-            break;
+        if (col < 0 || col >= COLS || row < 0 || row >= ROWS) {
+          if (_ghost) { _ghost = null; redrawFrame(); }
+          if (state.currentPlayer === pi && y > margin + cs * ROWS + 5) {
+            var legalMoves = state.legalMoves || [];
+            if (legalMoves.length === 0) window.makeGameMove({ pass: true });
           }
+          return;
         }
-        if (!isLegal) return;
+        if (state.currentPlayer !== pi) {
+          if (_ghost) { _ghost = null; redrawFrame(); }
+          return;
+        }
 
+        if (!isLegalReversiMove(state, row, col)) {
+          if (_ghost) { _ghost = null; redrawFrame(); }
+          if (isCoarsePointer() && window.showToast) {
+            var taken = state.board && state.board[row] && state.board[row][col] !== null;
+            window.showToast(window._t(taken ? 'toast_cell_taken' : 'rv_illegal_point'));
+          }
+          return;
+        }
+
+        if (isCoarsePointer()) {
+          if (_ghost && _ghost.row === row && _ghost.col === col) {
+            _ghost = null;
+            _tapHintDismissed = true;
+            redrawFrame();
+            window.makeGameMove({ row: row, col: col });
+          } else {
+            _ghost = { row: row, col: col };
+            redrawFrame();
+          }
+          return;
+        }
+
+        _ghost = null;
         window.makeGameMove({ row: row, col: col });
       });
 
-      canvas.addEventListener('click', function(e) {
+      canvas.addEventListener('mousemove', function(e) {
+        if (isCoarsePointer()) return;
         var rect = canvas.getBoundingClientRect();
+        var x = (e.clientX - rect.left) * (W / rect.width);
         var y = (e.clientY - rect.top) * (H / rect.height);
+        var col = Math.floor((x - margin) / cs);
+        var row = Math.floor((y - margin) / cs);
         var state = window._rvState;
-        var pi = parseInt(sessionStorage.getItem('playerIndex'));
-        if (!state || state.winner != null || state.currentPlayer !== pi) return;
-        if (y > margin + cs * ROWS + 5) {
-          var legalMoves = state.legalMoves || [];
-          if (legalMoves.length === 0) {
-            window.makeGameMove({ pass: true });
-          }
+        var pi = currentPlayerIndex();
+        var next = null;
+        if (state && state.winner == null && state.currentPlayer === pi &&
+            col >= 0 && col < COLS && row >= 0 && row < ROWS && isLegalReversiMove(state, row, col)) {
+          next = { row: row, col: col };
         }
+        var changed = (next && (!_ghost || _ghost.row !== next.row || _ghost.col !== next.col)) || (!next && _ghost);
+        _ghost = next;
+        if (changed) redrawFrame();
       });
+
+      canvas.addEventListener('mouseleave', function() {
+        if (isCoarsePointer()) return;
+        if (_ghost) { _ghost = null; redrawFrame(); }
+      });
+
+      if (!_docClickAttached) {
+        _docClickAttached = true;
+        document.addEventListener('click', function(e) {
+          if (!isCoarsePointer()) return;
+          if (!_ghost || !canvas || !canvas.isConnected) return;
+          if (e.target === canvas) return;
+          _ghost = null;
+          redrawFrame();
+        });
+      }
     },
 
     render: function(state, container, playerIndex, winner) {
       window._rvState = state;
+      _playerIndex = playerIndex;
       if (!canvas || !state || !state.board) return;
 
       var mh = state.moveHistory || [];
       var pc = state.passCount || 0;
-      if (prevMoveLen === null || (mh.length === 0 && pc === 0 && (prevMoveLen > 0 || prevPassCount > 0))) {
+      var ts = nowMs();
+      var reduced = isReduced();
+      var turnChanged = _prevTurn !== null && _prevTurn !== state.currentPlayer;
+      var mhLenChanged = prevMoveLen !== null && mh.length !== prevMoveLen;
+      _prevTurn = state.currentPlayer;
+      if (turnChanged || mhLenChanged || state.winner != null || state.currentPlayer !== playerIndex) {
+        _ghost = null;
+      } else if (_ghost && !isLegalReversiMove(state, _ghost.row, _ghost.col)) {
+        _ghost = null;
+      }
+
+      var isFirst = prevMoveLen === null || !prevBoard;
+      var isUndoOrReset = !isFirst && (mh.length < prevMoveLen || (mh.length === 0 && pc === 0 && (prevMoveLen > 0 || prevPassCount > 0)));
+      var isJump = !isFirst && (mh.length - prevMoveLen > 1);
+      var isSingleMove = !isFirst && mh.length === prevMoveLen + 1;
+
+      if (isFirst || isUndoOrReset) {
         prevMoveLen = mh.length;
         prevPassCount = pc;
       } else {
@@ -388,50 +538,64 @@
       if (COLS !== newSize) {
         COLS = newSize;
         ROWS = newSize;
-        // Recalc canvas size to fit the new board
         var fit = window.boardFit(container);
         var avW = fit.w;
-        var avH = fit.h - 50;
+        var avH = fit.h - 8;
         W = Math.min(avW, avH, 720);
         W = Math.max(W, 240);
         var dpr2 = window.devicePixelRatio || 1;
         cs = (W - margin * 2) / Math.max(COLS, 8);
-        H = margin * 2 + cs * Math.max(ROWS, 8) + 50;
+        H = margin * 2 + cs * Math.max(ROWS, 8) + 4;
         canvas.width = W * dpr2; canvas.height = H * dpr2;
         canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.scale(dpr2, dpr2);
-        // Board shape changed — discard stale flip-detection snapshot from a
-        // previous (different-sized) board; otherwise detectFlip would index
-        // out of bounds and throw, leaving the new board unrendered.
         prevBoard = null;
         stopAnimLoop();
       }
 
-      if (!animState.running && prevBoard && animState.type !== 'flip' && state.board) {
+      if (reduced || isFirst || isUndoOrReset || isJump) {
+        if (reduced || isUndoOrReset || isJump) stopAnimLoop();
+      } else if (isSingleMove && prevBoard) {
         var diff = detectFlip(prevBoard, state.board);
-        if (diff && diff.flipped.length > 0) {
+        if (diff && diff.placed) {
           stopAnimLoop();
-          animState.type = 'flip';
-          animState.flipPieces = diff.flipped.map(function(f, idx) {
-            return {
-              row: f.row, col: f.col,
-              fromSide: f.fromSide, toSide: f.toSide,
-              delay: idx * 120,
-              scaleX: 1, progress: 0,
-            };
-          });
-          animState.startTime = performance.now();
-          startAnimLoop();
+          _placeAnim = { row: diff.placed.row, col: diff.placed.col, start: ts, dur: PLACE_DUR };
+          _lastMovePulse = { row: diff.placed.row, col: diff.placed.col, start: ts + PLACE_DUR, dur: PULSE_DUR };
+          if (diff.flipped.length > 0) {
+            var maxRing = 0;
+            var rings = [];
+            for (var fi = 0; fi < diff.flipped.length; fi++) {
+              var f = diff.flipped[fi];
+              var ring = Math.max(0, Math.max(Math.abs(f.row - diff.placed.row), Math.abs(f.col - diff.placed.col)) - 1);
+              if (ring > maxRing) maxRing = ring;
+              rings.push(ring);
+            }
+            var maxStagger = Math.max(0, TOTAL_CAP - FLIP_BASE_DELAY - FLIP_DUR);
+            var step = maxRing > 0 ? Math.min(30, maxStagger / maxRing) : 0;
+            _flipStart = ts;
+            _flipAnims = diff.flipped.map(function(f, idx) {
+              return {
+                row: f.row,
+                col: f.col,
+                fromSide: f.fromSide,
+                toSide: f.toSide,
+                delay: FLIP_BASE_DELAY + rings[idx] * step,
+                dur: FLIP_DUR,
+                scaleX: 1,
+              };
+            });
+          }
         }
+      } else if (prevBoard && !boardsEqual(prevBoard, state.board)) {
+        stopAnimLoop();
       }
 
       prevBoard = cloneBoard(state.board);
 
-      if (animState.running) return;
-
       var dpr = window.devicePixelRatio || 1;
       ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      drawFrame(null);
+      drawFrame(ts);
+      if (!reduced) ensureTick();
     }
   });
 })();

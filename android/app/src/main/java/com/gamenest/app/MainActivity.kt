@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,7 +21,9 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -27,7 +31,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -41,50 +47,54 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.NetworkInterface
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var transitions: PageTransitions
+    private lateinit var keepAlive: KeepAlive
     private val handler = Handler(Looper.getMainLooper())
 
     /** True while a game requested landscape + hidden system bars (see WebAppBridge). */
     private var immersive = false
+    private var openedInBrowser = false // the page is in the phone's own browser, served from here
 
     // Android 16 + targetSdk 36 no longer calls onBackPressed(): back goes through this callback.
     // Enabled only on the room/game page. Each back does one step (public/js/back-preview.js
     // window.__gnBack): close an open bottom sheet, else leave fullscreen, else go back to the lobby
     // like the page's own button (seat kept 5 min, lobby shows the resume banner). In the lobby it
     // is off, so back exits the app with the system's predictive back-to-home animation.
-    // On Android 14+ the gesture's progress is forwarded to window.__gnBackPreview, which shrinks
-    // the page toward the swiped edge while the finger moves (predictive back preview).
+    // On Android 14+ the page shrinks under the finger with the lobby behind it (PageTransitions).
     private val backToLobby = object : OnBackPressedCallback(false) {
-        override fun handleOnBackStarted(backEvent: BackEventCompat) = sendBackPreview("start", backEvent)
+        override fun handleOnBackStarted(backEvent: BackEventCompat) =
+            transitions.backStarted(backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
 
-        override fun handleOnBackProgressed(backEvent: BackEventCompat) = sendBackPreview("progress", backEvent)
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) = transitions.backProgressed(backEvent.progress)
 
-        override fun handleOnBackCancelled() {
-            binding.webview.evaluateJavascript("window.__gnBackPreview && window.__gnBackPreview('cancel', 0, 'left')", null)
-        }
+        override fun handleOnBackCancelled() = transitions.backCancelled()
 
         override fun handleOnBackPressed() {
+            transitions.backCommitted()
             binding.webview.evaluateJavascript(
                 "(function(){ if (window.__gnBack) return window.__gnBack(); if (window.doLeaveRoom) { window.doLeaveRoom(); return 'left'; } return 'none'; })()"
             ) { result ->
-                if (result?.trim('"') == "none") binding.webview.loadUrl(SERVER_URL)
+                val did = result?.trim('"')
+                if (did != "left") transitions.backCancelled()
+                if (did == "none") binding.webview.loadUrl(SERVER_URL)
             }
         }
     }
 
-    private fun sendBackPreview(phase: String, e: BackEventCompat) {
-        val edge = if (e.swipeEdge == BackEventCompat.EDGE_RIGHT) "right" else "left"
-        val p = String.format(java.util.Locale.US, "%.3f", e.progress)
-        binding.webview.evaluateJavascript("window.__gnBackPreview && window.__gnBackPreview('$phase', $p, '$edge')", null)
+    private fun updateBackCallback(url: String?) {
+        lastUrl = url
+        backToLobby.isEnabled = url?.substringBefore('?')?.endsWith("/game.html") == true
+        if (url != null && !hostingRoom()) RoomService.close()
     }
 
-    private fun updateBackCallback(url: String?) {
-        backToLobby.isEnabled = url?.substringBefore('?')?.endsWith("/game.html") == true
-    }
+    /** True while the WebView shows a room that lives on this phone's own server. */
+    private fun hostingRoom(): Boolean = backToLobby.isEnabled && lastUrl?.startsWith(SERVER_URL) == true
 
     companion object {
         private const val TAG = "LocalGames"
@@ -92,6 +102,15 @@ class MainActivity : AppCompatActivity() {
         private const val SERVER_PORT = 3000
         private const val SERVER_URL = "http://localhost:$SERVER_PORT"
         private const val HAPTIC_THROTTLE_MS = 30L
+        private const val STATE_URL = "url"
+        // The page is laid out for text up to this size; larger system fonts burst the tables
+        private const val MAX_TEXT_ZOOM = 115
+        // The tables use CSS :has() and container queries; phones without Google Play may have an older WebView
+        private const val MIN_WEBVIEW = 105
+
+        // Node can run only once per process, but the activity may be created again (back out and
+        // reopen on Android 11 and older, recreate() after the page process died).
+        private val nodeStarted = AtomicBoolean(false)
         private val HAPTIC_EVENTS = setOf("turn", "card", "win", "lose", "invalid", "dice", "tick")
 
         // Cellular (rmnet/ccmni/pdp/clat), VPN (tun/ppp/ipsec) and other interfaces no LAN peer can reach.
@@ -116,17 +135,16 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        transitions = PageTransitions(window, binding.webview, binding.lobbyShot, binding.lobbyDim)
+        keepAlive = KeepAlive(this)
+        if (!nodeStarted.get()) keepAlive.processStarted()
 
-        // Push status bar below system notch/camera cutout
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            binding.statusBar.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = statusBars.top
-            }
-            insets
-        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets -> applyInsets(view, insets) }
+        applyImmersive(false)
 
-        binding.statusBar.text = if (resources.configuration.locales[0].language.startsWith("en")) "🚀 Starting game server..." else "🚀 正在启动游戏服务器…"
+        // Only within the same process: after a process death the room is gone with the server
+        if (nodeStarted.get()) updateBackCallback(savedInstanceState?.getString(STATE_URL))
+        binding.statusBar.setText(R.string.status_starting)
         binding.webview.visibility = View.GONE
         binding.splash.visibility = View.VISIBLE
 
@@ -137,12 +155,13 @@ class MainActivity : AppCompatActivity() {
         // 1. Extract nodejs-project from assets to internal storage
         // 2. Start polling for server readiness (spawns its own thread, returns immediately)
         // 3. Start Node.js — this BLOCKS this thread for the lifetime of the event loop
+        if (!nodeStarted.compareAndSet(false, true)) {
+            waitForServer()
+            return
+        }
         thread(name = "node-bootstrap") {
             val projectDir = File(filesDir, NODEJS_PROJECT_NAME)
-            if (!projectDir.exists() || shouldRecopyProject()) {
-                Log.i(TAG, "Extracting nodejs-project to ${projectDir.absolutePath}")
-                copyAssetFolder(assets, NODEJS_PROJECT_NAME, projectDir.absolutePath)
-            }
+            extractProject(projectDir)
             val mainScript = File(projectDir, "main.js").absolutePath
             Log.i(TAG, "Starting Node.js with $mainScript")
             // Start the poller BEFORE node::Start, because node::Start never returns.
@@ -151,15 +170,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Returns true if assets should be re-copied (version mismatch or DEBUG build). */
-    private fun shouldRecopyProject(): Boolean {
-        val versionFile = File(filesDir, "$NODEJS_PROJECT_NAME.version")
-        val currentVersion = BuildConfig.VERSION_CODE.toString()
-        if (!versionFile.exists() || versionFile.readText() != currentVersion) {
-            versionFile.writeText(currentVersion)
-            return true
-        }
-        return BuildConfig.DEBUG
+    /**
+     * Copies the server out of the APK, once per installed APK (the install time changes with every
+     * install or update, so a rebuilt APK with the same versionCode is picked up too). The stamp is
+     * written last: a copy that was cut short is done again on the next start.
+     */
+    private fun extractProject(projectDir: File) {
+        val stampFile = File(filesDir, "$NODEJS_PROJECT_NAME.version")
+        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        val stamp = "${BuildConfig.VERSION_CODE}-$installed"
+        if (projectDir.exists() && stampFile.exists() && stampFile.readText() == stamp) return
+        Log.i(TAG, "Extracting nodejs-project to ${projectDir.absolutePath}")
+        stampFile.delete()
+        projectDir.deleteRecursively()
+        if (copyAssetFolder(assets, NODEJS_PROJECT_NAME, projectDir.absolutePath)) stampFile.writeText(stamp)
+    }
+
+    /**
+     * Keeps the page clear of the system bars, the camera cutout and the keyboard. Android 15+ draws
+     * every app edge to edge and no longer shrinks the window for the keyboard; older versions do
+     * both themselves and report zeros here. Fullscreen games reach into the cutout and pad
+     * themselves (env(safe-area-inset-*)). What is handled here is zeroed for the WebView, or newer
+     * WebViews would make room for it a second time.
+     */
+    private fun applyInsets(view: View, insets: WindowInsetsCompat): WindowInsetsCompat {
+        val barTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val edge = if (immersive) Insets.NONE else insets.getInsets(barTypes)
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        binding.statusBar.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = edge.top }
+        // The address bar carries the top margin; while it is hidden (phone held sideways) the root does
+        val top = if (binding.statusBar.visibility == View.GONE) edge.top else 0
+        view.setPadding(edge.left, top, edge.right, maxOf(edge.bottom, keyboard))
+        val rest = WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+        if (!immersive) rest.setInsets(barTypes, Insets.NONE).setDisplayCutout(null)
+        return rest.build()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -174,6 +218,7 @@ class MainActivity : AppCompatActivity() {
         ws.mediaPlaybackRequiresUserGesture = false
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
+        ws.textZoom = minOf(ws.textZoom, MAX_TEXT_ZOOM)
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         binding.webview.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -187,6 +232,17 @@ class MainActivity : AppCompatActivity() {
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
                     applyImmersive(false)
                 }
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+
+            // The system may kill the page's own process when memory is short. Unhandled, that takes
+            // the app and the server (everybody's room) down; a fresh WebView resumes the seat.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "page process gone, crashed=${detail.didCrash()}")
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                recreate()
+                return true
             }
 
             // Links off the local server (e.g. the GitHub link in the lobby footer) open in the
@@ -201,6 +257,13 @@ class MainActivity : AppCompatActivity() {
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 updateBackCallback(url)
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                super.onPageCommitVisible(view, url)
+                // A moment for the page's own scripts: the room says so itself when it is ready (setRoom)
+                if (backToLobby.isEnabled) handler.postDelayed({ transitions.roomShown() }, 1500)
+                else handler.postDelayed({ transitions.lobbyShown() }, 150)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -224,6 +287,41 @@ class MainActivity : AppCompatActivity() {
      * Only our own localhost pages are ever loaded, so this is not a remote-content risk.
      */
     inner class WebAppBridge {
+        /** The page sits in a room (room-client.js tellApp), again after every reconnect. */
+        @JavascriptInterface
+        fun setRoom(json: String) {
+            val room = try {
+                org.json.JSONObject(json).run { RoomService.Room(getString("token"), getString("game"), getString("title"), getString("lang")) }
+            } catch (e: Exception) { Log.w(TAG, "bad room", e); return }
+            runOnUiThread {
+                transitions.roomShown()
+                if (!hostingRoom()) return@runOnUiThread // a seat at another phone's table
+                RoomService.open(this@MainActivity, room)
+                if (room.token != askedFor && isOnWifi()) {
+                    askedFor = room.token
+                    handler.postDelayed({ if (hostingRoom() && !isDestroyed) keepAlive.roomOpened(RoomService.textsIn(this@MainActivity, room.lang)) }, 900)
+                }
+            }
+        }
+
+        /** The lobby is about to open a room: take its picture before the page changes. */
+        @JavascriptInterface
+        fun beforeRoom() = transitions.beforeRoom()
+
+        /** The page leaves the room. True: it waits 300 ms while the table slides away. */
+        @JavascriptInterface
+        fun flyOut(): Boolean = transitions.flyOut()
+
+        /** Fullscreen that still turns with the phone, for games that can be played either way up. */
+        @JavascriptInterface
+        fun setImmersive(on: Boolean) {
+            runOnUiThread {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                immersive = on
+                applyImmersive(on)
+            }
+        }
+
         /**
          * Called by the web app when entering/leaving a game that wants the full screen
          * (currently Mahjong). Locks landscape and hides the system bars + the LAN-URL bar.
@@ -238,6 +336,24 @@ class MainActivity : AppCompatActivity() {
                 }
                 immersive = on
                 applyImmersive(on)
+            }
+        }
+
+        /** navigator.wakeLock does not exist in a WebView: room-client.js asks here during a game. */
+        @JavascriptInterface
+        fun setKeepScreenOn(on: Boolean) {
+            runOnUiThread {
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
+        /** navigator.share does not exist in a WebView either: opens the system share sheet. */
+        @JavascriptInterface
+        fun shareText(text: String) {
+            runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                try { startActivity(Intent.createChooser(send, null)) } catch (e: Exception) { Log.w(TAG, "share failed", e) }
             }
         }
 
@@ -259,6 +375,9 @@ class MainActivity : AppCompatActivity() {
             playHaptic(event)
         }
     }
+
+    private var askedFor: String? = null // the room KeepAlive has asked about
+    private var darkPage: Boolean? = null
 
     private val hapticLock = Any()
     private var lastHapticAt = 0L
@@ -415,10 +534,19 @@ class MainActivity : AppCompatActivity() {
 
     /** Recolours the LAN-URL bar, the strip behind the system status bar and its icons. */
     private fun applyBarTheme(dark: Boolean) {
+        if (darkPage != null && darkPage != dark) transitions.forgetLobby()
+        darkPage = dark
         binding.statusBar.setBackgroundColor(if (dark) 0xFF1A1B1E.toInt() else 0xFFFFFFFF.toInt())
         binding.statusBar.setTextColor(if (dark) 0xFFE8E8EA.toInt() else 0xFF1A1A1A.toInt())
         binding.root.setBackgroundColor(if (dark) 0xFF0F1012.toInt() else 0xFFF4F4F2.toInt())
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+        // Android 15+ ignores these two (the root view shows through); older versions paint the bars
+        @Suppress("DEPRECATION")
+        window.statusBarColor = if (dark) 0xFF1A1B1E.toInt() else 0xFFFFFFFF.toInt()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = if (dark) 0xFF0F1012.toInt() else 0xFFF4F4F2.toInt()
     }
 
     /**
@@ -434,8 +562,41 @@ class MainActivity : AppCompatActivity() {
             binding.statusBar.visibility = View.GONE
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
-            binding.statusBar.visibility = View.VISIBLE
+            // A phone held sideways has no height to spare: the clock and the LAN address wait for portrait
+            val sideways = resources.configuration.run { screenWidthDp > screenHeightDp && screenHeightDp < 480 }
+            if (sideways) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            }
+            binding.statusBar.visibility = if (sideways) View.GONE else View.VISIBLE
         }
+        ViewCompat.requestApplyInsets(binding.root)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyImmersive(immersive)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        openedInBrowser = false
+        KeepAlive.setAway(this, false)
+        RoomService.comeBack(this)
+    }
+
+    // Not in onStop(): by then a slow phone already counts the app as background, and Android 12+ refuses
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing || isChangingConfigurations || !(openedInBrowser || hostingRoom())) return
+        RoomService.goAway(this)
+        KeepAlive.setAway(this, true)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_URL, lastUrl)
     }
 
     /** The system restores the bars on focus loss (notification shade, dialogs) — re-apply. */
@@ -447,19 +608,22 @@ class MainActivity : AppCompatActivity() {
     /** Polls http://localhost:3000 until the HTTP server responds, then loads it. */
     private fun waitForServer() {
         thread(name = "server-poller") {
-            val deadline = System.currentTimeMillis() + 30_000  // 30s budget
-            while (System.currentTimeMillis() < deadline) {
+            // Say so after 30 s, but keep trying: a slow phone may still be unpacking
+            val slowAt = SystemClock.elapsedRealtime() + 30_000
+            var told = false
+            while (!isDestroyed) {
                 if (isServerReady()) {
                     val lanIp = getLanIp()
                     Log.i(TAG, "Server ready, LAN IP: $lanIp")
                     handler.post { onServerReady(lanIp) }
                     return@thread
                 }
+                if (!told && SystemClock.elapsedRealtime() > slowAt) {
+                    told = true
+                    Log.e(TAG, "Server did not start within 30 seconds")
+                    handler.post { binding.statusBar.setText(R.string.status_timeout) }
+                }
                 Thread.sleep(300)
-            }
-            Log.e(TAG, "Server did not start within 30 seconds")
-            handler.post {
-                binding.statusBar.text = if (currentLang == "en") "⏰ Server start timeout" else "⏰ 服务启动超时"
             }
         }
     }
@@ -485,9 +649,23 @@ class MainActivity : AppCompatActivity() {
         val displayUrl = if (lanIp != null) "http://$lanIp:$SERVER_PORT" else SERVER_URL
         binding.statusBar.text = statusBarText(currentIsWifi, displayUrl)
         val wifiFlag = if (currentIsWifi) "1" else "0"
-        binding.webview.loadUrl("$SERVER_URL?wifi=$wifiFlag")
+        val room = lastUrl?.takeIf { it.startsWith(SERVER_URL) && it.substringBefore('?').endsWith("/game.html") }
+        binding.webview.loadUrl(room ?: "$SERVER_URL?wifi=$wifiFlag")
         binding.webview.visibility = View.VISIBLE
         binding.splash.visibility = View.GONE
+        val engine = Regex("Chrome/(\\d+)").find(binding.webview.settings.userAgentString)?.groupValues?.get(1)?.toIntOrNull()
+        if (engine != null && engine < MIN_WEBVIEW) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.old_webview_title)
+                .setMessage(getString(R.string.old_webview, engine))
+                .setPositiveButton(R.string.old_webview_browser) { _, _ ->
+                    openedInBrowser = true
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SERVER_URL))) }
+                    catch (e: Exception) { openedInBrowser = false; Log.w(TAG, "no browser", e) }
+                }
+                .setNegativeButton(R.string.old_webview_stay, null)
+                .show()
+        }
     }
 
     /** Returns the status bar text in the current WebView language. */
@@ -530,6 +708,7 @@ class MainActivity : AppCompatActivity() {
     private var currentIsWifi: Boolean = true
     private var currentLanIp: String? = null
     private var serverReady = false
+    private var lastUrl: String? = null
     private var currentLang: String = "zh"  // WebView language, updated on page load
 
     // Hotspot on/off and DHCP changes don't move the default network, so no callback

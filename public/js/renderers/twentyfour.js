@@ -119,7 +119,7 @@
             '<button class="btn btn-outline btn-sm" id="tfUndoBtn" onclick="window._tfUndo()">' + t('tf_undo') + '</button>' +
             '<button class="btn btn-outline btn-sm" id="tfClearBtn" onclick="window._tfClear()">' + t('tf_clear') + '</button>' +
             '<button class="btn btn-primary btn-sm" id="tfSubmitBtn" onclick="window._tfSubmit()">' + t('tf_submit') + '</button>' +
-            '<button class="btn btn-outline btn-sm" id="tfHintBtn" onclick="window._tfHint()">' + t('tf_hint') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="tfHintBtn" onclick="window._tfHint()">' + art(t('tf_hint')) + '</button>' +
           '</div>' +
           '<div class="tf-hint" id="tfHint"></div>' +
           '<div class="tf-round-winner" id="tfRoundWinner" style="display:none"></div>' +
@@ -138,7 +138,7 @@
         if (!errEl) return;
         var preview = evalTokens(_tokens);
         var suffix = preview !== null ? ' (= ' + formatEvalNum(preview) + ')' : '';
-        errEl.textContent = '❌ ' + message + suffix;
+        errEl.innerHTML = gi('cross') + ' ' + esc(message + suffix);
         errEl.style.display = '';
         clearTimeout(errEl._timer);
         errEl._timer = setTimeout(function() { errEl.style.display = 'none'; }, 4000);
@@ -193,7 +193,7 @@
         if (hintEl) hintEl.textContent = '';
         var hintBtn = document.getElementById('tfHintBtn');
         clearInterval(_hintCooldownTimer); _hintCooldownTimer = null;
-        if (hintBtn) { hintBtn.disabled = false; hintBtn.textContent = t('tf_hint'); }
+        if (hintBtn) { hintBtn.disabled = false; hintBtn.innerHTML = art(t('tf_hint')); }
         numsDiv.innerHTML = '';
         for (var i = 0; i < state.numbers.length; i++) {
           (function(idx) {
@@ -290,7 +290,7 @@
         }
         sorted.sort(function(a, b) { return b.wins - a.wins; });
 
-        var medals = ['🥇', '🥈', '🥉'];
+        var medals = window.GameIcons ? [gi('medal1'), gi('medal2'), gi('medal3')] : [];
         var html = '<div style="font-size:14px;font-weight:700;margin-bottom:6px;">' + t('tf_leaderboard') + '</div>';
         for (var r = 0; r < sorted.length; r++) {
           var name = playerName(sorted[r].player);
@@ -305,7 +305,7 @@
       if (infoEl) {
         if (state.phase === 'over') {
           stopCountdown();
-          infoEl.innerHTML = '<span style="font-size:16px;font-weight:700;color:#c8a45c;">' + tf('tf_champion', playerName(state.winner)) + '</span>';
+          infoEl.innerHTML = '<span style="font-size:16px;font-weight:700;color:#c8a45c;">' + art(tf('tf_champion', playerName(state.winner))) + '</span>';
         } else if (state.phase === 'round_end') {
           stopCountdown();
           var me = window.gamePlayers && window.gamePlayers[playerIndex];
@@ -359,6 +359,8 @@
     if (right) right.style.maxHeight = sideMaxH;
   }
 
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
   function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
   // Left: round, timer, this round's numbers, hint progress. Right: ranking (+ who solved) and how to play.
@@ -729,7 +731,7 @@
     var remain = seconds != null ? seconds : HINT_COOLDOWN;
     btn.disabled = true;
     var baseLabel = t('tf_hint');
-    btn.textContent = isOpening ? tf('tf_hint_wait', remain) : tf('tf_hint_wait_short', remain);
+    btn.innerHTML = art(isOpening ? tf('tf_hint_wait', remain) : tf('tf_hint_wait_short', remain));
     clearInterval(_hintCooldownTimer);
     _hintCooldownTimer = setInterval(function() {
       remain--;
@@ -738,9 +740,9 @@
         _hintCooldownTimer = null;
         // Only re-enable if not exhausted
         if (_hintLevel < HINT_STEPS) btn.disabled = false;
-        btn.textContent = baseLabel;
+        btn.innerHTML = art(baseLabel);
       } else {
-        btn.textContent = isOpening ? tf('tf_hint_wait', remain) : tf('tf_hint_wait_short', remain);
+        btn.innerHTML = art(isOpening ? tf('tf_hint_wait', remain) : tf('tf_hint_wait_short', remain));
       }
     }, 1000);
   }
@@ -759,11 +761,11 @@
     _hintLevel++;
     var hintText = generateHint(solution);
     if (hintEl && hintText) {
-      hintEl.textContent = '💡 ' + tf('tf_hint_step', _hintLevel, HINT_STEPS) + '  ' + hintText;
+      hintEl.innerHTML = gi('bulb') + ' ' + esc(tf('tf_hint_step', _hintLevel, HINT_STEPS) + '  ' + hintText);
     }
     updateSides();
     if (_hintLevel >= HINT_STEPS) {
-      if (hintBtn) { hintBtn.disabled = true; hintBtn.textContent = t('tf_hint_exhausted'); }
+      if (hintBtn) { hintBtn.disabled = true; hintBtn.innerHTML = art(t('tf_hint_exhausted')); }
     } else {
       var fewPlayers = _lastState && _lastState._hasBots && (_lastState._realPlayerCount || 99) < 3;
       startHintCooldown(hintBtn, fewPlayers ? 2 : HINT_COOLDOWN, false);

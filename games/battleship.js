@@ -195,40 +195,54 @@ function handleShooting(data, state, playerIndex) {
   return null;
 }
 
-// Per-player view: hide opponent ship positions unless game is over
-exports.playerView = function (state, playerIndex) {
-  var enemyIdx = 1 - playerIndex;
-  var enemyShips = state.ships[enemyIdx];
-
-  // Build enemy board: only show shot results, not ship positions
-  var enemyBoard = [];
+function buildMaskedBoard(ships, shots, revealType) {
+  var board = [];
   for (var r = 0; r < ROWS; r++) {
-    enemyBoard[r] = [];
+    board[r] = [];
     for (var c = 0; c < COLS; c++) {
-      var shotAt = null;
-      var myShots = state.shots[playerIndex];
-      for (var i = 0; i < myShots.length; i++) {
-        if (myShots[i].r === r && myShots[i].c === c) {
-          shotAt = myShots[i].result;
-          break;
-        }
-      }
-      enemyBoard[r][c] = {
-        shot: shotAt, // 'hit' | 'miss' | 'sunk' | null
-        shipType: null,
-      };
+      board[r][c] = { shot: null, shipType: null };
     }
   }
-
+  for (var i = 0; i < shots.length; i++) {
+    var s = shots[i];
+    if (inBounds(s.r, s.c)) board[s.r][s.c].shot = s.result;
+  }
   // A sunk ship is public: mark every one of its cells so the client can draw its outline
-  for (var si = 0; si < enemyShips.length; si++) {
-    if (!isShipSunk(enemyShips[si])) continue;
-    enemyShips[si].cells.forEach(function (cl) {
-      enemyBoard[cl.r][cl.c].shot = 'sunk';
-      enemyBoard[cl.r][cl.c].shipId = si;
-      if (state.winner !== null) enemyBoard[cl.r][cl.c].shipType = enemyShips[si].type;
+  for (var si = 0; si < ships.length; si++) {
+    if (!isShipSunk(ships[si])) continue;
+    ships[si].cells.forEach(function (cl) {
+      board[cl.r][cl.c].shot = 'sunk';
+      board[cl.r][cl.c].shipId = si;
+      if (revealType) board[cl.r][cl.c].shipType = ships[si].type;
     });
   }
+  return board;
+}
+
+// Per-player view: hide opponent ship positions unless game is over
+exports.playerView = function (state, playerIndex) {
+  var isSeat = playerIndex === 0 || playerIndex === 1;
+  var current = state.phase === 'placing' ? -1 : state.currentPlayer;
+  if (!isSeat) {
+    // Spectator view: both boards show shots/hits/misses/sunk wrecks, never unsunk ship positions
+    return {
+      phase: state.phase,
+      currentPlayer: current,
+      winner: state.winner,
+      myShips: [],
+      myShots: [],
+      myBoard: buildMaskedBoard(state.ships[0], state.shots[1], state.winner !== null),
+      enemyBoard: buildMaskedBoard(state.ships[1], state.shots[0], state.winner !== null),
+      shipSizes: state.shipSizes,
+      placedCount: state.placedCount,
+      lastShotResult: state.lastShotResult,
+      enemyShips: null,
+    };
+  }
+
+  var enemyIdx = 1 - playerIndex;
+  var enemyShips = state.ships[enemyIdx];
+  var enemyBoard = buildMaskedBoard(enemyShips, state.shots[playerIndex], state.winner !== null);
 
   // Build my board: show my ships and opponent shots on them
   var myBoard = [];

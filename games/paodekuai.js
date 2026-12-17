@@ -39,6 +39,7 @@ exports.createState = function () {
     lastPlay: null,            // { player, cards, play }
     lastPlayPlayer: -1,
     passed: [],
+    seenCards: [],
     played: [],                // who has played a card this round (spring check)
     bombs: [],                 // bombs played this round, per seat
     oneCard: [],               // seats with exactly one card left
@@ -84,6 +85,7 @@ function startRound(state, first) {
   state.lastPlay = null;
   state.lastPlayPlayer = -1;
   state.passed = new Array(n).fill(false);
+  state.seenCards = [];
   state.played = new Array(n).fill(false);
   state.bombs = zeros(n);
   state.roundScores = zeros(n);
@@ -278,6 +280,8 @@ exports.handleMove = function (data, state, playerIndex) {
   state.lastPlay = { player: playerIndex, cards: P.sortCards(cards.map(copyCard)), play: play };
   state.lastPlayPlayer = playerIndex;
   state.passed = new Array(n).fill(false);
+  if (!Array.isArray(state.seenCards)) state.seenCards = [];
+  for (let sc = 0; sc < cards.length; sc++) state.seenCards.push(cards[sc].id);
   state.played[playerIndex] = true;
   state.firstCard = null;
 

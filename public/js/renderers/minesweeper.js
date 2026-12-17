@@ -12,11 +12,16 @@
   var _flagMode = false; // tap flags instead of revealing (phones)
   var _rows = 10;
   var _cols = 10;
+  var _startTime = 0;
+  var _timerEnd = 0;
+  var _timerRaf = null;
   var SIDE_W = 230; // side panel width on wide screens
 
   var STYLES = '' +
     // === Layout ===
     '.ms-wrap{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;}' +
+    '.ms-hud{display:flex;align-items:center;justify-content:center;gap:14px;padding:4px 12px;border-radius:14px;background:var(--bg);border:1px solid var(--border);font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}' +
+    '.ms-hud-item{display:inline-flex;align-items:center;gap:5px;}' +
     '.ms-status{text-align:center;font-size:15px;font-weight:700;min-height:22px;letter-spacing:.5px;}' +
     '.ms-grid-wrap{display:flex;justify-content:center;overflow-x:auto;max-width:100%;padding:4px;}' +
 
@@ -38,6 +43,7 @@
     '.ms-cell.mine.exploded{background:linear-gradient(145deg,#8b1a1a,#6b1010);box-shadow:0 0 16px rgba(255,60,60,.5),inset 0 2px 4px rgba(0,0,0,.4);animation:msExplode .4s ease;}' +
 
     // Flagged cell
+    '.ms-cell .gn-icon{width:1.4em;height:1.4em;}' +
     '.ms-cell.flagged{background:linear-gradient(145deg,#4a4520,#3d3818);box-shadow:inset 0 1px 0 rgba(255,220,80,.15),0 2px 4px rgba(0,0,0,.3);}' +
 
     // Adjacent number colors — neon on dark
@@ -69,7 +75,7 @@
     '.ms.wide .ms-main{flex:0 1 auto;}' +
     '.ms-side{display:none;width:' + SIDE_W + 'px;flex:none;flex-direction:column;gap:12px;}' +
     '.ms.wide .ms-side{display:flex;}' +
-    '.ms.wide .ms-players,.ms.wide .ms-legend{display:none;}' +
+    '.ms.wide .ms-players,.ms.wide .ms-legend,.ms.wide .ms-hud{display:none;}' +
     '.ms-card{padding:12px 14px;border-radius:var(--radius-sm);background:var(--bg);font-size:13px;}' +
     '.ms-label{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:8px;}' +
     '.ms-label span{font-weight:400;white-space:nowrap;}' +
@@ -104,6 +110,7 @@
     // === Sideways landscape phones ===
     '.ms.sideways{gap:10px;align-items:center;}' +
     '.ms.sideways .ms-wrap{display:grid;grid-template-columns:auto auto;align-items:center;gap:4px 10px;}' +
+    '.ms.sideways .ms-hud{grid-column:1/-1;padding:2px 8px;font-size:12px;gap:10px;}' +
     '.ms.sideways .ms-status{grid-column:1/-1;font-size:12px;min-height:16px;line-height:1.2;}' +
     '.ms.sideways .ms-grid-wrap{grid-column:1;padding:0;overflow:visible;}' +
     '.ms.sideways .ms-grid{padding:4px;gap:2px;border-radius:10px;}' +
@@ -118,6 +125,8 @@
     '.ms.sideways .ms-row{padding:4px 6px;}' +
     '.ms.sideways .ms-tips{display:none;}';
 
+  function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
+  function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
   function colorClass(n) { return n >= 1 && n <= 8 ? ' ms-adj-' + n : ''; }
 
   function renderGrid(board, rows, cols) {
@@ -131,14 +140,14 @@
           cls += ' revealed';
           if (cell.mine) {
             cls += ' mine' + (cell.exploded ? ' exploded' : '');
-            txt = '💣';
+            txt = gi('bomb');
           } else if (cell.adjacent > 0) {
             txt = cell.adjacent;
             cls += colorClass(cell.adjacent);
           }
         } else if (cell.flagged) {
           cls += ' flagged';
-          txt = '🚩';
+          txt = gi('flag');
         }
         html += '<div class="' + cls + '" data-r="' + r + '" data-c="' + c + '">' + txt + '</div>';
       }
@@ -215,8 +224,10 @@
       var wide = fit.w >= 130 + flagW + sideW * 2 + 24;
       wrap.classList.toggle('wide', wide);
       var statusEl = document.getElementById('msStatus');
+      var hudEl = document.getElementById('msHud');
+      var hudH = (!wide && hudEl && hudEl.offsetHeight) ? hudEl.offsetHeight + 4 : 0;
       var statusH = (statusEl ? statusEl.offsetHeight : 16) + 6;
-      var availH = Math.max(110, fit.h - statusH);
+      var availH = Math.max(110, fit.h - statusH - hudH);
       var availW = wide ? (fit.w - sideW * 2 - flagW - 24) : (fit.w - flagW - 16);
       var rows = _rows || 10, cols = _cols || 10;
       var cellH = Math.floor((availH - 8 - (rows - 1) * 2) / rows);
@@ -235,23 +246,53 @@
     }
   }
 
-  function updateSides(state, alive, revealed, playerIndex) {
+  function formatTime(ms) {
+    var totalSec = Math.max(0, Math.floor(ms / 1000));
+    var m = Math.floor(totalSec / 60);
+    var s = totalSec % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function updateTimer(state) {
+    var el = document.getElementById('msTimer');
+    var el2 = document.getElementById('msTimerSide');
+    var start = (state && state.startTime) || _startTime;
+    var txt = '--:--';
+    if (start) {
+      var end = (state && state.winner !== null && state.winner !== undefined) ? (_timerEnd || Date.now()) : Date.now();
+      txt = formatTime(end - start);
+    }
+    if (el) el.textContent = txt;
+    if (el2) el2.textContent = txt;
+  }
+
+  function startTimer(state) {
+    if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
+    var start = (state && state.startTime) || _startTime;
+    if (!start) return;
+    updateTimer(state);
+    _timerRaf = setInterval(function() {
+      var s = window._msState;
+      if (!s || (s.winner !== null && s.winner !== undefined)) {
+        if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
+        return;
+      }
+      updateTimer(s);
+    }, 250);
+  }
+
+  function updateSides(state, alive, revealed, playerIndex, flags) {
     var left = document.getElementById('msLeft');
     var right = document.getElementById('msRight');
     if (!left || !right) return;
     var safe = state.safeCells || 1, mine = revealed[playerIndex] || 0;
-    var flags = 0;
-    if (state.board) {
-      for (var r = 0; r < state.board.length; r++) {
-        for (var c = 0; c < state.board[r].length; c++) if (state.board[r][c].flagged) flags++;
-      }
-    }
     var pct = Math.min(100, Math.round(mine / safe * 100));
     left.innerHTML =
       '<div class="ms-card ms-stats">' +
         '<div class="big"><em>' + _t('ms_side_left') + '</em><b>' + ((state.mineCount || 0) - flags) + '</b></div>' +
         '<div><em>' + _t('ms_side_flags') + '</em><b>' + flags + ' / ' + (state.mineCount || 0) + '</b></div>' +
         '<div><em>' + _t('ms_side_cleared') + '</em><b>' + pct + '%</b></div>' +
+        '<div><em>' + _t('ms_side_time') + '</em><b id="msTimerSide">--:--</b></div>' +
       '</div>' +
       '<div class="ms-card"><div class="ms-label">' + _t('ms_side_safe') + '<span>' + mine + ' / ' + safe + '</span></div>' +
         '<div class="ms-bar"><i style="width:' + pct + '%"></i></div></div>';
@@ -282,15 +323,23 @@
       if (window._msResize) window.removeEventListener('resize', window._msResize);
       window._msResize = resize;
       window.addEventListener('resize', window._msResize);
+      _startTime = 0;
+      _timerEnd = 0;
+      if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
+      window._msState = null;
       container.innerHTML = '<div class="ms"><aside class="ms-side" id="msLeft"></aside><div class="ms-main">' +
         '<div class="ms-wrap">' +
           '<div class="ms-players" id="msPlayers"></div>' +
+          '<div class="ms-hud" id="msHud">' +
+            '<span class="ms-hud-item">' + gi('bomb') + ' <b id="msMinesLeft">0</b></span>' +
+            '<span class="ms-hud-item">' + gi('clock') + ' <b id="msTimer">00:00</b></span>' +
+          '</div>' +
           '<div class="ms-status" id="msStatus"></div>' +
           '<div class="ms-grid-wrap" id="msGridWrap"></div>' +
-          '<button class="ms-flagbtn" id="msFlagBtn" type="button">' + _t('ms_flag_mode') + '</button>' +
+          '<button class="ms-flagbtn" id="msFlagBtn" type="button">' + art(_t('ms_flag_mode')) + '</button>' +
           '<div class="ms-legend" id="msLegend">' +
-            '<span>' + _t('ms_click_reveal') + '</span><span>' + _t('ms_right_click_flag') + '</span>' +
-            '<span>' + _t('ms_tap_reveal') + '</span><span>' + _t('ms_longpress_flag') + '</span>' +
+            '<span>' + art(_t('ms_click_reveal')) + '</span><span>' + art(_t('ms_right_click_flag')) + '</span>' +
+            '<span>' + art(_t('ms_tap_reveal')) + '</span><span>' + art(_t('ms_longpress_flag')) + '</span>' +
           '</div>' +
         '</div></div><aside class="ms-side" id="msRight"></aside></div>';
       _flagMode = false;
@@ -302,12 +351,22 @@
       });
     },
     render: function(state, container, playerIndex, winner) {
+      window._msState = state;
       _playerIndex = playerIndex;
       var alive = state.alive || [];
       var revealed = state.cellsRevealed || [];
       var safeCells = state.safeCells || 85;
       if (state.rows) _rows = state.rows;
       if (state.cols) _cols = state.cols;
+
+      var flags = 0;
+      if (state.board) {
+        for (var r = 0; r < state.board.length; r++) {
+          for (var c = 0; c < state.board[r].length; c++) if (state.board[r][c].flagged) flags++;
+        }
+      }
+      var minesLeftEl = document.getElementById('msMinesLeft');
+      if (minesLeftEl) minesLeftEl.textContent = String((state.mineCount || 0) - flags);
 
       // Players bar
       var colors = ['#5dade2','#f7dc6f','#58d68d','#af7ac5','#f0b27a','#48c9b0'];
@@ -320,7 +379,7 @@
         var cleared = revealed[i] || 0;
         playersHtml += '<div class="ms-player' + deadCls + selfCls + '">' +
           '<span class="dot ' + dotCls + '" style="background:' + badgeClr + (alive[i] ? '' : ';box-shadow:none') + '"></span>' +
-          'P' + (i + 1) + ' <span style="font-size:11px;opacity:.7;">🔍' + cleared + '</span>' +
+          'P' + (i + 1) + ' <span style="font-size:11px;opacity:.7;">' + gi('search') + cleared + '</span>' +
           '</div>';
       }
       var playersEl = document.getElementById('msPlayers');
@@ -330,20 +389,20 @@
       var statusEl = document.getElementById('msStatus');
       if (statusEl) {
         if (winner !== null && winner !== undefined && winner >= 0) {
-          statusEl.innerHTML = _tf('ms_player_wins', winner + 1);
+          statusEl.innerHTML = art(_tf('ms_player_wins', winner + 1));
           statusEl.style.color = '#58d68d';
         } else if (winner === -2) {
-          statusEl.textContent = _t('ms_solo_lost');
+          statusEl.innerHTML = art(_t('ms_solo_lost'));
           statusEl.style.color = '#e74c3c';
         } else if (winner === -1) {
-          statusEl.textContent = _t('ms_draw');
+          statusEl.innerHTML = art(_t('ms_draw'));
           statusEl.style.color = '#e74c3c';
         } else if (alive[playerIndex] === false) {
-          statusEl.textContent = _t('ms_exploded');
+          statusEl.innerHTML = art(_t('ms_exploded'));
           statusEl.style.color = '#e74c3c';
         } else {
           var aliveCount = alive.filter(function(v) { return v; }).length;
-          statusEl.textContent = _tf('ms_safe_progress', (revealed[playerIndex] || 0), safeCells, aliveCount);
+          statusEl.innerHTML = art(_tf('ms_safe_progress', (revealed[playerIndex] || 0), safeCells, aliveCount));
           statusEl.style.color = '';
         }
       }
@@ -354,7 +413,21 @@
         if (wrap) wrap.innerHTML = renderGrid(state.board, state.rows, state.cols);
       }
 
-      updateSides(state, alive, revealed, playerIndex);
+      updateSides(state, alive, revealed, playerIndex, flags);
+      if (state.startTime) _startTime = state.startTime;
+      else if (!_startTime && state.board && state.board.length) _startTime = Date.now();
+      if (_startTime) {
+        if (winner !== null && winner !== undefined && !_timerEnd) {
+          _timerEnd = Date.now();
+          if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
+        }
+        updateTimer(state);
+        if ((winner === null || winner === undefined) && !_timerRaf) {
+          startTimer(state);
+        }
+      } else {
+        updateTimer(state);
+      }
       resize();
 
       // Attach events per cell
