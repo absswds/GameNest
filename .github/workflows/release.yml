@@ -82,7 +82,12 @@ jobs:
       - name: Build APK
         env:
           GN_KEYSTORE_PASSWORD: ${{ secrets.GN_KEYSTORE_PASSWORD }}
-        run: cd android && ./gradlew assembleDebug
+        run: |
+          cd android && ./gradlew assembleRelease && cd ..
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a universal; do
+            cp "android/app/build/outputs/apk/release/app-$abi-release.apk" "dist/GameNest-$abi.apk"
+          done
 
       # ── Desktop standalone exe (Windows) ──
       - name: Build Desktop executable (pkg)
@@ -126,9 +131,9 @@ jobs:
           |---|---|---|
           | **GameNest-Windows.exe** | Windows 7+ | 双击即用，无需 Node.js，自动打开浏览器。<br>Standalone, no Node.js needed; double-click and the browser opens. |
           | **GameNest-Portable.zip** | 任意系统 / Any OS | 源码 + 启动脚本，需 Node.js 18+：`npm install && node desktop-entry.js`。<br>Source + launcher scripts; needs Node.js 18+. |
-          | **app-arm64-v8a-debug.apk** | Android 8+（64 位 / 64-bit） | 2016 年后的手机基本都选这个，**不确定就选它**。<br>For nearly every phone since ~2016. **Pick this if unsure.** |
-          | **app-armeabi-v7a-debug.apk** | Android 8+（32 位 / 32-bit） | 仅限老旧 32 位设备。<br>Older 32-bit devices only. |
-          | **app-universal-debug.apk** | Android 8+（通用 / any） | 两种架构都包含，体积更大，哪台都能装。<br>Both architectures; larger, but works everywhere. |
+          | **GameNest-arm64-v8a.apk** | Android 8+（64 位 / 64-bit） | 2016 年后的手机基本都选这个，**不确定就选它**。<br>For nearly every phone since ~2016. **Pick this if unsure.** |
+          | **GameNest-armeabi-v7a.apk** | Android 8+（32 位 / 32-bit） | 仅限老旧 32 位设备。<br>Older 32-bit devices only. |
+          | **GameNest-universal.apk** | Android 8+（通用 / any） | 两种架构都包含，体积更大，哪台都能装。<br>Both architectures; larger, but works everywhere. |
 
           启动后打开 `http://localhost:3000`，或把 `http://<本机IP>:3000` 分享给同一 WiFi 下的设备。<br>
           Open `http://localhost:3000`, or share `http://<host-ip>:3000` with devices on the same WiFi.
@@ -152,8 +157,8 @@ jobs:
           name: GameNest ${{ steps.version.outputs.tag }}
           body_path: dist/release-notes.md
           files: |
-            android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
-            android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
-            android/app/build/outputs/apk/debug/app-universal-debug.apk
+            dist/GameNest-arm64-v8a.apk
+            dist/GameNest-armeabi-v7a.apk
+            dist/GameNest-universal.apk
             dist/GameNest-Windows.exe
             dist/GameNest-Portable.zip
