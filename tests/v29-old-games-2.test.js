@@ -109,6 +109,7 @@ test('CardUI.swipeSelect cleans disconnected hands and does not leak window list
   };
   const sandbox = { window: win, document: doc, self: null, setTimeout, clearTimeout };
   sandbox.self = sandbox;
+  vm.runInNewContext(require('./util-source'), sandbox);
   vm.runInNewContext(read('public/js/ui/cards.js'), sandbox, { filename: 'public/js/ui/cards.js' });
   const CardUI = sandbox.CardUI;
 
@@ -392,6 +393,7 @@ function makeDomEnv({ lang = 'zh', skewMs = 0 } = {}) {
   doc._runInline = (code) => vm.runInContext(code, ctx);
   const ctx = vm.createContext(win);
   const load = (rel) => vm.runInContext(read(rel), ctx, { filename: rel });
+  load('public/js/util.js');
   load('public/js/lang/zh.js');
   load('public/js/lang/en.js');
   win.__ACTIVE_LANG = lang;

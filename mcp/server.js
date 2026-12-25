@@ -10,8 +10,10 @@ const { McpServer, createMcpHandler, localhostAllowedOrigins, originValidationRe
 const { serveStdio } = require('@modelcontextprotocol/server/stdio');
 const { z } = require('zod');
 const guides = require('./move-guides');
-const { svgToStrokes, renderPng } = require('./draw');
-const { toBotState } = require('./bot-state');
+const { svgToStrokes, renderPng, splitStrokesForStream } = require('./draw');
+const { isMyTurn, isGameOver, turnHint } = require('./turn');
+const { compactState } = require('./compact');
+const { toBotState } = require('../bots/lib/bot-state');
 
 const ROOT = path.resolve(__dirname, '..');
 const URL_BASE = process.env.GAMENEST_URL || 'ws://localhost:3000';
@@ -24,6 +26,43 @@ function loadCatalog() {
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/js/game-catalog.js'), 'utf8'), { window: w, document: {}, navigator: {} });
     return w.gameCatalog || {};
   } catch (e) { return {}; }
+}
+function stripHtml(s) {
+  return String(s || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function loadTutorialsEn() {
+  try {
+    let picked = null;
+    const w = { _pickAll: (_zh, en) => { picked = en; return en; } };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/js/tutorials.js'), 'utf8'), { window: w, document: {}, navigator: {} });
+    if (typeof w.showGameTutorial === 'function') w.showGameTutorial('__mcp_extract__');
+    return picked || {};
+  } catch (e) { return {}; }
+}
+let tutorialsEnCache = null;
+function getTutorialsEn() {
+  if (!tutorialsEnCache) tutorialsEnCache = loadTutorialsEn();
+  return tutorialsEnCache;
+}
+function formatRules(entry) {
+  if (!entry || !Array.isArray(entry.sections)) return null;
+  return entry.sections
+    .map((s) => {
+      const h = stripHtml(s && s.h);
+      const p = stripHtml(s && s.p);
+      return h ? h + ': ' + p : p;
+    })
+    .filter(Boolean)
+    .join('\n\n');
 }
 function listGames() {
   const catalog = loadCatalog();
@@ -53,10 +92,37 @@ const S = {
   seq: 0,            // increments on every state broadcast
   lastError: null,   // {seq, message, code, at}
   leaving: false, reconnecting: false, lent: false,
+  // drawguess canvas change tracking (for stage guesser wait_for_turn and stroke group IDs)
+  canvasVersion: 0, lastSeenCanvas: 0, lastSeenCanvasHadStrokes: false,
+  lastSeenRound: null, lastCanvasFingerprint: '0', nextGroupId: 1,
+  // what wait_for_turn already told the agent, so calling it again blocks instead of repeating itself
+  roundEndSeen: null, correctSeen: 0,
 };
 const listeners = new Set();
 const notify = () => { for (const f of Array.from(listeners)) f(); };
-const resetRoom = () => { S.match = null; S.roomId = null; S.resumeToken = null; S.state = null; S.phase = null; S.mySeat = null; S.game = null; };
+const resetCanvasTracking = () => {
+  S.canvasVersion = 0; S.lastSeenCanvas = 0; S.lastSeenCanvasHadStrokes = false;
+  S.lastSeenRound = null; S.lastCanvasFingerprint = '0'; S.nextGroupId = 1;
+  S.roundEndSeen = null; S.correctSeen = 0;
+};
+const resetRoom = () => {
+  S.match = null; S.roomId = null; S.resumeToken = null; S.state = null; S.phase = null; S.mySeat = null; S.game = null;
+  resetCanvasTracking();
+};
+const strokesOf = (st) => (st && (st.strokes || (st.myTask && st.myTask.strokes))) || [];
+function canvasFingerprint(strokes) {
+  if (!Array.isArray(strokes) || strokes.length === 0) return '0';
+  const first = strokes[0], last = strokes[strokes.length - 1];
+  const lp = last && Array.isArray(last.pts) && last.pts.length ? last.pts[last.pts.length - 1] : null;
+  return strokes.length + ':' + ((first && first.g) || '') + ':' + ((last && last.g) || '') + ':' + (last && last.pts ? last.pts.length : 0) + ':' + (lp ? lp.x + ',' + lp.y : '');
+}
+function maxGroupId(strokes) {
+  let m = 0;
+  for (const s of strokes || []) {
+    if (s && Number.isInteger(s.g) && s.g > m) m = s.g;
+  }
+  return m;
+}
 
 function connect() {
   if (S.ws && S.ws.readyState === WebSocket.OPEN) return Promise.resolve();
@@ -98,15 +164,41 @@ function applyRoomInfo(m) {
   if (m.players) S.players = m.players;
   if (m.options) S.options = m.options;
   if ('match' in m) S.match = m.match;
-  if ('state' in m && m.state) { S.state = m.state; S.seq++; }
+  if ('state' in m && m.state) {
+    S.state = m.state;
+    if (S.game === 'drawguess') {
+      const st = m.state;
+      const strokes = strokesOf(st);
+      const fp = canvasFingerprint(strokes);
+      const roundKey = (st.round || 0) + ':' + (st.drawerIndex !== undefined ? st.drawerIndex : '') + ':' + (st.mode || '') + ':' + (st.phase || '');
+      if (roundKey !== S.lastSeenRound) {
+        S.lastSeenRound = roundKey;
+        S.canvasVersion = strokes.length > 0 ? 1 : 0;
+        S.lastSeenCanvas = 0;
+        S.lastSeenCanvasHadStrokes = false;
+        S.lastCanvasFingerprint = fp;
+        S.nextGroupId = Math.max(1, maxGroupId(strokes) + 1);
+      } else if (fp !== S.lastCanvasFingerprint) {
+        S.canvasVersion++;
+        S.lastCanvasFingerprint = fp;
+        const mg = maxGroupId(strokes);
+        if (mg >= S.nextGroupId) S.nextGroupId = mg + 1;
+      }
+    }
+    S.seq++;
+  }
 }
 
 // drawguess strokes arrive as deltas on the current canvas instead of a full game_state
 function applyDelta(d) {
   const task = S.state && S.state.myTask;
   if (!d || !task || !Array.isArray(task.strokes)) return;
-  if (d.op === 'stroke' && d.stroke) task.strokes.push(d.stroke);
-  else if (d.op === 'trim') task.strokes.length = Math.min(task.strokes.length, d.n || 0);
+  if (d.op === 'stroke' && d.stroke) {
+    task.strokes.push(d.stroke);
+    if (Number.isInteger(d.stroke.g) && d.stroke.g >= S.nextGroupId) S.nextGroupId = d.stroke.g + 1;
+  } else if (d.op === 'trim') task.strokes.length = Math.min(task.strokes.length, d.n || 0);
+  S.canvasVersion++;
+  S.lastCanvasFingerprint = canvasFingerprint(task.strokes);
   S.seq++;
 }
 
@@ -123,7 +215,10 @@ function onMessage(m) {
     case 'error': S.lastError = { seq: S.seq, message: m.message, code: m.code || null, at: Date.now() }; break;
     default: applyRoomInfo(m);
   }
-  if (m.type === 'room_update' && m.phase === 'lobby') S.state = null;
+  if ((m.type === 'room_update' && m.phase === 'lobby') || m.type === 'game_changed') {
+    S.state = null;
+    resetCanvasTracking();
+  }
   notify();
 }
 
@@ -150,9 +245,13 @@ async function sendAndWait(type, data, pred, ms) {
   });
 }
 
+// Wait until the roster shows the new name, so create/join do not answer with "Player 1"
+function setName(name) {
+  const n = name || 'Claude';
+  return sendAndWait('set_name', { name: n }, () => S.players.some((p) => p.index === S.mySeat && p.name === n), 1000);
+}
+
 // ---------- derived info ----------
-// mahjong-style games end with phase 'over' + winners[] and leave state.winner unset
-const isOver = (st) => !!st && ((st.winner !== null && st.winner !== undefined) || st.phase === 'over');
 function actorInfo() {
   const st = S.state;
   if (!st || S.phase !== 'playing') return { currentActor: null, pendingActors: null, isMyTurn: false, over: false };
@@ -161,18 +260,11 @@ function actorInfo() {
   try { if (gm && gm.getCurrentActor) actor = gm.getCurrentActor(st); } catch (e) { /* ignore */ }
   let pending = null;
   try { if (gm && gm.getPendingActors) pending = gm.getPendingActors(st); } catch (e) { /* ignore */ }
-  const over = isOver(st);
-  let mine;
-  if (Array.isArray(pending)) mine = pending.indexOf(S.mySeat) >= 0;
-  else if (Number.isInteger(actor) && actor >= 0) mine = actor === S.mySeat;
-  else mine = true; // currentPlayer -1/null: simultaneous or race game (2048, sudoku, minesweeper...)
-  // Nothing left to do while the others go on: my whole fleet is placed, or my 2048 board is stuck
-  if (S.game === 'battleship' && st.phase === 'placing' && Array.isArray(st.placedCount) && st.placedCount[S.mySeat] >= 5) mine = false;
-  if (S.game === '2048' && st.alive === false) mine = false;
-  if (st.phase === 'round_end') mine = false; // twentyfour: the server starts the next round itself
-  return { currentActor: Number.isInteger(actor) ? actor : null, pendingActors: pending, isMyTurn: !over && !!mine, over };
+  const over = isGameOver(st);
+  const mine = !over && isMyTurn(S.game, st, S.mySeat);
+  return { currentActor: Number.isInteger(actor) ? actor : null, pendingActors: pending, isMyTurn: mine, over };
 }
-function snapshot(includeState) {
+function snapshot(includeState, full) {
   const a = actorInfo();
   const out = {
     connected: !!(S.ws && S.ws.readyState === WebSocket.OPEN),
@@ -184,8 +276,67 @@ function snapshot(includeState) {
     winner: S.state ? (S.state.winner === undefined ? null : S.state.winner) : null,
     lastError: S.lastError ? S.lastError.message : null,
   };
-  if (includeState) out.state = S.state;
+  if (includeState) out.state = full ? S.state : compactState(S.game, S.state);
   return out;
+}
+function isStageGuesserWaiting() {
+  const st = S.state;
+  if (S.game !== 'drawguess' || S.phase !== 'playing' || !st || isGameOver(st)) return false;
+  if (st.mode !== 'stage' || st.phase !== 'playing') return false;
+  if (S.mySeat === st.drawerIndex) return false;
+  if ((st.myTask && st.myTask.correct) || (st.correct && st.correct[S.mySeat])) return false;
+  return true;
+}
+function isRoundEndState() {
+  const st = S.state;
+  return !!st && (st.phase === 'round_end' || st.phase === 'round_result');
+}
+const roundKeyOf = (st) => (st.round || 0) + ':' + (st.drawerIndex === undefined ? '' : st.drawerIndex);
+const correctCount = (st) => Object.keys((st && st.correct) || {}).length;
+// "It is my turn" but there is nothing to do yet: a drawer whose picture is up and is waiting for guesses,
+// or a turtle soup host (typed questions) with no question to answer.
+function isActorWaiting() {
+  const st = S.state;
+  if (!st || S.phase !== 'playing' || st.phase === undefined) return false;
+  if (S.game === 'drawguess' && st.mode === 'stage' && st.phase === 'playing' && S.mySeat === st.drawerIndex) {
+    return canvasStrokes().length > 0 && correctCount(st) <= S.correctSeen;
+  }
+  if (S.game === 'turtlesoup' && st.phase === 'ask' && st.host === S.mySeat && st.talkMode === 'chat') {
+    return !(st.feed || []).some((it) => it && it.kind === 'q' && !it.a);
+  }
+  return false;
+}
+
+// Whisper mode drawings are plain stroke arrays inside the task or the revealed chain
+function whisperStrokes(step) {
+  const st = S.state;
+  if (!st || st.mode !== 'whisper') return null;
+  if (step !== undefined) {
+    const c = st.chain && st.chain[step] && st.chain[step].content;
+    if (!Array.isArray(c)) throw new Error('chain step ' + step + ' has no drawing you can see (drawings of other players are visible in the reveal phase; state.chain lists the steps)');
+    return c;
+  }
+  const prev = st.myTask && st.myTask.prevContent;
+  if (Array.isArray(prev)) return prev;
+  const drawn = (st.chain || []).filter((c) => c && Array.isArray(c.content));
+  return drawn.length ? drawn[drawn.length - 1].content : [];
+}
+const imageBlock = (strokes, opts) => ({ type: 'image', data: renderPng(strokes, 2, opts).toString('base64'), mimeType: 'image/png' });
+
+function canDrawNow() {
+  const t = S.state && S.state.myTask;
+  return S.game === 'drawguess' && !!t && (!!t.canDraw || t.type === 'draw');
+}
+function drawError() {
+  const st = S.state;
+  if (S.game !== 'drawguess' || !st) return 'drawing only works in a running drawguess game';
+  if (st.phase === 'choosing' && st.myTask && st.myTask.type === 'choose') return 'pick your word first: make_move({"type":"choose_word","index":0}), then draw';
+  return 'not the drawer right now (phase ' + st.phase + '): call wait_for_turn';
+}
+
+function canvasHasUnseen() {
+  if (S.canvasVersion === S.lastSeenCanvas) return false;
+  return canvasStrokes().length > 0 || S.lastSeenCanvasHadStrokes;
 }
 
 // ---------- MCP ----------
@@ -206,10 +357,23 @@ const stateOutputSchema = z.looseObject({
   gameOver: z.boolean(),
   winner: z.any(),
   lastError: z.string().nullable(),
-  reason: z.enum(['my_turn', 'game_over', 'round_end', 'timeout']).optional(),
+  reason: z.enum(['my_turn', 'game_over', 'round_end', 'canvas_changed', 'timeout']).optional(),
+  hint: z.string().optional(),
   state: z.any(),
 });
-const canvasStrokes = () => { const st = S.state; return (st && (st.strokes || (st.myTask && st.myTask.strokes))) || []; };
+const canvasStrokes = () => strokesOf(S.state);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const ensureUnlent = async () => {
+  if (S.lent && S.roomId) await sendAndWait('join_room', { roomId: S.roomId, resumeToken: S.resumeToken, lang: 'en', agent: true }, () => !S.lent, 3000);
+};
+const SERVER_INSTRUCTIONS = [
+  'GameNest lets you play LAN multiplayer games as one normal player seat over WebSocket.',
+  'Typical loop: (1) list_games to see available game ids; (2) create_room (host) or join_room(roomId) to join humans; (3) optionally add_bot / set_option, then ready and start_game (host); (4) call get_rules(game) once for plain-text rules and move format; (5) loop wait_for_turn -> inspect state (call get_state with full:true if a compacted field was trimmed) -> make_move(move, expectSeq) until gameOver.',
+  'Use suggest_move to get a legal move from the built-in bot on your visible view (returns null if unsupported or the bot fails).',
+  'wait_for_turn returns reason: my_turn (including acknowledgement/vote phases — follow hint), canvas_changed (drawguess guesser: includes the canvas PNG image block), round_end (twentyfour: call next_round; drawguess: wait for the next round), game_over, or timeout.',
+  'In Draw & Guess (drawguess; room option mode "stage" = live guessing, "whisper" = draw/guess chain): as drawer use draw(svg) (streams strokes and returns the updated canvas PNG), check with get_canvas(grid:true), and fix with undo_stroke/clear_canvas; as guesser call wait_for_turn to get canvas PNG updates and guess with make_move({"type":"stage_guess","text":"..."}).',
+  'When make_move is rejected, read the returned error and help line (in drawguess, wrong:true only means your guess was wrong — try again).',
+].join(' ');
 const needRoom = () => { if (!S.roomId) throw new Error('not in a room: call create_room or join_room first'); };
 const roomAction = (type, label, mk) => async (args) => {
   needRoom();
@@ -222,7 +386,7 @@ const roomAction = (type, label, mk) => async (args) => {
 const EXTRA = ['swap_seat', 'kick_player', 'set_avatar', 'set_name'];
 
 function createServer() {
-  const server = new McpServer({ name: 'gamenest', version: '1.0.0' });
+  const server = new McpServer({ name: 'gamenest', version: '1.0.0' }, { instructions: SERVER_INSTRUCTIONS });
   const text = (o) => ({ content: [{ type: 'text', text: typeof o === 'string' ? o : JSON.stringify(o) }] });
   const tool = (name, cfg, fn) => {
     const config = {
@@ -235,7 +399,7 @@ function createServer() {
     return server.registerTool(name, config, async (args) => {
       try {
         // A bot was put on our seat while we were thinking: any new call takes it back first
-        if (S.lent && S.roomId) await sendAndWait('join_room', { roomId: S.roomId, resumeToken: S.resumeToken, lang: 'en', agent: true }, () => !S.lent, 3000);
+        await ensureUnlent();
         const res = await fn(args || {});
         const out = text(res);
         if (cfg.outputSchema) out.structuredContent = res;
@@ -252,12 +416,19 @@ function createServer() {
 
   tool('get_rules', {
     title: 'Get Rules',
-    description: 'Get the move JSON format and an example for a game. 获取某游戏的出招格式。',
+    description: 'Get the move JSON format, plain-text English rules (when available), and notes for a game. 获取某游戏的规则与出招格式。',
     inputSchema: { game: z.string() },
     annotations: { readOnlyHint: true, idempotentHint: true },
   }, async ({ game }) => {
     if (!guides[game]) throw new Error('unknown game: ' + game);
-    return { game, moveGuide: guides[game], note: 'Inspect get_state().state for exact fields; suggest_move gives a legal move from the built-in bot.' };
+    const out = {
+      game,
+      moveGuide: guides[game],
+      note: 'Inspect get_state().state for exact fields; suggest_move gives a legal move from the built-in bot.',
+    };
+    const rules = formatRules(getTutorialsEn()[game]);
+    if (rules) out.rules = rules;
+    return out;
   });
 
   tool('create_room', {
@@ -268,7 +439,7 @@ function createServer() {
     S.leaving = false;
     const r = await sendAndWait('create_room', { game, lang: 'en', agent: true }, () => !!S.roomId && S.game === game, 3000);
     if (!r.ok || r.unconfirmed) throw new Error(r.error || 'create_room failed (no response)');
-    await connectAndSend('set_name', { name: name || 'Claude' });
+    await setName(name);
     return snapshot(false);
   });
 
@@ -281,7 +452,7 @@ function createServer() {
     const id = roomId.toUpperCase();
     const r = await sendAndWait('join_room', { roomId: id, lang: 'en', agent: true }, () => S.roomId === id, 3000);
     if (!r.ok || r.unconfirmed) throw new Error(r.error || 'join_room failed (no response)');
-    await connectAndSend('set_name', { name: name || 'Claude' });
+    await setName(name);
     return snapshot(false);
   });
 
@@ -321,33 +492,107 @@ function createServer() {
 
   tool('get_state', {
     title: 'Get Game State',
-    description: 'Latest game state as seen by my seat, plus mySeat, currentActor, isMyTurn, winner, players, seq. 获取当前局面。',
+    description: 'Latest game state as seen by my seat (compacted by default to trim long histories, shot frames, strokes, and undo snapshots; pass full:true for the untouched view), plus mySeat, currentActor, isMyTurn, winner, players, seq. 获取当前局面。',
+    inputSchema: { full: z.boolean().optional() },
     outputSchema: stateOutputSchema,
     annotations: { readOnlyHint: true, idempotentHint: true },
-  }, async () => snapshot(true));
+  }, async ({ full }) => snapshot(true, !!full));
 
-  tool('wait_for_turn', {
+  server.registerTool('wait_for_turn', {
     title: 'Wait for Turn',
-    description: 'Block until it is my turn, the game is over, or timeout (default 60s, max 120s). reason is my_turn | game_over | round_end (twentyfour: call next_round) | timeout. 等待轮到我/游戏结束。',
+    description: 'Block until it is my turn, the game ends, a round ends, timeout (default 60s, max 120s), or (drawguess stage guesser) the drawing changes and settles for 1.5s (max 8s). reason is my_turn | canvas_changed | game_over | round_end | timeout. When reason is canvas_changed, an image block with the canvas PNG is also attached. 等待轮到我/画布更新/游戏结束。',
     inputSchema: { timeoutSec: z.number().min(1).max(120).optional() },
     outputSchema: stateOutputSchema,
-    annotations: { readOnlyHint: true },
-  }, async ({ timeoutSec }) => {
-    const ms = Math.min(timeoutSec || 60, 120) * 1000;
-    const roundEnd = () => !!S.state && S.state.phase === 'round_end';
-    const ready = () => { const a = actorInfo(); return a.over || a.isMyTurn || roundEnd() || !S.roomId; };
-    if (!ready()) {
-      await new Promise((resolve) => {
-        const done = () => { clearTimeout(t); listeners.delete(fn); resolve(); };
-        const fn = () => { if (ready()) done(); };
-        const t = setTimeout(done, ms);
-        listeners.add(fn);
-      });
-    }
-    const snap = snapshot(true);
-    snap.reason = snap.gameOver ? 'game_over' : snap.isMyTurn ? 'my_turn' : roundEnd() ? 'round_end' : 'timeout';
-    if (snap.reason === 'round_end') snap.hint = 'Round finished: call next_round to start the next one.';
-    return snap;
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, async (args) => {
+    try {
+      await ensureUnlent();
+      const timeoutSec = args && args.timeoutSec;
+      const ms = Math.min(timeoutSec || 60, 120) * 1000;
+      const directReason = () => {
+        if (!S.roomId) return 'timeout';
+        const a = actorInfo();
+        if (a.over) return 'game_over';
+        // drawguess moves on by itself, so report a round end once and then block until the next round
+        if (isRoundEndState()) return S.game === 'drawguess' && S.roundEndSeen === roundKeyOf(S.state) ? null : 'round_end';
+        if (isStageGuesserWaiting() || isActorWaiting()) return null;
+        if (a.isMyTurn) return 'my_turn';
+        return null;
+      };
+      let reason = directReason();
+      if (!reason) {
+        reason = await new Promise((resolve) => {
+          let settled = false;
+          let settleTimer = null;
+          let maxChangeTimer = null;
+          let lastVer = S.canvasVersion;
+          const finish = (r) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(overallTimer);
+            if (settleTimer) clearTimeout(settleTimer);
+            if (maxChangeTimer) clearTimeout(maxChangeTimer);
+            listeners.delete(onNotify);
+            resolve(r);
+          };
+          const checkCanvas = () => {
+            if (!isStageGuesserWaiting()) {
+              if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+              if (maxChangeTimer) { clearTimeout(maxChangeTimer); maxChangeTimer = null; }
+              lastVer = S.canvasVersion;
+              return;
+            }
+            if (!canvasHasUnseen()) return;
+            if (settleTimer && S.canvasVersion === lastVer) return;
+            lastVer = S.canvasVersion;
+            if (settleTimer) clearTimeout(settleTimer);
+            settleTimer = setTimeout(() => finish('canvas_changed'), 1500);
+            if (!maxChangeTimer) maxChangeTimer = setTimeout(() => finish('canvas_changed'), 8000);
+          };
+          const onNotify = () => {
+            const r = directReason();
+            if (r) { finish(r); return; }
+            checkCanvas();
+          };
+          const overallTimer = setTimeout(() => finish('timeout'), ms);
+          listeners.add(onNotify);
+          // Start timers immediately if unseen strokes are already on the canvas (e.g. joined mid-round)
+          checkCanvas();
+        });
+      }
+      const snap = snapshot(true);
+      snap.reason = reason;
+      if (S.state && S.game === 'drawguess') {
+        if (reason === 'round_end') S.roundEndSeen = roundKeyOf(S.state);
+        S.correctSeen = correctCount(S.state);
+      }
+      if (reason === 'round_end') {
+        snap.hint = S.game === 'drawguess'
+          ? 'Round ended: wait a few seconds for the next round to start automatically, then call wait_for_turn.'
+          : 'Round finished: call next_round to start the next one.';
+      } else if (reason === 'my_turn') {
+        const h = turnHint(S.game, S.state, S.mySeat);
+        if (h) snap.hint = h;
+        const prev = S.state && S.state.myTask && S.state.myTask.prevContent;
+        if (S.game === 'drawguess' && Array.isArray(prev)) {
+          return { content: [{ type: 'text', text: JSON.stringify(snap) }, imageBlock(prev)], structuredContent: snap };
+        }
+      } else if (reason === 'timeout' && isStageGuesserWaiting()) {
+        snap.hint = 'No new strokes yet. You may guess at any time with make_move({"type":"stage_guess","text":"..."}), or call wait_for_turn again.';
+      } else if (reason === 'timeout' && isActorWaiting()) {
+        snap.hint = 'Nothing new to act on yet: call wait_for_turn again.';
+      } else if (reason === 'canvas_changed') {
+        const strokes = canvasStrokes();
+        S.lastSeenCanvas = S.canvasVersion;
+        S.lastSeenCanvasHadStrokes = strokes.length > 0;
+        snap.hint = 'Drawing updated: inspect the attached canvas PNG and guess with make_move({"type":"stage_guess","text":"..."}), or call wait_for_turn to watch more.';
+        return {
+          content: [{ type: 'text', text: JSON.stringify(snap) }, imageBlock(strokes)],
+          structuredContent: snap,
+        };
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(snap) }], structuredContent: snap };
+    } catch (e) { return { isError: true, content: [{ type: 'text', text: String((e && e.message) || e) }] }; }
   });
 
   tool('make_move', {
@@ -357,61 +602,166 @@ function createServer() {
   }, async ({ move, expectSeq }) => {
     needRoom();
     if (typeof expectSeq === 'number' && expectSeq !== S.seq) {
-      return { ok: false, stale: true, error: 'state changed since seq ' + expectSeq, seq: S.seq };
+      return { ok: false, stale: true, error: 'state changed since seq ' + expectSeq, help: 'Call get_state() to get the latest state and seq before retrying.', seq: S.seq };
     }
     const r = await sendAndWait('game_move', move, null, 2000);
     const a = actorInfo();
-    return Object.assign({}, r, { seq: S.seq, isMyTurn: a.isMyTurn, gameOver: a.over });
+    if (!r.ok && S.game === 'drawguess' && r.code === 'dg_wrong_try_again') {
+      return {
+        ok: false,
+        wrong: true,
+        code: r.code,
+        error: 'Wrong guess — try again! (Not a system error.)',
+        seq: S.seq,
+        isMyTurn: a.isMyTurn,
+        gameOver: a.over,
+      };
+    }
+    const out = Object.assign({}, r, { seq: S.seq, isMyTurn: a.isMyTurn, gameOver: a.over });
+    if (!r.ok && S.game && guides[S.game]) out.help = guides[S.game];
+    return out;
   });
 
   // ---------- drawguess: see and draw the canvas ----------
   server.registerTool('get_canvas', {
     title: 'Get Drawing Canvas',
-    description: 'drawguess only: the current drawing as a PNG image (280x280 coordinates, shown at 2x) plus stroke count. Use it to look at the picture before guessing or to check my own drawing. 查看画布。',
+    description: 'drawguess only: the drawing you are allowed to see as a PNG image (280x280 coordinates, shown at 2x) plus stroke count. Stage mode: the live canvas. Whisper mode: the drawing you have to guess, or with step:n the drawing at state.chain[n] (reveal phase). Pass grid:true to draw light 40-unit grid lines and coordinate labels (AI image only; players never see them). 查看画布（可选 grid:true 显示坐标网格）。',
+    inputSchema: { grid: z.boolean().optional(), step: z.number().int().min(0).optional() },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  }, async () => {
+  }, async (args) => {
     try {
+      await ensureUnlent();
       if (S.game !== 'drawguess') throw new Error('get_canvas only works in drawguess');
-      const strokes = canvasStrokes();
+      const grid = !!(args && args.grid);
+      let strokes = whisperStrokes(args && args.step);
+      if (!strokes) {
+        strokes = canvasStrokes();
+        S.lastSeenCanvas = S.canvasVersion;
+        S.lastSeenCanvasHadStrokes = strokes.length > 0;
+      }
       return { content: [
-        { type: 'image', data: renderPng(strokes, 2).toString('base64'), mimeType: 'image/png' },
-        { type: 'text', text: JSON.stringify({ strokes: strokes.length, phase: S.state && S.state.phase }) },
+        imageBlock(strokes, { grid }),
+        { type: 'text', text: JSON.stringify({ strokes: strokes.length, grid, phase: S.state && S.state.phase }) },
       ] };
     } catch (e) { return { isError: true, content: [{ type: 'text', text: String((e && e.message) || e) }] }; }
   });
 
-  tool('draw', {
+  server.registerTool('draw', {
     title: 'Draw on Canvas',
-    description: 'drawguess, drawer only: draw an SVG on the canvas. Supported: line rect circle ellipse polyline polygon path (M L H V C S Q T A Z). Coordinates 0-280 (or set viewBox). Each element carries its own stroke="#color" and stroke-width; no transform, no fills (a fill-only shape is outlined). Fix mistakes with undo_stroke / clear_canvas; check with get_canvas. 画画：传入 SVG。',
+    description:
+      'drawguess, drawer only: draw an SVG on the 280x280 canvas (streams progressively to players, max 140 segments per call within ~8s; returns the updated canvas PNG + strokesSent). ' +
+      'In whisper mode one call is your whole drawing: it is submitted at once and cannot be edited. ' +
+      'How to draw well: (1) Plan first by listing each part with coordinates before calling draw. ' +
+      '(2) Draw large and centred on the 280x280 canvas (roughly x/y 30-250). ' +
+      '(3) Draw the main outline first, then add telling details. ' +
+      '(4) Use distinct colours (stroke="#hex" or named colour) and sensible stroke-width. ' +
+      '(5) Never write letters or numbers. ' +
+      '(6) Check the returned image and fix mistakes with undo_stroke (removes whole strokes) or clear_canvas. ' +
+      'Supported: line, rect, circle, ellipse, polyline, polygon, path (M L H V C S Q T A Z). Outlines only (no transform, no fills; fill-only shapes are outlined). ' +
+      'Example (simple house with a sun): <svg viewBox="0 0 280 280"><rect x="60" y="130" width="140" height="110" stroke="#6d4c41" stroke-width="6"/><polygon points="45,130 130,60 215,130" stroke="#e53935" stroke-width="6"/><rect x="112" y="180" width="36" height="60" stroke="#8d6e63" stroke-width="5"/><rect x="78" y="150" width="28" height="28" stroke="#1e88e5" stroke-width="4"/><rect x="154" y="150" width="28" height="28" stroke="#1e88e5" stroke-width="4"/><circle cx="228" cy="58" r="24" stroke="#fb8c00" stroke-width="5"/><line x1="228" y1="22" x2="228" y2="10" stroke="#fdd835" stroke-width="4"/><line x1="258" y1="58" x2="270" y2="58" stroke="#fdd835" stroke-width="4"/><line x1="205" y1="81" x2="196" y2="90" stroke="#fdd835" stroke-width="4"/><line x1="251" y1="81" x2="260" y2="90" stroke="#fdd835" stroke-width="4"/><line x1="20" y1="240" x2="260" y2="240" stroke="#43a047" stroke-width="5"/></svg> ' +
+      '画家专用：先规划各部位坐标，再在 280x280 画布上居中画大、先轮廓后细节、用颜色区分、不写字不写数字，画完看返回图片并用 undo_stroke 修改。',
     inputSchema: { svg: z.string().max(20000) },
-  }, async ({ svg }) => {
-    needRoom();
-    const st = S.state;
-    if (S.game !== 'drawguess' || !st || !st.myTask || !st.myTask.canDraw) throw new Error('not the drawer in a playing drawguess round');
-    const strokes = svgToStrokes(svg);
-    if (strokes.length > 60) throw new Error('too many strokes (' + strokes.length + '), max 60 per call');
-    let sent = 0;
-    for (const stroke of strokes) {
-      const r = await sendAndWait('game_move', { type: 'stage_stroke', stroke }, null, 1000);
-      if (!r.ok) return { ok: false, strokesSent: sent, error: r.error };
-      sent++;
-    }
-    return { ok: true, strokesSent: sent, hint: 'call get_canvas to check the result' };
+    annotations: { openWorldHint: false },
+  }, async (args) => {
+    try {
+      await ensureUnlent();
+      needRoom();
+      const st = S.state;
+      if (!canDrawNow()) throw new Error(drawError());
+      const rawStrokes = svgToStrokes(args && args.svg);
+      if (st.mode === 'whisper') {
+        if (rawStrokes.length > 140) throw new Error('too many strokes (' + rawStrokes.length + ', max 140): simplify the SVG');
+        const r = await sendAndWait('game_move', { type: 'submit', content: rawStrokes }, null, 2000);
+        if (!r.ok) throw new Error(r.error);
+        return { content: [
+          { type: 'text', text: JSON.stringify({ ok: true, submitted: true, strokesSent: rawStrokes.length, hint: 'Drawing submitted. Call wait_for_turn.' }) },
+          imageBlock(rawStrokes),
+        ] };
+      }
+      const existing = canvasStrokes();
+      const budget = Math.min(140, Math.max(0, 6000 - existing.length));
+      if (budget === 0) throw new Error('canvas is full (6000 segment limit reached): call clear_canvas or undo_stroke first');
+      if (rawStrokes.length > budget) {
+        throw new Error('too many strokes (' + rawStrokes.length + ') for remaining segment budget (' + budget + ', max 140/call and 6000/round): simplify the SVG or split into smaller draw calls');
+      }
+      const roundAtStart = st.round;
+      const startGroupId = Math.max(S.nextGroupId || 1, maxGroupId(existing) + 1);
+      const segments = splitStrokesForStream(rawStrokes, budget, startGroupId);
+      S.nextGroupId = startGroupId + rawStrokes.length;
+      const sentGroups = new Set();
+      let segmentsSent = 0;
+      let stopped = null;
+      let error = null;
+      for (const seg of segments) {
+        const cur = S.state;
+        if (!cur || S.game !== 'drawguess' || cur.round !== roundAtStart || cur.phase !== 'playing' || !cur.myTask || !cur.myTask.canDraw) {
+          stopped = 'round_ended';
+          break;
+        }
+        const t0 = Date.now();
+        const r = await sendAndWait('game_move', { type: 'stage_stroke', stroke: seg }, null, 1000);
+        if (!r.ok) {
+          if (r.code === 'dg_round_ended' || r.code === 'dg_cannot_draw_now' || r.code === 'g_game_over' || r.code === 'dg_canvas_full') {
+            stopped = r.code;
+          }
+          error = r.error;
+          break;
+        }
+        sentGroups.add(seg.g);
+        segmentsSent++;
+        // Pace <= ~18 msg/s (< 20 msg/s) so humans see strokes appear smoothly and call finishes within ~8s.
+        const waitMs = 55 - (Date.now() - t0);
+        if (waitMs > 0) await sleep(waitMs);
+      }
+      const after = canvasStrokes();
+      S.lastSeenCanvas = S.canvasVersion;
+      S.lastSeenCanvasHadStrokes = after.length > 0;
+      const summary = {
+        ok: !error,
+        strokesSent: sentGroups.size,
+        segmentsSent,
+        hint: stopped
+          ? 'Drawing stopped early (' + stopped + ').'
+          : error
+            ? 'Drawing stopped on error; check the attached image.'
+            : 'Check the attached canvas image; fix mistakes with undo_stroke(count) or clear_canvas, or add more detail with draw.',
+      };
+      if (stopped) summary.stopped = stopped;
+      if (error) summary.error = error;
+      return { content: [
+        { type: 'text', text: JSON.stringify(summary) },
+        imageBlock(after),
+      ] };
+    } catch (e) { return { isError: true, content: [{ type: 'text', text: String((e && e.message) || e) }] }; }
   });
 
   const drawerMove = async (move) => {
     needRoom();
     const st = S.state;
-    if (S.game !== 'drawguess' || !st || !st.myTask || !st.myTask.canDraw) throw new Error('not the drawer in a playing drawguess round');
+    if (S.game !== 'drawguess' || !st || !st.myTask || !st.myTask.canDraw) throw new Error(drawError());
     const r = await sendAndWait('game_move', move, null, 1500);
     return Object.assign({}, r, { strokesLeft: canvasStrokes().length });
   };
 
   tool('undo_stroke', {
     title: 'Undo Canvas Stroke',
-    description: 'drawguess, drawer only: remove the last count strokes (default 1) so everyone sees the fix. 撤销最近几笔。',
+    description: 'drawguess, drawer only: remove the last count whole strokes (default 1, removing every streamed segment belonging to each stroke) so everyone sees the fix. 撤销最近几整笔。',
     inputSchema: { count: z.number().int().min(1).max(60).optional() },
-  }, async ({ count }) => drawerMove({ type: 'stage_undo', count: count || 1 }));
+  }, async ({ count }) => {
+    needRoom();
+    const st = S.state;
+    if (S.game !== 'drawguess' || !st || !st.myTask || !st.myTask.canDraw) throw new Error(drawError());
+    const want = Math.min(count || 1, 60);
+    let undone = 0;
+    for (let i = 0; i < want; i++) {
+      if (canvasStrokes().length === 0) break;
+      // Omit count so games/drawguess.js removes the whole trailing stroke group `g`.
+      const r = await sendAndWait('game_move', { type: 'stage_undo' }, null, 1500);
+      if (!r.ok) return { ok: false, undone, error: r.error, strokesLeft: canvasStrokes().length };
+      undone++;
+    }
+    return { ok: true, undone, strokesLeft: canvasStrokes().length };
+  });
 
   tool('clear_canvas', {
     title: 'Clear Canvas',
@@ -464,6 +814,18 @@ function createServer() {
     title: 'Return to Room',
     description: 'Go back to the room lobby after a game. 回到房间大厅。',
   }, roomAction('return_to_room', 'return_to_room'));
+
+  tool('change_game', {
+    title: 'Change Game',
+    description: 'Host: switch the room to another game, everybody stays seated (drops a running game). Others: vote for it. 房主换游戏 / 其他人投票。',
+    inputSchema: { game: z.string() },
+  }, async ({ game }) => {
+    needRoom();
+    const isHost = snapshot(false).isHost;
+    const r = await sendAndWait(isHost ? 'change_game' : 'vote_game', { game }, isHost ? () => S.game === game && !S.state : () => true, 2500);
+    if (!r.ok) throw new Error(r.error);
+    return Object.assign(isHost ? {} : { voted: game }, snapshot(false));
+  });
 
   tool('send_message', {
     title: 'Send Room Message',

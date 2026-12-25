@@ -249,3 +249,29 @@ test('Monopoly bot: proposes a monopoly-completing trade, then does not repeat a
   state.round = 3;
   assert.notEqual(bot.getMove(state).type, 'trade_offer');
 });
+
+test('Monopoly: three offers in one turn at most, a new turn starts afresh', () => {
+  const state = createTestState();
+  state.phase = 'waiting';
+  state.currentPlayer = 0;
+  const offer = { type: 'trade_offer', to: 1, offerCash: 1 };
+  for (let i = 0; i < 3; i++) {
+    assert.equal(game.handleMove(offer, state, 0), null);
+    assert.equal(game.handleMove({ type: 'trade_decline' }, state, 1), null);
+  }
+  assert.equal(game.handleMove(offer, state, 0), 'mp_trade_limit');
+  game.setCurrentActor(state, 1);
+  assert.equal(game.handleMove({ ...offer, to: 0 }, state, 1), null);
+});
+
+test('Monopoly bot: asks once a turn, even when it is created anew for every move', () => {
+  const state = createTestState();
+  Object.assign(state, { _realPlayerCount: 1, _options: { difficulty: 'normal' }, phase: 'waiting', currentPlayer: 0 });
+  const spaces = state.board.map((s, i) => (s && s.type === 'property' && s.group === state.board[1].group ? i : -1)).filter((i) => i >= 0);
+  spaces.forEach((i, n) => { state.properties[i] = { owner: n === spaces.length - 1 ? 1 : 0, houses: 0 }; });
+  const first = botMod.createBot(0).getMove(state);
+  assert.equal(first.type, 'trade_offer');
+  assert.equal(game.handleMove(first, state, 0), null);
+  assert.equal(game.handleMove({ type: 'trade_decline' }, state, 1), null);
+  assert.notEqual(botMod.createBot(0).getMove(state).type, 'trade_offer');
+});

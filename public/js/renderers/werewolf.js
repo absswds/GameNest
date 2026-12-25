@@ -6,7 +6,7 @@
 (function() {
   function t(key) { return typeof _t === 'function' ? _t(key) : key; }
   function tf(key) { var args = Array.prototype.slice.call(arguments, 1); return String(t(key)).replace(/%s/g, function() { return args.shift(); }); }
-  function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
 
   var COLORS = ['#c06c5b', '#5b8bc0', '#6aa36f', '#b08a3e', '#8a6bc0', '#c05b8f', '#4fa3a5', '#a5734f', '#7a8c4f', '#c0875b', '#5b6ac0', '#9b5bc0'];
   var S = null, me = -1, sel = -1, showRole = false, timer = null, lastPhaseKey = '';
@@ -14,10 +14,7 @@
   var logOpen = false, logUnread = false, prevDrawerHtml = '';
   var wasRoleOpen = false, roleFlipPending = false, prevPhase = null, prevRoles = null, dawnFlipPending = false;
 
-  function isReduced() {
-    return !!((window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) ||
-      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
-  }
+  var isReduced = window.reducedMotion;
 
   function seat(i) { return tf('ww_seat', i + 1); }
   function who(i) { return i === me ? t('ww_you') : seat(i); }
@@ -94,7 +91,7 @@
         btns += btn(t('ww_no_potion'), 'window._wwAct(\'skip\')', 'ghost');
       } else hint = t('ww_close_eyes');
     } else if (ph === 'dawn') {
-      hint = '<b>' + (S.lastNight.length ? tf('ww_dawn_deaths', S.lastNight.map(who).join('、')) : t('ww_dawn_peace')) + '</b>';
+      hint = '<b>' + (S.lastNight.length ? tf('ww_dawn_deaths', window.listOf(S.lastNight.map(who))) : t('ww_dawn_peace')) + '</b>';
     } else if (ph === 'sheriff_sign') {
       if (S.runs[me] === undefined) {
         hint = t('ww_sign_q');
@@ -185,7 +182,7 @@
     if (S.winner !== null) sub = t(S.winner === -2 ? 'ww_win_wolf' : 'ww_win_good');
     else if (S.phase === 'speech') sub = tf('ww_speaking', seat(S.speakers[S.speakerPos]));
     else if (S.phase === 'vote') sub = tf('ww_voted_n', Object.keys(S.votes).length, S.voters.length);
-    else if (S.phase === 'dawn') sub = S.lastNight.length ? tf('ww_dawn_deaths', S.lastNight.map(who).join('、')) : t('ww_dawn_peace');
+    else if (S.phase === 'dawn') sub = S.lastNight.length ? tf('ww_dawn_deaths', window.listOf(S.lastNight.map(who))) : t('ww_dawn_peace');
     else if (S.phase === 'discuss') sub = tf('ww_ready_n', Object.keys(S.ready || {}).length, S.alive.filter(Boolean).length);
     else sub = t('ww_phase_' + phaseKey());
     return '<div class="ww-core"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" id="wwArc" cx="50" cy="50" r="46"/></svg>' +
@@ -202,13 +199,13 @@
     var mates = r === 'wolf' ? S.roles.map(function(x, i) { return x === 'wolf' && i !== me ? seat(i) : null; }).filter(Boolean) : [];
     return '<div class="in">' + back +
       '<div class="f' + (isWolf(r) ? ' wolf' : '') + '"><span class="big">' + esc(roleName(r).charAt(0)) + '</span><span class="rn">' + roleName(r) + '</span>' +
-      (mates.length ? '<span class="rd">' + tf('ww_teammates', mates.join('、')) + '</span>' : '') +
+      (mates.length ? '<span class="rd">' + tf('ww_teammates', window.listOf(mates)) + '</span>' : '') +
       (r === 'witch' && S.potions ? '<span class="rd">' + tf('ww_potions_left', t(S.potions.save ? 'ww_yes' : 'ww_no'), t(S.potions.poison ? 'ww_yes' : 'ww_no')) + '</span>' : '') +
       '</div></div>';
   }
 
   function logLine(e) {
-    if (e.t === 'deaths') return e.list.length ? tf('ww_log_deaths', e.day, e.list.map(seat).join('、')) : tf('ww_log_peace', e.day);
+    if (e.t === 'deaths') return e.list.length ? tf('ww_log_deaths', e.day, window.listOf(e.list.map(seat))) : tf('ww_log_peace', e.day);
     if (e.t === 'night') return tf('ww_log_night', e.night);
     if (e.t === 'dawn') return tf('ww_log_dawn', e.day) + ' · ' + t('ww_dawn_sheriff_first');
     if (e.t === 'sheriff') return tf('ww_log_sheriff', seat(e.who));
@@ -255,7 +252,7 @@
     var big = e.t === 'night' || e.t === 'deaths' || e.t === 'dawn';
     // Day 1 with a sheriff election: dawn is announced first, the night's result only after the election
     var revealed = e.t === 'deaths' && !!dawnDays[e.day];
-    var result = e.t === 'deaths' ? (e.list.length ? tf('ww_dawn_deaths', e.list.map(seat).join('、')) : t('ww_dawn_peace')) : '';
+    var result = e.t === 'deaths' ? (e.list.length ? tf('ww_dawn_deaths', window.listOf(e.list.map(seat))) : t('ww_dawn_peace')) : '';
     var txt = e.t === 'night' ? gi('moon') + ' ' + logLine(e)
       : e.t === 'dawn' ? gi('sun') + ' ' + tf('ww_log_dawn', e.day) + ' · ' + t('ww_dawn_sheriff_first')
       : e.t === 'deaths' ? (revealed ? gi('horn') + ' ' + t('ww_dawn_reveal') + ' · ' + result : gi('sun') + ' ' + tf('ww_log_dawn', e.day) + ' · ' + result)
@@ -706,7 +703,15 @@
     '@media (prefers-reduced-motion:reduce){.ww *,.ww::before,.ww::after{animation:none!important;transition:none!important}}';
 
   window.gameRenderers = window.gameRenderers || new Map();
+  // -2 wolves win, -3 village wins
+  function result(state, r) {
+    if (!state.roles) return;
+    var wolfSide = state.roles[r.me] === 'wolf';
+    return { outcome: (r.winner === -2) === wolfSide ? 'win' : 'lose', sub: r.t(r.winner === -2 ? 'ww_win_wolf' : 'ww_win_good') };
+  }
+
   window.gameRenderers.set('werewolf', {
+    result: result,
     init: function(container) {
       container.innerHTML = '<div class="ww-root" id="wwRoot"></div>';
       host = container;
@@ -747,7 +752,7 @@
               dawnFlipPending = true;
               if (window.Motion && window.Motion.announce) {
                 var died = le.list || [];
-                var sub = died.length ? tf('ww_dawn_deaths', died.map(function(i) { return pname(i) || seat(i); }).join('、')) : t('ww_dawn_peace');
+                var sub = died.length ? tf('ww_dawn_deaths', window.listOf(died.map(function(i) { return pname(i) || seat(i); }))) : t('ww_dawn_peace');
                 window.Motion.announce(t('ww_phase_dawn'), { icon: '🌅', sub: sub, tone: died.length ? 'loss' : 'gain' });
               }
             }

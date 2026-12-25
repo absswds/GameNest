@@ -205,7 +205,7 @@ function lightPlay(state, playerIndex) {
         }
         if (!ok) continue;
         const topV = st === 1 ? 5 : st + 4;
-        const topPos = st === 1 ? 3 : 4;
+        const topPos = 4;
         for (const tc of bySeq[topV]) {
           const cand = base.slice();
           cand[topPos] = tc;

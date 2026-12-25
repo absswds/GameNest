@@ -111,6 +111,7 @@ exports.initGame = (state, playerCount) => {
   state.lastTax = null;
   state.tradeOffer = null;
   state.lastTrade = null;
+  state.tradeTries = 0;
 };
 
 function rollDice() { return [Math.ceil(Math.random() * 6), Math.ceil(Math.random() * 6)]; }
@@ -168,6 +169,7 @@ function finishByAssets(state) {
 }
 
 const TRADE_TIMEOUT_MS = 30000;
+const TRADES_PER_TURN = 3; // or one player could go on asking for ever and nobody else would get a turn
 
 function declineTrade(state, timeout) {
   const t = state.tradeOffer;
@@ -195,6 +197,7 @@ function startTurnOf(state, prev, next) {
   }
   state.assets = computeAssets(state);
   state.currentPlayer = next; state.phase = 'waiting'; state.pendingAction = null;
+  state.tradeTries = 0;
   state.doublesCount = 0; state.rollAgain = false;
   state.lastCard = null; state.lastCardEffect = null; state.lastMove = null; state.lastMoves = []; state.lastRent = null; state.lastTax = null;
 }
@@ -318,7 +321,12 @@ function applyLanding(state, playerIndex) {
     if (card.type === 'birthday') {
       let total = 0;
       for (let i = 0; i < state._playerCount; i++) {
-        if (i !== playerIndex && !state.eliminated[i]) { state.cash[i] -= card.amount; state.cash[playerIndex] += card.amount; total += card.amount; }
+        if (i !== playerIndex && !state.eliminated[i]) {
+          const paid = Math.max(0, Math.min(card.amount, state.cash[i]));
+          state.cash[i] -= card.amount;
+          state.cash[playerIndex] += paid;
+          total += paid;
+        }
       }
       setLastCardEffect(state, playerIndex, { tone: total > 0 ? 'gain' : 'neutral', delta: total, summary: (total > 0 ? '+' : '') + total + ' · ' + _t(state, card.text, card.textEn) });
     } else if (card.type === 'goto') {
@@ -436,6 +444,7 @@ exports.handleMove = (data, state, playerIndex) => {
   if (data.type === 'trade_offer') {
     if (state.tradeOffer) return 'mp_trade_already_pending';
     if (state.currentPlayer !== playerIndex) return 'g_not_your_turn';
+    if (state.tradeTries >= TRADES_PER_TURN) return 'mp_trade_limit';
     const to = Number(data.to);
     if (!Number.isInteger(to) || to < 0 || to >= state._playerCount || to === playerIndex) return 'mp_trade_invalid_target';
     if (state.eliminated[to]) return 'mp_trade_invalid_target';
@@ -447,6 +456,10 @@ exports.handleMove = (data, state, playerIndex) => {
 
     const offerProps = Array.isArray(data.offerProps) ? data.offerProps.map(Number) : [];
     const requestProps = Array.isArray(data.requestProps) ? data.requestProps.map(Number) : [];
+
+    if (new Set(offerProps).size !== offerProps.length || new Set(requestProps).size !== requestProps.length) {
+      return 'mp_invalid_trade_assets';
+    }
 
     if (offerCash === 0 && requestCash === 0 && offerProps.length === 0 && requestProps.length === 0) {
       return 'mp_trade_no_assets';
@@ -462,6 +475,7 @@ exports.handleMove = (data, state, playerIndex) => {
     }
 
     state.tradeOffer = { from: playerIndex, to, offerCash, offerProps, requestCash, requestProps, deadline: Date.now() + TRADE_TIMEOUT_MS };
+    state.tradeTries = (state.tradeTries || 0) + 1;
     return null;
   }
 

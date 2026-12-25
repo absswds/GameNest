@@ -3,6 +3,7 @@
 // Two decks + 4 jokers (108 cards, 27 each), level climbing 2..A, wild heart level cards (逢人配),
 // 接风 (partner inherits lead when finisher goes out and everyone passes), and tribute / resist / return tribute.
 
+const shuffle = require('./lib/shuffle');
 const P = require('../public/js/guandan-patterns');
 const { maskView } = require('./lib/hidden');
 
@@ -21,15 +22,6 @@ function teamOf(seat) {
 
 function partnerOf(seat) {
   return (seat + 2) % 4;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i];
-    arr[i] = arr[j];
-    arr[j] = tmp;
-  }
 }
 
 function copyCard(c) {

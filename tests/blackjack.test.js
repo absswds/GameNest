@@ -241,6 +241,8 @@ describe('Blackjack — dealing, dealer soft-17 stand, payouts, and rules', () =
   it('handles bet timeout (auto-bets 10) and play timeout (auto-stands)', () => {
     const s = bj.createState();
     bj.initGame(s, 2);
+    // Sevens and eights: with a random shoe a dealt blackjack ended the round early now and then
+    s.shoe = Array.from({ length: 30 }, (_, i) => card(i % 2 ? '8' : '7', 'h'));
 
     // Seat 0 bets 25; Seat 1 times out -> auto-bets 10
     assert.equal(bj.handleMove({ type: 'bet', amount: 25 }, s, 0), null);
@@ -249,12 +251,11 @@ describe('Blackjack — dealing, dealer soft-17 stand, payouts, and rules', () =
     assert.equal(s.bets[1], 10);
     assert.equal(s.chips[1], 990);
 
-    // If in play phase, timeout stands current player
-    if (s.phase === 'play') {
-      const cur = s.currentPlayer;
-      assert.equal(bj.onTimeout(s), true);
-      assert.equal(s.status[cur], 'stand');
-    }
+    // In the play phase a timeout stands the current player
+    assert.equal(s.phase, 'play');
+    const cur = s.currentPlayer;
+    assert.equal(bj.onTimeout(s), true);
+    assert.equal(s.status[cur], 'stand');
   });
 });
 

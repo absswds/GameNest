@@ -91,9 +91,7 @@
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
   }
 
-  function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
-  }
+  var isReduced = window.reducedMotion;
 
   function hasActiveAnims() {
     return !!(_pickupAnim || _activeMove || _capAnims.length > 0 || _lastMovePulse || checkRing);
@@ -332,8 +330,9 @@
     ctx.fillRect(0, 0, W, margin * 2 + boardH + 50);
 
     // Promotion panel
+    var btnSize = cs * 0.75;
     var panelW = cs * 4.5;
-    var panelH = cs * 1.4;
+    var panelH = Math.max(cs * 1.4, 28 + btnSize + 10);
     var px = (W - panelW) / 2;
     var py = (margin * 2 + boardH - panelH) / 2;
     promoPanelRect = { x: px, y: py, w: panelW, h: panelH };
@@ -350,7 +349,6 @@
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.fillText(window._t('ch_promote'), W / 2, py + 6);
 
-    var btnSize = cs * 0.75;
     var gap = (panelW - 4 * btnSize) / 5;
     var btnY = py + 28;
 
@@ -622,6 +620,10 @@
   // ---- Renderer registration ----
 
   window.gameRenderers.set('chess', {
+    hintSpots: function(move) {
+      var at = [move.from, move.to].map(function(p) { var s = toScreen(p.row, p.col); return { x: margin + s.col * cs, y: margin + s.row * cs, w: cs, h: cs }; });
+      return { canvas: canvas, width: W, at: at };
+    },
     init: function(container) {
       canvas = document.createElement('canvas');
       canvas.id = 'chessCanvas';

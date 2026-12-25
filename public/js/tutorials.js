@@ -7,7 +7,7 @@
         { h: '游戏目标', p: '在 3×3 的网格中，先把自己的三个棋子连成一线（横、竖、两条对角线共 8 种）即获胜。' },
         { h: '回合流程', p: '两名玩家轮流在空格落子，座位 1 先手（⨉），座位 2 后手（○）。落子后不能撤回或移动，已被占用的格子不能再下。' },
         { h: '胜负与平局', p: '任意一方落子后立刻检查是否成线，成线即胜。九格全部填满仍无人成线则为平局。' },
-        { h: '房间设置', p: '没有额外规则选项，仅支持 2 人，可添加机器人对战。' },
+        { h: '房间设置', p: '支持 2 人对战，可添加机器人。房主可开启「限三子」模式（默认关闭）：每人盘上最多保留 3 个棋子，下第 4 子时会先移除自己最旧的一个棋子再判胜负；不能下在仍被占用的格子上（包括自己即将消失的最旧一子）；双方合计落满 40 子仍无人获胜则为平局。' },
         { h: '操作与提示', p: '点击空格即可落子。先手占中心或角最有利；对方占中心时，后手应抢角落。每一步都先看对方是否已有两子成线，需要先堵住。' },
       ]
     },
@@ -18,6 +18,7 @@
         { h: '胜负判定', p: '默认无禁手：长连（六子及以上）、双三、双四、四三都不受限制，只要落子后某一方向连续至少 5 子就立刻获胜。若房主开启「禁手」选项，黑棋不能下三三、四四或长连（恰好五连仍直接获胜），白棋不受限制。棋盘 225 格全部下满仍无五连则为平局。' },
         { h: '连珠术语', p: '活三：再走一步可成活四的三子。活四：两端都空，对方无法同时堵住，必胜。冲四：只剩一端可成五，对方必须马上堵。' },
         { h: '比赛设置', p: '房间可设置 1/3/5 局制。多局时每局结束后双方交换座位，所以先后手交替；全局以胜局数决定。' },
+        { h: '技能模式', p: '房主可在房间设置中开启「技能模式」（开启后忽略禁手规则）。每局双方各从 4 个技能中随机分到 3 个不同的技能，技能对双方公开，每个技能整局只能用一次，发动技能消耗整个回合。双方各落满 3 子后才能使用技能。吹飞：移除对方一颗棋子（移除不会形成五连）。移形：把己方一颗棋子移到相邻 8 格的空位，并检查自己是否连成五子。封锁：封锁一个空位，接下来 4 回合双方都不能落子，棋盘会显示倒计时。双子：本回合落两子，但第二颗不能连成五子。棋盘填满仍无五连则为平局；多局制每局都会重新发技能。' },
         { h: '操作与提示', p: '点击棋盘交叉点落子。由于无禁手，先手优势较大，后手要优先堵对方的活三和冲四；先手可尝试制造「四三」或「双活三」让对手顾此失彼。' },
       ]
     },
@@ -62,6 +63,7 @@
         { h: '喊 UNO', p: '你在手牌剩两张、准备打出倒数第二张后只剩一张时，必须在自己的回合里点击「UNO」。如果最后一张牌打出时尚未喊 UNO，立即判负，下一位玩家获胜。' },
         { h: '牌堆耗尽', p: '抽牌堆用完时，弃牌堆（保留最上面的一张）会重新洗牌作为抽牌堆。' },
         { h: '房间规则选项', p: '房主可调整两项房规：「叠加 +2/+4」默认开启，关闭后遇到罚抽时只能摸牌不能叠加；「7 换牌 · 0 传牌」默认关闭，开启后打出 7（非最后一张）需选一名对手交换手牌，打出 0（非最后一张）则所有人按当前出牌方向把手牌传给下一位。' },
+        { h: '无情模式', p: '房主开启「无情模式」后：牌堆加入彩色 +4、万能 +6、万能 +10、跳过所有人（其余人全跳过，你继续出）、全部弃掉（连同手牌里所有同色牌一起弃掉）以及颜色轮盘（下家选一种颜色，连续摸牌直到摸到该色后失去本回合）；叠加（只能出数值等于或高于当前门槛的罚抽牌接上，取消 +4 质疑）与 7 换牌 / 0 传牌强制开启；无牌可出时会一直摸牌直到摸到能出的牌；任何玩家手牌达到 25 张或以上立即淘汰，手牌放回抽牌堆底，并在回合顺序和 0/7 交换中被跳过。有人出完手牌或只剩一人存活时游戏结束。抽牌堆空时会重洗弃牌堆，必要时动态补充牌堆。' },
         { h: '提示', p: '尽量留着万能牌用于收尾。观察对手的颜色偏好，换到对方缺少的颜色。手牌只剩 2 张时别忘了提前喊 UNO。' },
       ]
     },
@@ -105,7 +107,7 @@
         { h: '写算式', p: '用屏幕按钮输入数字、运算符与括号，也有撤销和清空。必须恰好使用这四个数字各一次，「12」是整数十二，不会被当作 1 和 2。中间结果可以是分数，结果与 24 的误差在 0.0001 内即算对。答错会显示你算出的结果，次数不限。' },
         { h: '不限时模式', p: '默认每轮不限时：第一个提交正确答案的人直接赢下这一轮。' },
         { h: '限时模式', p: '房主可设置每轮 30/60/90/120 秒。限时模式下答对后只是记录，不再允许重复提交；时间到后，提交时间最早的正确者赢下这一轮；若没人答对，本轮无人得分。' },
-        { h: '轮数与胜负', p: '房主可选 3/5/7/10 轮（默认 5 轮）。每轮结束后点「下一轮」继续，最后一轮后点击会进入总结，赢下轮数最多的玩家获胜，并列时取座位靠前者。' },
+        { h: '轮数与胜负', p: '房主可选 3/5/7/10 轮（默认 5 轮）。每轮结束后点「下一轮」继续，最后一轮后点击会进入总结，赢下轮数最多的玩家获胜，并列时共享胜利。' },
         { h: '提示按钮', p: '卡住时可以点「提示」，提示分多步逐步给出思路，每次点击之间有冷却，用完后不能再提示。' },
         { h: '房间设置', p: '每轮时间与总轮数仅房主可改。1～99 人可开局，电脑玩家会同时抢答。' },
       ]
@@ -248,6 +250,7 @@
         { h: '将军与对面笑', p: '走完后自己的将/帅不能处于被攻击状态，也不能与对方将/帅在同一列且中间无子（对面笑），违反的走法不会被接受。' },
         { h: '胜负判定', p: '轮到一方时若没有任何合法走法，无论是被将死还是被困毙，都判该方输。出现同一局面三次时：一方在整个循环里一直将军（长将）则该方判负；双方都长将或都没有长将则判和棋。连续 120 步（每方 60 步）无人吃子也判和棋。' },
         { h: '比赛设置', p: '房间可设置 1/3/5 局制，多局时每局后交换座位，使先后手（红方）交替。' },
+        { h: '揭棋模式（可选）', p: '房主开启「揭棋」后，双方仅将/帅明放原位，其余 15 枚棋子打乱后暗置在标准开局位置，任何人都看不到暗子身份（包括自己）。暗子按其所在开局格的常规走法移动（如暗置在马位走马），走出第一步后立刻翻开，之后按真实身份走子；翻开后的仕/士可出九宫，相/象可过河（走法形状不变）。吃掉暗子时，只有吃子方能得知被吃暗子的真实身份。将军、将死、对面笑与和棋规则照常，暗子按所在开局格的走法参与判定。' },
         { h: '操作与提示', p: '点击己方棋子选中，会显示可走位置，再点击目标位置落子。非法走法会被服务器拒绝。开局可先出车、跳马，炮常用于牵制；注意自己的帅是否暴露在炮或车的攻击线上。' },
       ]
     },
@@ -281,6 +284,31 @@
         { h: '胜负判定', p: '落子后立刻检查横、竖、两条斜线是否出现至少 4 连，出现即获胜。42 格全部填满且无人连成四子则为平局。' },
         { h: '操作', p: '点击任意一列（顶部或列中任意位置）即可落子。轮到你时，可落子的列会被标出，最后一手会高亮。' },
         { h: '策略提示', p: '中间列参与的连线最多，优先占中列。要堵住对方「三连且下一格可落子」的位置，也要避免自己落子后，让对方在上方一格直接完成四连。' },
+        { h: '房间选项', p: '房主可分别开启「底部弹出」和「炸弹消子」（默认都关闭）。底部弹出：轮到你时，可以改为移出最底下一行的一颗己方棋子，该列上方棋子整体下落一格。炸弹消子：每名玩家每局一次，轮到你时可以改为炸掉棋盘上任意一颗对方棋子，上方棋子下落一格。棋子下落引发连线时，若行动方自己连成四子，行动方直接获胜（即使对方也同时连成四子）；否则若对方连成四子则对方获胜。棋盘装满时，若轮到行动的一方还能弹出或使用炸弹，对局继续，否则平局。累计 200 步仍未分胜负也判平局。' },
+      ]
+    },
+    jungle: {
+      sections: [
+        { h: '目标', p: '把任意一只动物走进对方的兽穴就赢；吃光对方的动物，或者让对方无路可走，也算赢。' },
+        { h: '谁吃谁', p: '从大到小：象8、狮7、虎6、豹5、狼4、狗3、猫2、鼠1。大的吃小的，一样大也能吃。只有一个例外：老鼠能吃大象，大象不能吃老鼠。' },
+        { h: '走法', p: '每回合走一只动物，上下左右走一格，不能斜走。不能走进自己的兽穴。' },
+        { h: '小河', p: '只有老鼠能下河。狮子和老虎可以横着或竖着直接跳过河，对岸有吃得动的动物就顺便吃掉；但河里那条线上有老鼠时跳不过去。老鼠不能从水里吃岸上的动物，也不能从岸上吃水里的老鼠。' },
+        { h: '陷阱', p: '兽穴旁边有三个陷阱。动物踩进对方的陷阱就没了战斗力，对方任何一只动物都能吃掉它。走出来就恢复。' },
+        { h: '和棋', p: '同一局面出现三次，或者双方连续 80 步没有吃子，算和棋。' },
+        { h: '比赛设置', p: '房主可以选一局定胜负、三局两胜或五局三胜。每局后换边，先手也跟着换。' },
+        { h: '小技巧', p: '别让老鼠离大象太近；老鼠蹲在河里可以挡住对面狮虎的跳跃；进攻时留一两只动物守在自己的陷阱旁边。' },
+      ]
+    },
+    wallrace: {
+      sections: [
+        { h: '目标', p: '谁的棋子先走到自己的终点那一边，谁就赢。终点边框和棋子同色，在你的屏幕上永远在最上面。' },
+        { h: '轮到你时', p: '二选一：走一步，或者放一堵墙。走一步是上下左右一格，不能穿墙。' },
+        { h: '放墙', p: '一堵墙挡住两格宽，放下就不能动。墙和墙不能交叉、不能重叠。两人局每人 10 堵，三人局 7 堵，四人局 5 堵。' },
+        { h: '不能围死', p: '放墙后，每个人都必须还有路能走到终点。会把人完全围死的墙放不下去。' },
+        { h: '遇到别人', p: '前面紧挨着别人时，可以直接从他头上跳过去；如果他背后有墙或另一个人，就改为斜着绕到他旁边。' },
+        { h: '操作', p: '点亮着的格子走一步。放墙：点格子之间的缝，墙会先虚着显示，再点一下它或按「放这里」才真的放下；「转向」把它横竖对换。电脑上鼠标移到缝上就能看到墙，点一下直接放。' },
+        { h: '看数字', p: '每个人名字旁边的砖块是剩下的墙，脚印是离终点最少几步。试放墙时会告诉你谁的路变长了。' },
+        { h: '小技巧', p: '墙要用在能让对手多绕好几步的地方，只多一步不划算。留两三堵到最后，对手快到终点时最值钱。' },
       ]
     },
     reversi: {
@@ -325,7 +353,7 @@
         { h: '机会卡', p: '停在「❓机会」格抽一张卡：可能得钱、罚款、向每位玩家收 50 元、前进/后退、回到起点、直接入狱，或获得免租卡（免一次租金，用掉即失效，地产、车站和电力公司都适用）。抽到前进/后退卡后，会在新位置继续结算（购买、付租金、交税）。' },
         { h: '税与其他格子', p: '「所得税」格要交 200 元；「探监」和「免费停车」格没有任何效果。' },
         { h: '监狱', p: '踩到「入狱」角格或抽到入狱卡会被关进监狱。在监狱里每回合掷骰：掷出双数立即出狱并按点数前进（这次不再额外掷骰）；连续 3 次没掷出双数，则交 50 元出狱并按第 3 次的点数前进。' },
-        { h: '交易系统', p: '轮到你时，可以与其他存活玩家交易房产与现金。点击「🤝 交易」选择交易对象，勾选双方交换的地产与填入贴补现金。注意：只要某个色组中有任何一处已建房屋，该色组的所有地产都不能交易。提出的交易需对方在 30 秒内回应，超时视为拒绝。' },
+        { h: '交易系统', p: '轮到你时，可以与其他存活玩家交易房产与现金。点击「🤝 交易」选择交易对象，勾选双方交换的地产与填入贴补现金。注意：只要某个色组中有任何一处已建房屋，该色组的所有地产都不能交易。提出的交易需对方在 30 秒内回应，超时视为拒绝。每回合最多提 3 次。' },
         { h: '破产', p: '现金一旦为负立即破产出局，名下地产变回无主。最后剩下的玩家获胜。' },
         { h: '限时赛', p: '房主可设置轮数上限：30 / 50 / 80 轮或不限，默认 50 轮。所有存活玩家各走一回合算一轮（双骰再掷不算新的一轮）。到上限后按总资产（现金 + 地产买价 + 房屋造价）排名，最高者获胜，资产相同则现金多者获胜。' },
       ]
@@ -339,6 +367,7 @@
         { h: '计分', p: '合成时得到新水果对应的分数：1、3、6、10、15、21、28、36、45、55、66。例如两个樱桃合成草莓得 3 分，两个西瓜消失得 66 分。单纯投放不得分。' },
         { h: '出局', p: '如果有水果的顶部高过警戒线，并且几乎静止超过约 2 秒，该玩家就爆满出局。物理计算在各自的浏览器里进行，服务器只统计分数与出局。' },
         { h: '胜负', p: '多人时最后一个没爆满的人获胜，与分数高低无关；若所有人都爆满，则分数最高者获胜，同分取座位靠前者。单人游玩直到爆满，以最终得分为成绩。1～4 人可玩。' },
+        { h: '道具战（可选）', p: '房主在房间设置里开启「道具战」且至少 2 人时生效。合成番茄及以上的大水果会随机获得 1 个道具，最多携带 2 个。石头：丢进对手容器里，不会合成，20 秒后碎裂。迷雾：用半透明云雾遮住对手视野 4 秒。镜像：反转对手左右操控 5 秒。净化：对自己使用，清除最小的 3 个水果。攻击道具在 2 人局自动选中唯一对手，多人局先点道具再点目标；同类效果不叠加，再次命中只会重新计时。已出局玩家不能使用道具，也不能成为目标。单人游玩时此选项不生效。' },
         { h: '提示', p: '把大水果集中放在一侧，小水果放在边上等待合成；避免让水果卡在警戒线附近。多人对战更看重稳，不要为了分数冒险堆高。' },
       ]
     },
@@ -360,9 +389,9 @@
         { h: '基本牌', p: '「杀」攻击攻击范围内的人，对方要打出「闪」才能躲过，否则损失 1 点体力；「桃」回复 1 点体力（满体力时不能用）。体力降到 0 即濒死，此时任何人都可以出桃救人；没人救则死亡，并弃掉所有牌。' },
         { h: '锦囊', p: '过河拆桥、顺手牵羊、决斗、借刀杀人、南蛮入侵、万箭齐发、桃园结义、五谷丰登、无中生有、乐不思蜀、闪电。「无懈可击」可以抵消任意锦囊，也可以被再次抵消。' },
         { h: '装备', p: '武器决定攻击范围并带有特效，防具提供防御，+1 马让别人更难打到你，-1 马让你更容易够到别人。' },
-        { h: '武将技能', p: '每人随机分到一名武将，技能写在你的牌面下方。刘备、孙权、华佗、貂蝉有主动技能（选牌和目标后点技能按钮），其余是被动或转换技能。' },
+        { h: '武将技能', p: '主公先从五名武将里选一名，其他人随机分到一名，技能写在你的牌面下方。刘备、孙权、华佗、貂蝉有主动技能（选牌和目标后点技能按钮），其余是被动或转换技能。' },
         { h: '奖惩', p: '杀死反贼摸 3 张牌；主公杀死忠臣，要弃掉所有手牌和装备。' },
-        { h: '提示', p: '手牌点一下选中，需要目标时再点座位；被问到要不要出闪、无懈可击或桃时，不想出点「放弃」。出牌阶段限时 40 秒，响应限时约 10-15 秒，超时会自动结束出牌或视为放弃。本版本没有主公技。人不够可以加电脑凑人。' },
+        { h: '提示', p: '手牌点一下选中，需要目标时再点座位；被问到要不要出闪、无懈可击或桃时，不想出点「放弃」。出牌阶段限时 40 秒，响应限时约 10-15 秒，超时会自动结束出牌或视为放弃。刘备、曹操、孙权当主公时各有一个主公技，可以得到同势力角色的帮助。人不够可以加电脑凑人。' },
       ]
     },
     werewolf: {
@@ -408,6 +437,7 @@
         { h: '回合', p: '命中不会获得额外回合，不论结果如何，每次射击后都轮到对手。' },
         { h: '击沉', p: '击沉一艘船时，会向射手揭示整艘船的种类和轮廓，便于判断剩余舰船。' },
         { h: '胜负', p: '先击沉对方 5 艘船者获胜，不存在平局。结束后会显示对方船只的位置。' },
+        { h: '船长技能（房间选项）', p: '开启「船长技能」后，每位玩家在布阵阶段除摆好 5 艘船外还要选择 1 名船长，开战后双方船长公开。每次轮到你的回合开始时能量 +1（上限 8）。使用技能会代替本回合的开火，普通炮击不耗能。通用技能：声呐（2 能量）扫描 3×3 区域，只有你知道其中是否还有未命中敌舰；炸弹（4 能量）轰炸十字 5 格。船长绝技（6 能量）：空袭船长随机攻击 6 个未射击格子；鱼雷船长选一行从左到右射击并在首个命中或被护盾格挡时停止；侦察船长私密揭示 1 个未命中敌舰格子；护盾船长保护 1 艘己方船只，抵挡下次命中（对方会被告知被挡且该格可再次射击，受保护船只对对手隐藏）。' },
         { h: '电脑与技巧', p: '可添加电脑并选择难度。布阵时别总靠边或排成整齐的一排；射击时命中后沿相邻四个方向探索，每艘船至少 2 格，隔格搜索更高效。' },
       ]
     },
@@ -428,7 +458,34 @@
       { h: '操作', p: '你的球门永远在屏幕下方（手机横拿时在左侧）。按住球桌拖动，球拍会跟着手指移动；球拍只能在自己这半场活动，不能越过中线。' },
       { h: '击球', p: '冰球碰到球拍时会按球拍的移动方向和速度弹出：迎着冰球快速推出去，球就更快。冰球碰到边库会反弹，可以借边库斜着射门绕过对方的球拍。冰球有最高速度，在桌面上会慢慢减速。' },
       { h: '进球', p: '冰球的中心越过球门线就算进球。进球后暂停约 1 秒，冰球放回失球一方的半场，由失球一方先发球。' },
+      { h: '10 秒规则', p: '冰球进入你的半场后，10 秒内必须打过中线，否则改由对方发球。最后几秒，冰球外圈会显示倒计时。放着不打也算。' },
+      { h: '道具球（可选）', p: '房主可在房间设置开启「道具球」（默认关闭）。开启后，每 12 秒有效对局会在中线附近随机出现一个道具（场上最多同时一个，10 秒没人碰到就会消失）。冰球碰到道具时，效果归最后击中该冰球的玩家所有（没人碰过则不生效）：三球齐飞（分裂成 3 个冰球，每个进球都计分，进球后该球离开场地，全部清空才重新发球）；超大球拍（自己的球拍变大 1.6 倍，持续 10 秒）；宽球门（对方球门变宽，持续 10 秒）；护盾（替自己挡住下一次进入球门的冰球并弹回）。多球期间暂停 10 秒过中线规则。' },
       { h: '电脑与技巧', p: '可添加电脑并选择难度：简单反应慢、出手偏，困难几乎不放空门。守门时别离球门太远，站在冰球和球门之间；进攻时从冰球后方推出去，多用边库反弹。' },
+    ]
+  };
+  TUTORIALS_ZH.mole = {
+    sections: [
+      { h: '目标', p: '队员这边：五次任务里成功三次。内鬼这边：破坏三次任务，或者让队伍连续五次被否决。内鬼就算输了任务，还有一次认出线人的翻盘机会。' },
+      { h: '谁是谁', p: '内鬼互相认识。线人知道内鬼是谁，但不能让内鬼看出来。其他队员什么都不知道。5–6 人有 2 个内鬼，7–9 人有 3 个，10 人有 4 个。' },
+      { h: '挑人', p: '队长（插旗子的人）听大家讨论，挑出规定的人数去做任务，可以选自己。' },
+      { h: '投票', p: '所有人同时投同意或反对，投完一起公开。超过一半同意才出发；没过就换下一个人当队长。连续五次没过，内鬼直接获胜。' },
+      { h: '出任务', p: '队伍里的人悄悄出一张牌：队员只能「完成任务」，内鬼可以选「搞破坏」。只公布有几张失败，不说是谁。有一张失败任务就失败；7 人以上的第四次任务要两张。' },
+      { h: '最后一指', p: '队员成功三次后，一名内鬼代表大家指认线人。指对了，内鬼反败为胜；指错了，队员获胜。' },
+      { h: '更多身份', p: '保镖：看到线人和假线人两个人，但分不清谁是真的。假线人：内鬼，专门骗保镖。潜伏者：内鬼，线人看不到他。房主可以在房间设置里选要不要这些身份。' },
+      { h: '怎么聊', p: '当面坐在一起，或者开着语音玩，随便怎么说都行，可以撒谎。身份牌平时扣着，想看就点「看身份」。' },
+      { h: '电脑玩家', p: '电脑听不懂你们说的话，只根据谁跟谁出过任务、谁投了什么票来推理。难度越高，乱来得越少，推得越准。' },
+    ]
+  };
+  TUTORIALS_ZH.codewords = {
+    sections: [
+      { h: '目标', p: '桌上 25 个词，9 个属于先手队，8 个属于后手队，7 个谁的都不是，1 个是陷阱。先找齐自己队的词就赢。' },
+      { h: '分队', p: '座位单双号分两队。开局时每队选一名情报员（没人选就随机），只有情报员看得到每个词的颜色。' },
+      { h: '出暗号', p: '轮到你队时，情报员想一个词和一个数字。比如「动物 3」，意思是有三张牌跟动物有关。暗号不能是桌上的词，也不能是它的一部分。' },
+      { h: '猜词', p: '队友商量后翻牌：点一张牌是指给队友看，再按「翻开」才真的翻。猜对可以接着翻，最多比数字多翻一张；不想冒险就按「不翻了」。' },
+      { h: '翻错了', p: '翻到没人要的词或对面的词，这回合就结束（对面的词还算帮他们找到了）。翻到陷阱 💣，整队直接输。' },
+      { h: '情报员要忍住', p: '除了那一个词和数字，别说话、别做表情，那也算提示。' },
+      { h: '时间到', p: '出暗号或猜词超时，就轮到对面。' },
+      { h: '电脑玩家', p: '电脑出的暗号都是归类词，比如「动物」「能吃」「圆形」。它也只听得懂这类词或者有相同字的词，太妙的暗号它会直接跳过。要是你的队友全是电脑，屏幕会列出它们听得懂的暗号。' },
     ]
   };
   TUTORIALS_ZH.undercover = {
@@ -483,7 +540,7 @@
     sections: [
       { h: '目标', p: '1～6 人轮流推杆，打完 3、6 或 9 个原创球洞（房间设置，默认 9 洞）。每洞把球打进洞杯，全部球洞的总杆数最少者获胜；总杆数相同的玩家共享胜利。' },
       { h: '击球', p: '轮到你时，在球场任意位置按住并向后拖动，像弹弓一样：箭头指向的方向就是出球方向，拖得越远力度越大（球周围的圆环和上方的力度条会显示力度），松手即击球。拖回起点附近再松手可以取消。竖屏时球场会转成竖向，发球台在下方。' },
-      { h: '轮流与进洞', p: '每洞由还没进洞的玩家按座位顺序轮流击球，每洞的首位击球者逐洞轮换。球与球之间不会相撞。球缓慢滚过洞杯就会落洞；速度太快会从洞口弹开继续滚动。' },
+      { h: '轮流与进洞', p: '每洞由还没进洞的玩家按座位顺序轮流击球，每洞的首位击球者逐洞轮换。离开发球台的球会互相碰撞：你的球被别人撞进洞也算进洞，不多加杆；被撞进水里就放回原来的位置，也不罚杆。球缓慢滚过洞杯就会落洞；速度太快会从洞口弹开继续滚动。' },
       { h: '障碍', p: '木边和墙会反弹球，圆形缓冲柱反弹更强；沙坑会让球很快停下；坡道按箭头方向持续推球；落入水中罚 1 杆，球回到这一杆的击球位置。第 6 洞的红色挡板每打一杆（任何人）就移动一格，虚线框标出它接下来的位置；挡板移到停着的球上时，会把球从最近的一边推出来。' },
       { h: '杆数上限', p: '每洞最多 6 杆：第 6 杆后仍未进洞（包括罚杆计满 6 杆），本洞直接记 7 杆并拿起球。中途离开的玩家，等其他人都打完这一洞后也记 7 杆。结算会显示每洞杆数和与标准杆的差值。' },
       { h: '电脑', p: '可以加电脑并选择难度。电脑会用同样的物理计算大量候选击球，按到洞杯的路程和风险打分；难度越高，选择越稳、出手越准。' },
@@ -542,7 +599,7 @@
         { h: 'Objective', p: 'On a 3x3 grid, be first to get three of your marks in a row: horizontal, vertical or diagonal (8 lines in total).' },
         { h: 'Turns', p: 'Two players alternate placing a mark in an empty cell. Seat 1 goes first (X), seat 2 second (O). Marks cannot be moved or undone, and an occupied cell cannot be used.' },
         { h: 'Win and Draw', p: 'After every move the board is checked immediately; completing a line wins. If all nine cells fill without a line, the game is a draw.' },
-        { h: 'Room Settings', p: 'No extra options. Two players only; you can add a bot opponent.' },
+        { h: 'Room Settings', p: 'Two players only; you can add a bot opponent. The host can enable Three pieces only (off by default): each player keeps at most 3 marks on the board, placing a 4th removes your oldest mark before checking for a win, occupied cells (including your own oldest mark) cannot be chosen, and if nobody has won after 40 marks in total the game is a draw.' },
         { h: 'Tips', p: 'Click an empty cell to play. Take the center or a corner on your first move. Always check whether the opponent has two in a line and block it before attacking.' },
       ]
     },
@@ -553,6 +610,7 @@
         { h: 'Winning', p: 'By default there are no forbidden moves: overlines (six or more), double threes and double fours are all allowed, and any line of 5 or more wins. If the host enables the Renju option, Black cannot play double three, double four or overlines (an exact five still wins), while White has no restrictions. If all 225 points are filled with no five, the game is a draw.' },
         { h: 'Terms', p: 'Open three: three stones that become an open four with one more move. Open four: both ends empty, the opponent cannot block both, so it wins. Four: only one end open, the opponent must block at once.' },
         { h: 'Match Settings', p: 'The room can use a best-of 1, 3 or 5 match. Between games the two seats swap, so who moves first alternates; the match is decided by games won.' },
+        { h: 'Skill Mode', p: 'The host can enable Skill Mode in room settings (Renju is ignored when it is on). Each player is dealt 3 different random skills out of 4, both hands are public, each skill can be used once per game, and using one takes your whole turn. Skills unlock after each side has placed 3 stones. Blow away: remove one opponent stone (removing never creates five). Shift: move one of your own stones to an adjacent empty point (8 neighbours), then check if you made five. Seal: block one empty point so nobody can play there for the next 4 turns (both sides), with a countdown shown on the board. Double: place two stones this turn, but the second stone may not complete five. A full board is a draw; best-of-N matches deal new skills each game.' },
         { h: 'Controls and Tips', p: 'Click an intersection to place a stone. Since there are no restrictions, going first is a strong advantage: as White, block open threes and fours first. As Black, build a four-three or double open three to overload the defense.' },
       ]
     },
@@ -597,6 +655,7 @@
         { h: 'Calling UNO', p: 'When you are about to play your second to last card and have one left, you must press UNO during your own turn. If you play your last card without having called UNO, you lose at once and the next player wins.' },
         { h: 'Running out of cards', p: 'When the draw pile runs out, the discard pile (keeping the top card) is reshuffled into a new draw pile.' },
         { h: 'House Rules', p: 'The host can toggle two options: Stack +2/+4 (on by default; when off, a pending draw penalty cannot be stacked and must be drawn) and 7 Swap / 0 Pass (off by default; when on, playing a 7 with cards left swaps hands with a chosen opponent, and playing a 0 passes every hand one seat in the current direction).' },
+        { h: 'No mercy', p: 'When the host enables No mercy mode: the deck adds coloured +4, wild +6, wild +10, skip everyone (all others are skipped and you play again), discard all (discard it and every other card of that colour from your hand) and colour roulette (the next player picks a colour, draws until getting that colour, keeps them all and loses the turn). Stacking (equal or higher draw value only, with no +4 challenge) and 7 Swap / 0 Pass are always on. When you cannot play, you keep drawing until you draw a playable card. Holding 25 or more cards eliminates you immediately: your cards return under the draw pile and you are skipped everywhere (turn order and 0/7). The game ends when someone empties their hand or only one player remains. Discards reshuffle into the draw pile, and extra cards are added if needed so the draw pile never runs dry.' },
         { h: 'Tips', p: 'Save wild cards for the finish. Watch which colours opponents lack and switch to those. Do not forget to call UNO before playing down to your last card.' },
       ]
     },
@@ -640,7 +699,7 @@
         { h: 'Writing', p: 'Enter numbers, operators and brackets with the on-screen buttons; undo and clear are available. You must use all four numbers exactly once, and 12 counts as the whole number twelve, not 1 and 2. Fractions are fine in intermediate steps and a result within 0.0001 of 24 counts. A wrong answer shows the value you got, and tries are unlimited.' },
         { h: 'Untimed Mode', p: 'By default rounds have no timer: the first correct answer wins the round at once.' },
         { h: 'Timed Mode', p: 'The host can set a round time of 30, 60, 90 or 120 seconds. In timed mode a correct answer is only recorded and you cannot submit again; when time is up, the earliest correct submission wins the round. If nobody is correct, nobody scores.' },
-        { h: 'Rounds and Winning', p: 'The host picks 3, 5, 7 or 10 rounds (5 by default). After each round tap Next Round; after the last round that tap goes to the summary. The player with the most round wins takes the game, ties going to the lower seat.' },
+        { h: 'Rounds and Winning', p: 'The host picks 3, 5, 7 or 10 rounds (5 by default). After each round tap Next Round; after the last round that tap goes to the summary. The player with the most round wins takes the game, and ties share the win.' },
         { h: 'Hint Button', p: 'When stuck, tap Hint for a step-by-step clue. There is a cooldown between clicks and a limited number of steps.' },
         { h: 'Room Settings', p: 'Round time and number of rounds can only be changed by the host. 1 to 99 players can start; bots race at the same time.' },
       ]
@@ -783,6 +842,7 @@
         { h: 'Check and Flying General', p: 'After your move your own general must not be attacked, and the two generals must not face each other on a file with nothing between them. Moves that break this are not accepted.' },
         { h: 'Winning', p: 'If the player to move has no legal move, they lose, whether checkmated or stalemated. When a position occurs three times: a side that gave check throughout the whole cycle (perpetual check) loses; if both sides or neither did, it is a draw. 120 consecutive plies (60 per side) without a capture is also a draw.' },
         { h: 'Match Settings', p: 'The room can use best-of 1, 3 or 5; between games the seats swap so the red (first) side alternates.' },
+        { h: 'Jieqi Mode (Optional)', p: 'When the host enables Jieqi, only the two generals start face up in place; the other 15 pieces of each side are shuffled and placed face down on the standard starting squares, hidden from everyone including their owner. A face-down piece moves exactly as the piece that normally starts on that square, then flips face up after its first move and uses its real identity from then on. Revealed advisors may leave the palace and revealed elephants may cross the river (their move shape is unchanged). When a face-down piece is captured, only the capturer learns what it was. Check, checkmate, flying general and draw rules apply as usual, using each face-down piece square movement while it is hidden.' },
         { h: 'Controls and Tips', p: 'Click one of your pieces to select it and see where it can go, then click the target. Illegal moves are rejected by the server. Develop chariots and horses early, use cannons to pin pieces, and always check whether your general is exposed to a cannon or chariot.' },
       ]
     },
@@ -816,6 +876,31 @@
         { h: 'Win and Draw', p: 'After each drop the board checks the row, column and both diagonals for 4 or more in a row. If all 42 slots fill with no four, the game is a draw.' },
         { h: 'Controls', p: 'Click anywhere in a column (top or any cell) to drop a disc. On your turn the playable columns are marked, and the last move is highlighted.' },
         { h: 'Tips', p: 'The center column joins the most lines, so take it early. Block three in a row whose next slot is playable. Beware of traps: do not drop a disc that lets the opponent place one on top and complete four.' },
+        { h: 'Room Options', p: 'The host can turn on Pop Out and Bomb separately (both off by default). Pop Out: on your turn you may instead remove one of your own discs from the bottom row, letting the column above drop by one. Bomb: once per game per player, on your turn you may instead remove any one opponent disc, letting discs above fall. When falling discs form four in a row, the mover wins if the mover has four (even if the opponent also has four); otherwise the opponent wins. When the board is full, play continues if the player to move can still pop or bomb; otherwise it is a draw. The game also draws after 200 total moves.' },
+      ]
+    },
+    jungle: {
+      sections: [
+        { h: 'Goal', p: 'Walk any of your animals into the enemy den. You also win by taking every enemy animal or leaving the enemy without a move.' },
+        { h: 'Who Takes Whom', p: 'From strong to weak: elephant 8, lion 7, tiger 6, leopard 5, wolf 4, dog 3, cat 2, rat 1. A piece takes equal or weaker ones. One exception: the rat takes the elephant, and the elephant cannot take the rat.' },
+        { h: 'Moving', p: 'Move one animal one cell up, down, left or right, never diagonally. You may not enter your own den.' },
+        { h: 'The River', p: 'Only the rat can swim. Lion and tiger leap straight across the river in either direction and may capture where they land, unless a rat is in the water on that line. A rat cannot capture from the water onto land, nor from land into the water.' },
+        { h: 'Traps', p: 'Each den has three traps around it. An animal standing in an enemy trap loses all its strength: any enemy piece can take it. It recovers when it leaves.' },
+        { h: 'Draws', p: 'The game is a draw when a position occurs three times, or after 80 moves in a row without a capture.' },
+        { h: 'Match Settings', p: 'The host can pick a single game, best of 3 or best of 5. Seats swap between games, so the first move alternates.' },
+        { h: 'Tips', p: 'Keep your elephant away from the enemy rat. A rat in the river blocks the leaps of lion and tiger. Leave a guard or two near your own traps when you attack.' },
+      ]
+    },
+    wallrace: {
+      sections: [
+        { h: 'Goal', p: 'Be the first to reach your goal side. Its edge has the colour of your pawn and is always at the top of your own screen.' },
+        { h: 'Your Turn', p: 'Do one of two things: take a step, or build a wall. A step is one cell up, down, left or right, never through a wall.' },
+        { h: 'Walls', p: 'A wall blocks two cells and stays for good. Walls may not cross or overlap. Each player has 10 walls in a game for two, 7 with three players and 5 with four.' },
+        { h: 'No Dead Ends', p: 'After every wall, everyone must still have some way to their goal. A wall that would shut somebody in is refused.' },
+        { h: 'Meeting a Pawn', p: 'If another pawn stands right next to you, you may jump straight over it. If a wall or a third pawn is behind it, you step diagonally around it instead.' },
+        { h: 'Controls', p: 'Tap a lit cell to step. To build, tap a gap between cells: the wall shows as a preview, and a second tap on it or Place it builds it. Turn switches between across and upright. With a mouse the preview follows the pointer and one click builds.' },
+        { h: 'Numbers', p: 'Next to each name, the brick is the number of walls left and the footprints are the fewest steps to the goal. While you try a wall you see whose way gets longer.' },
+        { h: 'Tips', p: 'Spend a wall where it costs a rival several steps; one extra step is not worth it. Keep two or three for the end, when a rival is close to the goal.' },
       ]
     },
     reversi: {
@@ -860,7 +945,7 @@
         { h: 'Chance Cards', p: 'Landing on "❓ Chance" draws a card: gain or lose money, collect $50 from every player, advance or go back, return to GO, go directly to Jail, or keep a Free Rent card that waives one rent payment (properties, railroads and utilities) and is then used up. A card that moves you resolves the new space (buy, rent, tax).' },
         { h: 'Tax & Other Spaces', p: 'The "Income Tax" space costs $200. "Just Visiting" jail and "Free Parking" do nothing.' },
         { h: 'Jail', p: 'Landing on "Go to Jail" or drawing the Jail card sends you to Jail. Each turn there, roll: doubles frees you and you move by that roll (no extra roll for it); after 3 failed rolls you pay $50 and move by the third roll.' },
-        { h: 'Trading System', p: 'On your turn, you can trade properties and cash with other active players. Click "🤝 Trade" to select a partner, pick properties to exchange, and specify cash sweeteners. Note: properties in a color group that has any houses built cannot be traded. A trade offer must be answered within 30 seconds, otherwise it counts as declined.' },
+        { h: 'Trading System', p: 'On your turn, you can trade properties and cash with other active players. Click "🤝 Trade" to select a partner, pick properties to exchange, and specify cash sweeteners. Note: properties in a color group that has any houses built cannot be traded. A trade offer must be answered within 30 seconds, otherwise it counts as declined. You can make up to 3 offers in one turn.' },
         { h: 'Bankruptcy', p: 'The moment your cash goes negative you are bankrupt and eliminated, and your properties become unowned. Last player standing wins.' },
         { h: 'Time Limit', p: 'The host can set a round limit: 30 / 50 / 80 rounds or unlimited (default 50). A round is one turn for every surviving player (a doubles re-roll does not start a new round). At the limit, players are ranked by total assets (cash + property prices + house costs) and the richest wins; equal assets go to the player with more cash.' },
       ]
@@ -874,6 +959,7 @@
         { h: 'Scoring', p: 'A merge scores the points of the new fruit: 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66. Two cherries making a strawberry give 3 points; two watermelons vanishing give 66. Dropping alone scores nothing.' },
         { h: 'Overflow', p: 'If a fruit rests above the danger line, almost motionless, for about 2 seconds, that player is out. Physics runs in each browser; the server only tracks scores and eliminations.' },
         { h: 'Winning', p: 'In multiplayer the last player not overflowed wins regardless of score; if everyone overflows, the highest score wins and ties go to the lower seat. Solo play runs until overflow and your final score is the result. 1 to 4 players.' },
+        { h: 'Item Battle (Optional)', p: 'Turn on Item Battle in room settings with 2 or more players. A merge that makes a tomato or bigger fruit earns a random item (hold at most 2). Rock drops a grey rock into a rival container that never merges and crumbles after 20 seconds. Fog covers a rival view with a translucent cloud for 4 seconds. Mirror reverses a rival left and right drop controls for 5 seconds. Clean removes your own 3 smallest fruits. In a 2-player match attacks pick the only opponent automatically; with more players tap the item and then a target. Same effects restart instead of stacking. Eliminated players can neither attack nor be targeted. Solo games ignore this option.' },
         { h: 'Tips', p: 'Keep big fruits together on one side and small ones beside them waiting to merge; avoid letting fruits settle near the line. In a versus match, safe play beats greedy stacking.' },
       ]
     },
@@ -895,9 +981,9 @@
         { h: 'Basic Cards', p: 'Slash hits a player in range, who must play a Dodge or lose 1 health. Peach heals 1 (not usable at full health). At 0 health you are dying: anyone may play a Peach to save you, otherwise you die and discard all your cards.' },
         { h: 'Tricks', p: 'Dismantle, Snatch, Duel, Borrowed Blade, Barbarian Raid, Arrow Barrage, Peach Garden, Harvest, Windfall, Indulgence and Lightning. Nullify cancels any trick and can itself be nullified.' },
         { h: 'Equipment', p: 'Weapons set your attack range and add effects, armor defends, a +1 horse makes you harder to reach and a -1 horse brings others closer.' },
-        { h: 'Generals', p: 'Everyone gets a random general whose skills are listed under your hand. Liu Bei, Sun Quan, Hua Tuo and Diao Chan have active skills (pick cards and targets, then tap the skill); the rest are passive or conversion skills.' },
+        { h: 'Generals', p: 'The lord picks one of five generals first, everyone else gets a random one; the skills are listed under your hand. Liu Bei, Sun Quan, Hua Tuo and Diao Chan have active skills (pick cards and targets, then tap the skill); the rest are passive or conversion skills.' },
         { h: 'Rewards and Penalties', p: 'Killing a rebel draws 3 cards; a lord who kills a loyalist discards all cards and equipment.' },
-        { h: 'Tips', p: 'Tap a card to select it, then tap a seat if it needs a target. When asked to play Dodge, Nullify or Peach, tap Pass to decline. The play phase is limited to 40 s and responses to about 10-15 s; on timeout your turn ends or the response counts as a pass. There are no lord skills in this version. Bots can fill empty seats.' },
+        { h: 'Tips', p: 'Tap a card to select it, then tap a seat if it needs a target. When asked to play Dodge, Nullify or Peach, tap Pass to decline. The play phase is limited to 40 s and responses to about 10-15 s; on timeout your turn ends or the response counts as a pass. As the lord, Liu Bei, Cao Cao and Sun Quan each have a lord skill that lets players of their kingdom help them. Bots can fill empty seats.' },
       ]
     },
     werewolf: {
@@ -943,6 +1029,7 @@
         { h: 'Turns', p: 'A hit gives no extra turn. After every shot, hit or miss, the turn passes to the opponent.' },
         { h: 'Sinking', p: 'When you sink a ship, its type and full outline are revealed to you, which helps you plan against the remaining ships.' },
         { h: 'Winning', p: 'The first to sink all 5 enemy ships wins; there are no draws. Enemy ship positions are shown after the game.' },
+        { h: 'Captain Skills', p: 'When Captain skills is enabled in room settings, each player also picks a captain during placement; captains become public once the battle starts. Energy gains +1 at the start of each of your turns (cap 8). Using a skill replaces your shot for that turn while normal shots cost nothing. Everyone has Sonar (2 energy: scan a 3x3 area and privately learn only yes or no whether an unhit enemy ship cell is inside) and Bomb (4 energy: strike a 5-cell plus shape). Each captain has one 6-energy ultimate: Air hits 6 random unshot cells; Torpedo fires left to right along a row and stops at the first hit or shield block; Scout privately reveals one unhit enemy ship cell; Shield protects one of your own ships so the next shot that would hit it is blocked and that cell can be shot again (which ship is shielded stays hidden from the opponent).' },
         { h: 'Bots and Tips', p: 'You can add a bot and choose its difficulty. Do not always hug the edges or line ships up; when you score a hit, probe the four neighbors, and search on a checkerboard pattern since every ship is at least 2 cells long.' },
       ]
     },
@@ -963,7 +1050,34 @@
       { h: 'Controls', p: 'Your goal is always at the bottom of the screen (on the left when a phone is held sideways). Press and drag on the table and your mallet follows your finger. The mallet stays in your own half and cannot cross the centre line.' },
       { h: 'Hitting', p: 'When the puck meets your mallet it leaves in the direction and speed the mallet was moving, so a fast push makes a fast shot. The puck bounces off the rails, so you can bank a shot off the side to get around the other mallet. The puck has a top speed and slowly loses speed on the table.' },
       { h: 'Scoring', p: 'A goal counts once the centre of the puck crosses the goal line. Play pauses for about 1 second and the puck is placed in the half of the player who conceded, who serves next.' },
+      { h: '10 Second Rule', p: 'The puck has to be back over the centre line within 10 seconds, or the other player serves. The clock starts when the puck enters your half, and a ring round the puck counts the last seconds. A puck left lying there counts too.' },
+      { h: 'Power pucks (optional)', p: 'The host can turn on Power pucks in the room settings (off by default). Every 12 seconds of play one item appears near the centre line (only one on the table at a time, gone after 10 seconds). The puck touching it gives the effect to the player who last hit that puck (nothing if nobody has): Multiball splits the puck into 3 (each goal counts, scored pucks leave play, and the next serve happens when all are gone); Big mallet widens your mallet radius x1.6 for 10 seconds; Wide goal widens the opponent goal for 10 seconds; Shield blocks the next puck entering your goal and bounces it back. The 10-second centre-line rule is suspended while several pucks are in play.' },
       { h: 'Bots and Tips', p: 'You can add a bot and choose its difficulty: Easy reacts slowly and aims loosely, Hard rarely leaves the goal open. When defending stay between the puck and your goal; when attacking push through the puck from behind and use the rails.' },
+    ]
+  };
+  TUTORIALS_EN.mole = {
+    sections: [
+      { h: 'Objective', p: 'The crew needs three clean missions out of five. The moles need three spoiled ones, or five refused teams in a row. Beaten moles get one last chance: name the informant.' },
+      { h: 'Who is who', p: 'The moles know each other. The informant knows the moles but must not let them notice. The rest of the crew knows nothing. There are 2 moles with 5-6 players, 3 with 7-9 and 4 with 10.' },
+      { h: 'Picking a team', p: 'The leader (the flag) listens to the table and picks the number of people the mission takes. Leaders may pick themselves.' },
+      { h: 'Voting', p: 'Everybody agrees or refuses at the same time and the votes are shown together. More than half must agree, otherwise the next player leads. Five refusals in a row and the moles win.' },
+      { h: 'The mission', p: 'Each team member secretly plays a card. The crew can only do the job, a mole may spoil it. Only the number of fail cards is shown. One is enough to spoil the mission; the fourth mission takes two with 7 or more players.' },
+      { h: 'The last guess', p: 'After three clean missions one mole names the informant for the whole side. Right: the moles win after all. Wrong: the crew wins.' },
+      { h: 'More roles', p: 'Guard: sees the informant and the decoy but not which is which. Decoy: a mole who fools the guard. Sleeper: a mole the informant cannot see. The host picks the role set in the room options.' },
+      { h: 'Talking', p: 'Sit together or use voice chat. Say anything you like, lies included. Your card stays face down: tap Peek to look at it.' },
+      { h: 'Bots', p: 'Bots cannot hear you. They reason from who was on which mission and who voted how. Harder bots make fewer random choices and deduce better.' },
+    ]
+  };
+  TUTORIALS_EN.codewords = {
+    sections: [
+      { h: 'Objective', p: 'There are 25 words on the table: 9 for the team that starts, 8 for the other, 7 for nobody and 1 trap. Find all the words of your team first.' },
+      { h: 'Teams', p: 'Seats alternate between the two teams. At the start each team picks a contact (at random if nobody wants to). Only the contacts see the colours.' },
+      { h: 'The clue', p: 'On your turn the contact gives one word and a number. Animal 3 means that three cards have to do with animals. A clue may not repeat a word on the board or a part of it.' },
+      { h: 'Guessing', p: 'Talk it over, then turn cards: a tap only points at a card, the button turns it over. While you are right you may go on, up to one card more than the number. Stop whenever you like.' },
+      { h: 'Wrong card', p: 'A card that belongs to nobody or to the other team ends your turn, and theirs counts for them. The trap 💣 loses the game on the spot.' },
+      { h: 'Contacts keep still', p: 'Apart from the word and the number: no talking and no faces, those are hints too.' },
+      { h: 'Out of time', p: 'If the time for a clue or for the guesses runs out, the other team is up.' },
+      { h: 'Bots', p: 'Bots give plain ideas as clues, such as animal, edible or round. They also only understand those, or words that share letters with them, and pass on anything clever. If your whole team is bots, the screen lists the clues they know.' },
     ]
   };
   TUTORIALS_EN.undercover = {
@@ -1018,7 +1132,7 @@
     sections: [
       { h: 'Goal', p: 'Take turns putting through 3, 6 or 9 original holes (room setting, 9 by default) with 1 to 6 players. Sink the ball on every hole; the lowest total number of strokes wins, and players tied on the lowest total share the win.' },
       { h: 'Putting', p: 'On your turn press anywhere on the course and drag back like a slingshot: the arrow shows where the ball goes and a longer drag hits harder (the ring around the ball and the power bar show the power). Release to putt; drag back near the start and release to cancel. On a portrait screen the course turns so the tee is at the bottom.' },
-      { h: 'Turns and the Cup', p: 'On each hole the players still in play take turns in seat order, and the first player rotates from hole to hole. Balls never hit each other. A ball that rolls over the cup slowly drops in; a ball moving too fast lips out and keeps rolling.' },
+      { h: 'Turns and the Cup', p: 'On each hole the players still in play take turns in seat order, and the first player rotates from hole to hole. Balls knock into each other once they have left the tee. If somebody knocks your ball into the cup it counts as holed with no extra stroke, and if it lands in water it goes back to where it lay, free of charge. A ball that rolls over the cup slowly drops in; a ball moving too fast lips out and keeps rolling.' },
       { h: 'Hazards', p: 'Rails and walls bounce the ball and round bumpers bounce it harder. Sand stops the ball quickly, slopes keep pushing it the way the arrows point, and water costs 1 penalty stroke and puts the ball back where that stroke was played. On hole 6 the red gate moves one notch after every stroke by anyone; dashed boxes show where it goes next, and a resting ball in its way is pushed out on the nearest side.' },
       { h: 'Stroke Limit', p: 'Each hole allows 6 strokes. If the ball is not in after the 6th stroke (penalty strokes count too) the ball is picked up and the hole scores 7. A player who left also scores 7 once everyone else has finished the hole. The result screen lists every hole and the total against par.' },
       { h: 'Bots', p: 'Add bots and pick a difficulty. Bots try many strokes with the same physics and rate them by the path left to the cup and the risk of a hazard; harder bots choose safer strokes and hit them more accurately.' },
@@ -1071,8 +1185,10 @@
     ]
   };
 
+  var tutorials = null; // in the chosen language
   function getTutorials() {
-    return (window.__ACTIVE_LANG === 'en' && window.__LANG && window.__LANG.en) ? TUTORIALS_EN : TUTORIALS_ZH;
+    if (!tutorials) tutorials = window._pickAll(TUTORIALS_ZH, TUTORIALS_EN);
+    return tutorials;
   }
 
   // ---- Tutorial overlay ----

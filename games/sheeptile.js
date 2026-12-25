@@ -2,6 +2,7 @@
 // 共享布局几何 + per-player 进度。第1关送分热身，第2关高难。剥洋葱算法保证可解。
 exports.name = 'sheeptile';
 exports.maxPlayers = 6;
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 exports.minPlayers = 1;
 
 const SLOT_SIZE = 7;

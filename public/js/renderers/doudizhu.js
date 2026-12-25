@@ -238,7 +238,17 @@
     });
   }
 
+  // The match (several rounds) goes to the highest total and ties share it; a single round goes to a side.
+  function result(state, r) {
+    if (Array.isArray(state.winners) && state.winners.length) {
+      return { outcome: r.outcome(), html: r.tieLine('ddz_result_tie') + r.rankTable('pdk_tbl_rank', 'pdk_tbl_player', 'ddz_final_score', state.cumulativeScore) };
+    }
+    if (r.winner === -2) return { outcome: r.me === state.landlord ? 'win' : 'lose', sub: r.t('landlord_win') };
+    if (r.winner === -3) return { outcome: r.me !== state.landlord ? 'win' : 'lose', sub: r.t('farmer_win') };
+  }
+
   window.gameRenderers.set('doudizhu', {
+    result: result,
     init: function(container) {
       _prevDdzState = null;
       selected = {};
@@ -899,6 +909,13 @@
     var myHand = (s.hands && s.hands[selfIdx]) ? s.hands[selfIdx] : [];
     for (var i = 0; i < myHand.length; i++) {
       if (myHand[i] && myHand[i].id) knownIds[myHand[i].id] = myHand[i].rank;
+    }
+    if (Array.isArray(s.seenCards)) {
+      for (var si = 0; si < s.seenCards.length; si++) {
+        var sid = s.seenCards[si];
+        if (typeof sid !== 'string' || !sid) continue;
+        knownIds[sid] = sid === 'SJ' ? '小王' : (sid === 'BJ' ? '大王' : sid.slice(0, -1));
+      }
     }
     var seenKeys = Object.keys(_seenPlayedIds);
     for (var j = 0; j < seenKeys.length; j++) {
@@ -1966,7 +1983,7 @@
         }
       }
     } else {
-      if (!lp) return [];
+      if (!lp || lp.type === 'rocket') return [];
       // Beating play: find same type with higher rank, plus bombs+rockets
       if (lp.type === 'single') {
         for (var bi = 0; bi < ranks.length; bi++)
@@ -2040,9 +2057,9 @@
           }
         }
       }
-      // Bombs (always add)
+      // Bombs (beat non-bombs, or strictly higher bombs)
       for (var bm = 0; bm < ranks.length; bm++) {
-        if (groups[ranks[bm]].length === 4)
+        if (groups[ranks[bm]].length === 4 && (lp.type !== 'bomb' || _rankVal(ranks[bm]) > lp.rank))
           addHint(_ids(groups[ranks[bm]].slice(0, 4)));
       }
       // Rocket
@@ -2120,7 +2137,8 @@
       if (ce && ce.getBoundingClientRect) _pendingPlayRects[ids[i]] = ce.getBoundingClientRect();
     }
     _pendingPlayTime = Date.now();
-    selected = {}; _hintIndex = -1; _hints = [];
+    // the selection stays until the cards leave the hand, so a refused play can be fixed
+    _hintIndex = -1; _hints = [];
     hideDdzHints();
     window.makeGameMove({ cards: ids });
   };
@@ -2146,11 +2164,7 @@
 
   function showToast(msg) { if (window.showToast) window.showToast(msg); }
 
-  function escHtml(str) {
-    return String(str == null ? '' : str).replace(/[&<>"']/g, function(ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escHtml = window.escapeHtml;
 
   // Cache the latest state for the hint button
   var origRendererRender = window.gameRenderers.get('doudizhu').render;

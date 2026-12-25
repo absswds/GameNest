@@ -12,6 +12,8 @@ const P_WHITE = 1;
 
 exports.name = 'go9';
 exports.maxPlayers = 2;
+exports.match = true; // best of 1/3/5, seats swap between games (games/lib/match.js)
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 
 function stoneForSide(side) { return side === P_BLACK ? BLACK : WHITE; }
 function enemyStone(side) { return side === P_BLACK ? WHITE : BLACK; }

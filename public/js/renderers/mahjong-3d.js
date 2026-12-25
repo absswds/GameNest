@@ -346,7 +346,7 @@
     var pad = 12;
     var cx = S / 2;
     var cy = S / 2;
-    var WINDS = ['东', '南', '西', '北'];
+    var WINDS = [window.traditionalPieces() ? '東' : '东', '南', '西', '北'];
     var myWind = info.myWind || 0;
     var sideWinds = {
       bottom: WINDS[myWind],
@@ -1784,6 +1784,22 @@
           return typeof hi === 'number' ? hi : -1;
         }
         return -1;
+      },
+      // Where a tile of the own hand is on the page (null when it is not drawn)
+      tileBox: function(handIndex) {
+        var mesh = destroyed || !ready ? null : myHandHitMeshes.filter(function(m) { return m.userData.handIndex === handIndex; })[0];
+        if (!mesh) return null;
+        var rect = domEl.getBoundingClientRect(), xs = [], ys = [];
+        mesh.updateWorldMatrix(true, false);
+        mesh.geometry.computeBoundingBox();
+        var a = mesh.geometry.boundingBox.min, b = mesh.geometry.boundingBox.max;
+        for (var i = 0; i < 8; i++) {
+          var v = new THREE.Vector3(i & 1 ? a.x : b.x, i & 2 ? a.y : b.y, i & 4 ? a.z : b.z).applyMatrix4(mesh.matrixWorld).project(camera);
+          xs.push(rect.left + (v.x + 1) / 2 * rect.width);
+          ys.push(rect.top + (1 - v.y) / 2 * rect.height);
+        }
+        var left = Math.min.apply(null, xs), top = Math.min.apply(null, ys);
+        return { left: left, top: top, width: Math.max.apply(null, xs) - left, height: Math.max.apply(null, ys) - top };
       },
       destroy: function() {
         if (destroyed) return;

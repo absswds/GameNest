@@ -575,6 +575,8 @@ function createRendererEnv() {
   win.window = win;
 
   const code = fs.readFileSync(path.join(ROOT, 'public', 'js', 'renderers', 'turtlesoup.js'), 'utf8');
+  vm.runInNewContext(require('./util-source'), win);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public', 'js', 'ui', 'clock.js'), 'utf8'), win);
   vm.runInNewContext(code, win, { filename: 'public/js/renderers/turtlesoup.js' });
   return { win, doc, moves };
 }

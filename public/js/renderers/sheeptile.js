@@ -348,24 +348,28 @@
   }
 
   // ---------- 宽屏侧栏 ----------
-  function esc(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
   function pname(i) {
     if (i === playerIndex) return _t('st_side_you');
     return (window._players && window._players[i]) ? window._players[i].name : _t('st_player') + (i + 1);
   }
   function levelCount(lv) { return state.layout.filter(function (t) { return t.level === lv; }).length; }
+  // p.removed keeps the tiles of the levels before this one
+  function removedInLevel(p) {
+    return state.layout.filter(function (t) { return t.level === p.level && p.removed[t.id]; }).length;
+  }
   // 总进度 0..1：已过关卡的牌 + 当前关已消除的牌
   function progressOf(p) {
     var total = state.layout.length || 1, done = 0;
     for (var lv = 1; lv < p.level; lv++) done += levelCount(lv);
-    return Math.min(1, (done + Object.keys(p.removed || {}).length) / total);
+    return Math.min(1, (done + removedInLevel(p)) / total);
   }
 
   function buildSides() {
     var left = document.getElementById('sheep-left'), right = document.getElementById('sheep-right');
     if (!left || !right || !state || !state.players || !state.players[playerIndex]) return;
     var p = me(), total = levelCount(p.level);
-    var remain = total - Object.keys(p.removed || {}).length;
+    var remain = total - removedInLevel(p);
     var size = state.slotSize || 7, fill = p.slot.length;
     // Same scope as the "x / total" figure above and the board title: the current level
     var pct = total ? Math.round((total - remain) / total * 100) : 0;
@@ -456,7 +460,13 @@
   ].join('\n');
 
   // ---------- 渲染入口 ----------
+  // -2: a solo run filled the slot
+  function result(state, r) {
+    if (r.winner === -2) return { outcome: 'lose', sub: r.t('st_solo_lost'), status: r.t('st_solo_lost') };
+  }
+
   window.gameRenderers.set('sheeptile', {
+    result: result,
     init: function (container) {
       container.innerHTML = '';
       state = null; prevSlotLen = 0; prevLevel = 1; prevEliminated = false;
@@ -487,15 +497,22 @@
 
       computeSize();
       if (window._sheepResize) window.removeEventListener('resize', window._sheepResize);
-      window._sheepResize = function () { computeSize(); if (state) drawBoard(); };
+      window._sheepResize = function () { if (state && !me()) return; computeSize(); if (state) drawBoard(); };
       window.addEventListener('resize', window._sheepResize);
     },
 
     render: function (st, container, pi, winner) {
-      var newGame = !state || (st.layout && state.layout !== st.layout);
+      var prev = state && state.players && state.players[pi];
       state = st; playerIndex = pi;
       winnerIdx = (winner === null || winner === undefined) ? null : winner;
-      if (!st || !st.players || !st.players[pi]) return;
+      if (!st || !st.players) return;
+      canvas.style.display = me() ? '' : 'none';
+      if (!me()) { wrapEl.classList.remove('wide'); buildOppBar(); return; } // only watching: just how everyone is doing
+      var cur = me(), count = function (o) { return Object.keys(o).length; };
+      // Undo and "remove 3" also empty the slot: that is no triple
+      var usedPower = !!prev && cur.level === prev.level && (cur.powers.undo < prev.powers.undo || cur.powers.pop3 < prev.powers.pop3);
+      // Every state is a new object, so a restart shows as progress going backwards
+      var newGame = !prev || cur.level < prev.level || (!usedPower && count(cur.removed) < count(prev.removed));
 
       var statusEl = document.getElementById('status');
       if (statusEl) {
@@ -528,7 +545,7 @@
 
       // 检测三连消除（slot 减少）→ 合并动画
       var curSlot = me().slot.length;
-      if (curSlot < prevSlotLen) {
+      if (curSlot < prevSlotLen && !usedPower) {
         for (var k = 0; k < 3; k++) anim.merges.push({ idx: k, start: Date.now() });
         pushBanner(_t('st_triple_match'), '#c8a45c', 720);
         ensureLoop();

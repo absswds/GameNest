@@ -48,9 +48,7 @@
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
   }
 
-  function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
-  }
+  var isReduced = window.reducedMotion;
 
   function hasActiveAnims() {
     return !!(_placeAnim || _flipAnims.length > 0 || _lastMovePulse);
@@ -356,6 +354,10 @@
   }
 
   window.gameRenderers.set('reversi', {
+    hintSpots: function(move) {
+      if (move.row === undefined) return null;
+      return { canvas: canvas, width: W, at: [{ x: margin + (move.col + 0.5) * cs, y: margin + (move.row + 0.5) * cs, w: cs, h: cs }] };
+    },
     init: function(container) {
       canvas = document.createElement('canvas');
       canvas.id = 'rvCanvas';

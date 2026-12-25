@@ -21,10 +21,7 @@
   // 动画状态机
   var anim = { running: false, rafId: null, queue: [], cur: null, startTime: 0, moving: null, floats: [], dice: null, total: null };
 
-  function isReduced() {
-    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
   function isAnimBusy() {
     return anim.running || !!anim.cur || anim.queue.length > 0;
   }
@@ -66,12 +63,8 @@
     return (r * 0.299 + g * 0.587 + b * 0.114) > 156 ? '#2d2114' : '#fffdf7';
   }
   function nameOf(i) { return (window._players && window._players[i]) ? window._players[i].name : _t('mp_player') + ' ' + (i + 1); }
-  function escHtml(v) {
-    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
-  function spName(sp) { return (window.__ACTIVE_LANG === 'en' && sp && sp.nameEn) ? sp.nameEn : (sp ? sp.name : ''); }
+  var escHtml = window.escapeHtml;
+  function spName(sp) { return sp ? window._pick(sp.name, sp.nameEn) : ''; }
 
   // ---------- 布局 ----------
   function computeSize() {
@@ -834,7 +827,7 @@
 
   function cardTextOf(card) {
     if (!card) return '';
-    return (window.__ACTIVE_LANG === 'en' && card.textEn) ? card.textEn : (card.text || '');
+    return window._pick(card.text, card.textEn) || '';
   }
   function cardSignature(st) {
     if (!st.lastCard) return '';
@@ -954,7 +947,7 @@
 
     if (taxChanged) {
       var tx = st.lastTax;
-      var spLabel = (window.__ACTIVE_LANG === 'en' && tx.nameEn) ? tx.nameEn : (tx.name || '');
+      var spLabel = window._pick(tx.name, tx.nameEn) || '';
       var actorLabel = tx.player === playerIndex ? _t('mp_you') : nameOf(tx.player);
       evs.push({
         type: 'popcard',
@@ -1140,7 +1133,7 @@
 
     if (st.phase === 'waiting') {
       addBtn(panel, _t('mp_roll_dice'), 'btn-primary', function () { wsSend({ type: 'roll' }); });
-      addBtn(panel, _t('mp_trade'), '', function () { openTradeDialog(st, pi); });
+      if (!(st.tradeTries >= 3)) addBtn(panel, _t('mp_trade'), '', function () { openTradeDialog(st, pi); });
     } else if (st.phase === 'landed' && st.pendingAction === 'can_buy') {
       var sp = board[st.positions[pi]] || {};
       addBtn(panel, _tf('mp_buy', spName(sp), (sp.price || 0)), 'btn-primary', function () { wsSend({ type: 'buy' }); });
@@ -1159,7 +1152,7 @@
         var s = board[i];
         addBtn(panel, spName(s) + ' (' + (st.properties[i].houses || 0) + '→' + ((st.properties[i].houses || 0) + 1) + ') $' + (s.price / 2), '', function () { wsSend({ type: 'build', spaceIndex: i }); }, '11px', 'build');
       });
-      addBtn(panel, _t('mp_trade'), '', function () { openTradeDialog(st, pi); });
+      if (!(st.tradeTries >= 3)) addBtn(panel, _t('mp_trade'), '', function () { openTradeDialog(st, pi); });
       addBtn(panel, _t('mp_end_turn'), 'btn-primary', function () { wsSend({ type: 'end_turn' }); });
     }
   }
@@ -1421,14 +1414,13 @@
   // 限时赛：显示 第 x/y 轮；因轮数上限结束时列出各人资产
   function buildRoundInfo(st) {
     if (!st.round) return null;
-    var en = window.__ACTIVE_LANG === 'en';
     var el = document.createElement('div');
     el.style.cssText = 'font-size:12px;color:var(--text-muted);';
     var txt = st.roundLimit
-      ? (en ? 'Round ' + st.round + '/' + st.roundLimit : '第 ' + st.round + '/' + st.roundLimit + ' 轮')
-      : (en ? 'Round ' + st.round : '第 ' + st.round + ' 轮');
+      ? window._pick('第 %s 轮', 'Round %s').replace('%s', st.round + '/' + st.roundLimit)
+      : window._pick('第 %s 轮', 'Round %s').replace('%s', st.round);
     if (st.phase === 'gameover' && st.endReason === 'rounds' && st.assets) {
-      txt += en ? ' · Round limit reached, ranked by assets: ' : ' · 轮数已满，按资产排名：';
+      txt += window._pick(' · 轮数已满，按资产排名：', ' · Round limit reached, ranked by assets: ');
       txt += st.assets.map(function (a, i) { return nameOf(i) + ' $' + a; }).join(' / ');
     }
     el.textContent = txt;
@@ -1446,7 +1438,7 @@
     b.className = 'btn ' + (cls || '');
     setText(b, text, icon);
     b.style.whiteSpace = 'nowrap';
-    if (fontSize) b.style.fontSize = fontSize;
+    if (fontSize) { b.style.fontSize = fontSize; b.style.padding = '10px 12px'; } // a late game has many houses to build: keep End turn on the screen
     b.onclick = onclick;
     panel.appendChild(b);
   }
@@ -1565,6 +1557,8 @@
 
   function bindDeeds() {
     canvas.addEventListener('click', function (e) {
+      if (mag.suppressClick) { clearSuppressClick(); return; }
+      if (mag.el) return;
       var i = cellAt(e);
       if (i < 0 || (i === deed.idx && !deed.byHover)) closeDeed();
       else showDeed(i, false);
@@ -1583,9 +1577,367 @@
     });
   }
 
+  // ---------- 长按放大卡片 ----------
+  // Board text is tiny on phones: holding any space ~450ms (or right-click on desktop) opens an enlarged card.
+  var MAG_HOLD_MS = 450;
+  var MAG_MOVE_PX = 10;
+  var MAG_HEAD_BG = {
+    railroad: '#4a5568', utility: '#2b6cb0', chance: '#9a7732', tax: '#a94442',
+    go: '#2f7d4d', jail_visit: '#5d5850', free_parking: '#3a7a5c', go_to_jail: '#c0392b'
+  };
+  var mag = {
+    el: null, idx: -1, mode: '', html: '',
+    holdTimer: null, suppressTimer: null, suppressClick: false,
+    pointerId: null, startX: 0, startY: 0,
+    onWinRelease: null, onKeyDown: null
+  };
+
+  function ensureMagnifyStyles() {
+    if (!window.injectStylesOnce) return;
+    window.injectStylesOnce('monomag-styles',
+      '.monomag-backdrop{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;' +
+        'padding:12px;background:rgba(28,27,25,.42);box-sizing:border-box;touch-action:none;' +
+        'user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}' +
+      '.monomag-card{position:relative;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 24px);' +
+        'max-height:calc(100dvh - 24px);overflow-y:auto;border-radius:16px;' +
+        'background:var(--ge-paper,#fffdf8);color:var(--ge-ink,#1c1b19);' +
+        'border:1px solid var(--ge-line,rgba(28,27,25,.12));' +
+        'box-shadow:var(--ge-shadow-lift,0 4px 12px rgba(0,0,0,.12),0 16px 32px rgba(0,0,0,.14));' +
+        'box-sizing:border-box;line-height:1.4;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}' +
+      '.monomag-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;}' +
+      '.monomag-head-text{min-width:0;flex:1 1 auto;}' +
+      '.monomag-name{font-size:21px;font-weight:800;line-height:1.25;word-break:break-word;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}' +
+      '.monomag-name svg{width:1.05em;height:1.05em;flex:none;}' +
+      '.monomag-sub{font-size:13px;font-weight:700;opacity:.92;margin-top:3px;}' +
+      '.monomag-close{flex:0 0 auto;min-width:40px;min-height:40px;border:0;border-radius:999px;' +
+        'background:rgba(255,255,255,.22);color:inherit;font-size:20px;font-weight:700;line-height:1;' +
+        'display:inline-flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}' +
+      '.monomag-head.is-light .monomag-close{background:rgba(28,27,25,.1);}' +
+      '.monomag-close:focus-visible{outline:2px solid currentColor;outline-offset:2px;}' +
+      '@media (hover:hover){.monomag-close:hover{background:rgba(255,255,255,.34);}.monomag-head.is-light .monomag-close:hover{background:rgba(28,27,25,.18);}}' +
+      '.monomag-body{padding:12px 16px 14px;font-size:15px;display:flex;flex-direction:column;gap:8px;}' +
+      '.monomag-section-title{font-size:12px;font-weight:800;color:var(--ge-ink-soft,#5d5850);letter-spacing:.04em;margin-bottom:2px;}' +
+      '.monomag-rows{display:flex;flex-direction:column;gap:2px;}' +
+      '.monomag-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 8px;margin:0 -8px;border-radius:8px;font-variant-numeric:tabular-nums;}' +
+      '.monomag-row.is-now{background:var(--accent-dim,#f4e6c3);font-weight:800;}' +
+      '.monomag-row-k{display:inline-flex;align-items:center;gap:5px;min-width:0;}' +
+      '.monomag-row-v{flex:0 0 auto;text-align:right;font-weight:700;}' +
+      '.monomag-foot{padding-top:8px;border-top:1px dashed var(--ge-line,rgba(28,27,25,.16));display:flex;flex-direction:column;gap:2px;}' +
+      '.monomag-own{display:inline-flex;align-items:center;gap:6px;min-width:0;}' +
+      '.monomag-own i{flex:none;width:11px;height:11px;border-radius:50%;}' +
+      '.monomag-own b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;}' +
+      '.monomag-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:800;' +
+        'background:var(--accent-dim,#f4e6c3);color:var(--ge-ink,#1c1b19);}' +
+      '.monomag-badge.is-warn{background:rgba(192,57,43,.14);color:var(--ge-red,#c0392b);}' +
+      '.monomag-desc{font-size:14px;line-height:1.5;color:var(--ge-ink-soft,#5d5850);padding:2px 0;}' +
+      '.monomag-hint{font-size:12px;color:var(--ge-ink-soft,#5d5850);text-align:center;padding-top:4px;opacity:.85;}' +
+      '@media (orientation:landscape) and (max-height:540px){' +
+        '.monomag-card{width:min(520px,calc(100vw - 24px));max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);}' +
+        '.monomag-head{padding:9px 14px;}' +
+        '.monomag-name{font-size:18px;}' +
+        '.monomag-body{padding:8px 14px 10px;font-size:13px;gap:6px;}' +
+        '.monomag-body.has-rent{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:8px 16px;align-items:start;}' +
+        '.monomag-body.has-rent .monomag-foot{padding-top:0;border-top:0;border-left:1px dashed var(--ge-line,rgba(28,27,25,.16));padding-left:14px;}' +
+        '.monomag-body.has-rent .monomag-hint{grid-column:1 / -1;padding-top:2px;}' +
+        '.monomag-row{padding:2px 6px;margin:0 -6px;}' +
+      '}' +
+      ':root[data-theme="dark"] .monomag-backdrop{background:rgba(0,0,0,.58);}' +
+      ':root[data-theme="dark"] .monomag-card{background:var(--surface,#1b1e24);color:var(--text,#f1f1f3);' +
+        'border-color:var(--border,rgba(255,255,255,.12));box-shadow:var(--shadow-lg,0 8px 32px rgba(0,0,0,.45));}' +
+      ':root[data-theme="dark"] .monomag-section-title,:root[data-theme="dark"] .monomag-desc,' +
+        ':root[data-theme="dark"] .monomag-hint{color:var(--text-muted,#9da2ac);}' +
+      ':root[data-theme="dark"] .monomag-foot{border-top-color:var(--border,rgba(255,255,255,.14));}' +
+      ':root[data-theme="dark"] .monomag-body.has-rent .monomag-foot{border-left-color:var(--border,rgba(255,255,255,.14));}' +
+      ':root[data-theme="dark"] .monomag-row.is-now{background:var(--accent-dim,#2e2819);color:var(--text,#f1f1f3);}' +
+      ':root[data-theme="dark"] .monomag-badge{background:var(--accent-dim,#2e2819);color:var(--text,#f1f1f3);}' +
+      ':root[data-theme="dark"] .monomag-badge.is-warn{background:rgba(212,105,90,.24);color:#ff9e92;}' +
+      '@media (prefers-reduced-motion:reduce){.monomag-card,.monomag-close{transition:none;animation:none;}}'
+    );
+  }
+
+  function magnifySpaceName(sp) {
+    var nm = spName(sp);
+    if (nm) return nm;
+    var map = {
+      go: _t('mp_go'), jail_visit: _t('mp_jail_visit'), free_parking: _t('mp_free_parking'),
+      go_to_jail: _t('mp_go_to_jail'), chance: _t('mp_chance')
+    };
+    return map[sp.type] || '';
+  }
+
+  function magnifyInfo(st, idx) {
+    var board = st && st.board || [];
+    var sp = board[idx];
+    if (!sp) return null;
+    var props = st.properties || {};
+    var own = props[idx] || null;
+    var deedPart = deedInfo(st, idx);
+    var isProp = sp.type === 'property';
+    var isBuyable = !!deedPart;
+    var group = isProp && typeof sp.group === 'number' ? sp.group : -1;
+    var groupSize = 0, groupHeld = 0;
+    if (isProp || sp.type === 'railroad' || sp.type === 'utility') {
+      for (var i = 0; i < board.length; i++) {
+        var b = board[i];
+        if (!b || b.type !== sp.type || (isProp && b.group !== sp.group)) continue;
+        groupSize++;
+        if (own && props[i] && props[i].owner === own.owner) groupHeld++;
+      }
+    }
+    var groupLabel = '';
+    if (isProp && group >= 0) {
+      groupLabel = _t('mp_mag_group_' + group);
+      groupLabel += own ? ' · ' + _tf('mp_mag_held_fmt', groupHeld, groupSize) : ' (' + groupSize + ')';
+    } else if (sp.type === 'railroad') {
+      groupLabel = _t('mp_mag_type_railroad');
+      groupLabel += own ? ' · ' + _tf('mp_mag_held_fmt', groupHeld, groupSize) : ' (' + groupSize + ')';
+    } else if (sp.type === 'utility') {
+      groupLabel = _t('mp_mag_type_utility');
+    } else if (sp.type === 'chance') {
+      groupLabel = _t('mp_mag_type_chance');
+    } else if (sp.type === 'tax') {
+      groupLabel = _t('mp_mag_type_tax');
+    } else {
+      groupLabel = _t('mp_mag_type_corner');
+    }
+    var descMap = {
+      go: _t('mp_mag_desc_go'), chance: _t('mp_mag_desc_chance'), tax: _t('mp_mag_desc_tax'),
+      jail_visit: _t('mp_mag_desc_jail_visit'), free_parking: _t('mp_mag_desc_free_parking'),
+      go_to_jail: _t('mp_mag_desc_go_to_jail')
+    };
+    return {
+      idx: idx,
+      type: sp.type,
+      name: magnifySpaceName(sp),
+      color: sp.color || '',
+      headBg: sp.color || MAG_HEAD_BG[sp.type] || '#6b5537',
+      group: group,
+      groupSize: groupSize,
+      groupHeld: groupHeld,
+      groupLabel: groupLabel,
+      price: sp.price || 0,
+      taxAmount: sp.amount || 0,
+      isBuyable: isBuyable,
+      rows: deedPart ? deedPart.rows : [],
+      now: deedPart ? deedPart.now : -1,
+      buildCost: deedPart ? deedPart.build : 0,
+      owner: own ? own.owner : -1,
+      houses: own ? (own.houses || 0) : 0,
+      mortgaged: own && typeof own.mortgaged === 'boolean' ? own.mortgaged : null,
+      desc: isBuyable ? '' : (descMap[sp.type] || '')
+    };
+  }
+  window._monoMagnifyInfo = magnifyInfo;
+
+  function cancelHold() {
+    if (mag.holdTimer) { clearTimeout(mag.holdTimer); mag.holdTimer = null; }
+  }
+  function clearSuppressClick() {
+    if (mag.suppressTimer) { clearTimeout(mag.suppressTimer); mag.suppressTimer = null; }
+    mag.suppressClick = false;
+  }
+  function scheduleSuppressClear() {
+    if (mag.suppressTimer) clearTimeout(mag.suppressTimer);
+    mag.suppressTimer = setTimeout(function () {
+      mag.suppressTimer = null;
+      mag.suppressClick = false;
+    }, 400);
+  }
+
+  function closeMagnify() {
+    cancelHold();
+    if (mag.el) mag.el.remove();
+    mag.el = null; mag.idx = -1; mag.mode = ''; mag.html = '';
+  }
+
+  function cleanupMagnify() {
+    closeMagnify();
+    clearSuppressClick();
+    mag.pointerId = null;
+    if (mag.onWinRelease && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pointerup', mag.onWinRelease);
+      window.removeEventListener('pointercancel', mag.onWinRelease);
+    }
+    if (mag.onKeyDown && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', mag.onKeyDown);
+    }
+    mag.onWinRelease = null;
+    mag.onKeyDown = null;
+  }
+
+  function showMagnify(idx, mode) {
+    var info = latestState && magnifyInfo(latestState, idx);
+    if (!info) { closeMagnify(); return; }
+    ensureMagnifyStyles();
+    var fresh = !mag.el || mag.idx !== idx || mag.mode !== mode;
+    var sp = (latestState.board || [])[idx] || {};
+    var headColor = priceTextColor(info.headBg);
+    var lightHead = headColor === '#2d2114';
+    var cornerIcon = { go: 'go', jail_visit: 'jail', free_parking: 'parking', go_to_jail: 'policecar' }[info.type] || '';
+    var ico = typeIcon(sp) || cornerIcon;
+    var row = function (k, v, now) {
+      return '<div class="monomag-row' + (now ? ' is-now' : '') + '"><span class="monomag-row-k">' + k + '</span><span class="monomag-row-v">' + v + '</span></div>';
+    };
+    var hasRent = info.rows.length > 0 || info.type === 'utility';
+    var rentHtml = '';
+    if (hasRent) {
+      rentHtml = '<div class="monomag-rent"><div class="monomag-section-title">' + escHtml(_t('mp_mag_rent_title')) + '</div><div class="monomag-rows">' +
+        info.rows.map(function (r, i) { return row((r.icon ? gi(r.icon) + ' ' : '') + escHtml(r.k), '$' + r.v, i === info.now); }).join('') +
+        (info.type === 'utility' ? '<div class="monomag-row">' + escHtml(_t('mp_deed_utility')) + '</div>' : '') +
+        '</div></div>';
+    }
+    var footLines = [];
+    if (info.type === 'tax' && info.taxAmount > 0) footLines.push(row(escHtml(_t('mp_mag_tax_amount')), '$' + info.taxAmount));
+    if (info.price > 0) footLines.push(row(escHtml(_t('mp_deed_price')), '$' + info.price));
+    if (info.buildCost > 0) footLines.push(row(escHtml(_t('mp_deed_build')), '$' + info.buildCost));
+    if (info.isBuyable) {
+      footLines.push(row(
+        escHtml(_t('mp_deed_owner')),
+        info.owner < 0
+          ? escHtml(_t('mp_deed_none'))
+          : '<span class="monomag-own"><i style="background:' + PLAYER_COLORS[info.owner % PLAYER_COLORS.length] + '"></i><b>' + escHtml(nameOf(info.owner)) + '</b></span>'
+      ));
+      if (info.type === 'property' && info.owner >= 0) {
+        var bldg = info.houses >= 5 ? _t('mp_mag_hotel') : (info.houses > 0 ? _tf('mp_mag_house_n', info.houses) : _t('mp_mag_house_none'));
+        footLines.push(row(escHtml(_t('mp_mag_houses')), escHtml(bldg)));
+      }
+      if (info.mortgaged !== null) {
+        footLines.push(row(
+          escHtml(_t('mp_mag_mortgage')),
+          '<span class="monomag-badge' + (info.mortgaged ? ' is-warn' : '') + '">' + escHtml(_t(info.mortgaged ? 'mp_mag_mortgaged' : 'mp_mag_unmortgaged')) + '</span>'
+        ));
+      }
+    }
+    var closeBtn = mode === 'context'
+      ? '<button type="button" class="monomag-close" aria-label="' + escHtml(_t('mp_mag_close')) + '">×</button>'
+      : '';
+    var hintTxt = mode === 'hold' ? _t('mp_mag_release_hint') : _t('mp_mag_tap_hint');
+    var html = '<div class="monomag-card" role="dialog" aria-label="' + escHtml(info.name || _t('mp_mag_aria_card')) + '">' +
+      '<div class="monomag-head' + (lightHead ? ' is-light' : '') + '" style="background:' + info.headBg + ';color:' + headColor + '">' +
+        '<div class="monomag-head-text">' +
+          '<div class="monomag-name">' + (ico ? gi(ico) + ' ' : '') + escHtml(info.name) + '</div>' +
+          '<div class="monomag-sub">' + escHtml(info.groupLabel) + '</div>' +
+        '</div>' + closeBtn +
+      '</div>' +
+      '<div class="monomag-body' + (hasRent ? ' has-rent' : '') + '">' +
+        rentHtml +
+        (info.desc ? '<div class="monomag-desc">' + escHtml(info.desc) + '</div>' : '') +
+        (footLines.length ? '<div class="monomag-foot">' + footLines.join('') + '</div>' : '') +
+        '<div class="monomag-hint">' + escHtml(hintTxt) + '</div>' +
+      '</div>' +
+    '</div>';
+    if (!mag.el) {
+      mag.el = document.createElement('div');
+      mag.el.className = 'monomag-backdrop';
+      mag.el.addEventListener('click', function (e) {
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        var t = e.target;
+        var hitClose = t && (t.className && /\bmonomag-close\b/.test(t.className) || (t.closest && t.closest('.monomag-close')));
+        if (!t || t === mag.el || hitClose) closeMagnify();
+      });
+      var host = (document && document.body) ? document.body : stageEl;
+      if (host) host.appendChild(mag.el);
+    }
+    mag.idx = idx;
+    mag.mode = mode;
+    if (mag.html !== html || fresh) {
+      mag.el.innerHTML = html;
+      mag.html = html;
+    }
+    if (fresh && !isReduced()) {
+      var cardEl = mag.el.firstElementChild;
+      if (cardEl && typeof cardEl.animate === 'function') {
+        cardEl.animate(
+          [{ opacity: 0, transform: 'scale(0.94)' }, { opacity: 1, transform: 'scale(1)' }],
+          { duration: 160, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+        );
+      }
+    }
+  }
+
+  function bindMagnify() {
+    canvas.addEventListener('pointerdown', function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (e.ctrlKey) return; // Mac ctrl-click is a right-click
+      var pid = e.pointerId !== undefined ? e.pointerId : 'default';
+      if (mag.pointerId !== null && mag.pointerId !== pid) {
+        cancelHold();
+        return;
+      }
+      clearSuppressClick();
+      clearTimeout(deed.hoverTimer);
+      var i = cellAt(e);
+      if (i < 0) return;
+      mag.pointerId = pid;
+      mag.startX = e.clientX || 0;
+      mag.startY = e.clientY || 0;
+      cancelHold();
+      mag.holdTimer = setTimeout(function () {
+        mag.holdTimer = null;
+        mag.suppressClick = true;
+        if (deed.byHover) closeDeed();
+        showMagnify(i, 'hold');
+      }, MAG_HOLD_MS);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!mag.holdTimer) return;
+      var pid = e.pointerId !== undefined ? e.pointerId : 'default';
+      if (pid !== mag.pointerId) return;
+      var dx = (e.clientX || 0) - mag.startX;
+      var dy = (e.clientY || 0) - mag.startY;
+      if (dx * dx + dy * dy > MAG_MOVE_PX * MAG_MOVE_PX) {
+        cancelHold();
+      }
+    });
+    canvas.addEventListener('pointerleave', function (e) {
+      if (e && e.pointerType === 'mouse' && mag.holdTimer) cancelHold();
+    });
+    canvas.addEventListener('contextmenu', function (e) {
+      var i = cellAt(e);
+      if (i < 0) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      // Android fires this for a long press at 400ms, before our timer: still "release to close"
+      var pressing = !!mag.holdTimer;
+      cancelHold();
+      if (mag.el && mag.mode === 'hold') return;
+      if (mag.suppressClick) return;
+      clearTimeout(deed.hoverTimer);
+      if (pressing) {
+        mag.suppressClick = true;
+        if (deed.byHover) closeDeed();
+      }
+      showMagnify(i, pressing ? 'hold' : 'context');
+    });
+    mag.onWinRelease = function (e) {
+      var pid = e && e.pointerId !== undefined ? e.pointerId : null;
+      var matches = pid === null || mag.pointerId === null || mag.pointerId === 'default' || mag.pointerId === pid;
+      if (matches && mag.holdTimer) cancelHold();
+      if (mag.el && mag.mode === 'hold') {
+        closeMagnify();
+        scheduleSuppressClear();
+      }
+      if (matches) mag.pointerId = null;
+    };
+    mag.onKeyDown = function (e) {
+      if (e && e.key === 'Escape' && mag.el) closeMagnify();
+    };
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pointerup', mag.onWinRelease);
+      window.addEventListener('pointercancel', mag.onWinRelease);
+      window.addEventListener('keydown', mag.onKeyDown);
+    }
+  }
+
   // ---------- 渲染入口 ----------
+  function result(state, r) {
+    if (state.endReason === 'rounds') return { sub: r.t('mono_rounds_end') };
+  }
+
   window.gameRenderers.set('monopoly', {
+    result: result,
     init: function (container) {
+      // The board must not move when an offer or buttons appear below it
+      if (window.injectStylesOnce) window.injectStylesOnce('mono-layout-styles', '.board-wrap:has(#mono-panel) { align-items: flex-start; }');
       if (window.injectStylesOnce) window.injectStylesOnce('mono-dark-styles', ':root[data-theme="dark"] .mono-cash{color:var(--text) !important}:root[data-theme="dark"] .mono-legend-chip{color:var(--text)}');
       container.innerHTML = '';
       latestState = displayState = prevSnap = null; eventLog = [];
@@ -1602,7 +1954,7 @@
       wrap.appendChild(stageEl);
       sideEl = document.createElement('div');
       canvas = document.createElement('canvas');
-      canvas.style.cssText = 'border-radius:10px;box-shadow:0 4px 20px rgba(90,74,50,.18);display:block;';
+      canvas.style.cssText = 'border-radius:10px;box-shadow:0 4px 20px rgba(90,74,50,.18);display:block;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;';
       if (canvas.setAttribute) {
         var _mnInfo = window.gameCatalog && window.gameCatalog.byId ? window.gameCatalog.byId('monopoly') : null;
         var _mnLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
@@ -1625,7 +1977,9 @@
       sideEl.appendChild(legend);
       computeSize();
       closeDeed();
+      cleanupMagnify();
       bindDeeds();
+      bindMagnify();
       if (window._monoResize) window.removeEventListener('resize', window._monoResize);
       window._monoResize = function () { computeSize(); if (displayState) drawFrame(displayState); };
       window.addEventListener('resize', window._monoResize);
@@ -1644,6 +1998,7 @@
       );
       latestState = st;
       if (deed.el) showDeed(deed.idx, deed.byHover); // owner or houses may have changed
+      if (mag.el) showMagnify(mag.idx, mag.mode); // keep enlarged card alive and up to date on broadcasts
 
       if (firstOrNewGame || isReset) {
         stopAnim();

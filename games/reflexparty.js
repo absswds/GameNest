@@ -84,6 +84,8 @@ const BIGGEST_HARD_POOL = [
   { label: '1.2', val: 1.2 },
 ];
 
+const crownTop = require('./lib/top-seats');
+
 exports.name = 'reflexparty';
 exports.minPlayers = 2;
 exports.maxPlayers = 8;
@@ -1354,22 +1356,7 @@ function finishGame(state) {
   state.phase = 'over';
   state.deadline = 0;
   state.ranking = computeRanking(state);
-  const scores = state.scores || [];
-  if (!scores.length) {
-    state.winner = 0;
-    state.winners = [0];
-    return;
-  }
-  let maxScore = -Infinity;
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] > maxScore) maxScore = scores[i];
-  }
-  const tied = [];
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] === maxScore) tied.push(i);
-  }
-  state.winner = tied[0];
-  state.winners = tied;
+  crownTop(state, state.scores);
 }
 
 exports.createState = () => ({

@@ -1,5 +1,6 @@
 // games/hearts.js
 // Hearts (红心大战) — 4-player trick-taking card game
+const shuffle = require('./lib/shuffle');
 
 const SUITS = ['s', 'h', 'c', 'd'];
 const SUIT_SYMBOLS = { s: '♠', h: '♥', c: '♣', d: '♦' };
@@ -26,14 +27,6 @@ function createDeck() {
     }
   }
   return deck;
-}
-
-function shuffle(arr) {
-  for (var i = arr.length - 1; i > 0; i--) {
-    var j = Math.floor(Math.random() * (i + 1));
-    var tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
-  }
-  return arr;
 }
 
 function sortHand(hand) {

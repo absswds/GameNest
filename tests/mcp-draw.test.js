@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const zlib = require('zlib');
-const { svgToStrokes, renderPng } = require('../mcp/draw');
+const { svgToStrokes, renderPng, splitStrokesForStream } = require('../mcp/draw');
 
 function decode(png) {
   assert.deepStrictEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
@@ -40,4 +40,39 @@ test('renderPng: valid PNG with the stroke painted on a white background', () =>
   assert.strictEqual(img.w, 560);
   assert.deepStrictEqual(img.px(280, 280), [255, 0, 0]);
   assert.deepStrictEqual(img.px(280, 20), [255, 255, 255]);
+});
+
+test('renderPng: grid option draws light lines underneath without changing default output', () => {
+  const strokes = [{ color: '#ff0000', width: 10, pts: [{ x: 20, y: 140 }, { x: 260, y: 140 }] }];
+  const plain = renderPng(strokes, 2);
+  const explicitOff = renderPng(strokes, 2, { grid: false });
+  assert.deepStrictEqual(plain, explicitOff);
+  const withGrid = renderPng(strokes, 2, { grid: true });
+  const img = decode(withGrid);
+  assert.strictEqual(img.w, 560);
+  // Vertical grid line at coordinate 80 (pixel 160) is light grey, not white
+  assert.deepStrictEqual(img.px(160, 20), [222, 228, 236]);
+  // Stroke drawn across the grid remains on top
+  assert.deepStrictEqual(img.px(160, 280), [255, 0, 0]);
+});
+
+test('splitStrokesForStream: groups segments with g, keeps continuity, caps segments and points', () => {
+  const strokes = [
+    { color: '#111111', width: 3, pts: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }, { x: 30, y: 0 }] },
+    { color: '#e53935', width: 4, pts: [{ x: 40, y: 40 }, { x: 50, y: 50 }, { x: 60, y: 60 }] },
+  ];
+  const segs = splitStrokesForStream(strokes, 140, 5);
+  assert.strictEqual(segs.length, 5); // 3 edges + 2 edges
+  assert.deepStrictEqual(segs.map((s) => s.g), [5, 5, 5, 6, 6]);
+  assert.deepStrictEqual(segs[0].pts[segs[0].pts.length - 1], segs[1].pts[0]);
+  assert.deepStrictEqual(segs[1].pts[segs[1].pts.length - 1], segs[2].pts[0]);
+
+  // Large polyline exceeding MAX_STROKE_PTS=600 gets split within maxMessages and <=600 pts/segment
+  const big = [{ color: '#000000', width: 2, pts: Array.from({ length: 1200 }, (_, i) => ({ x: i % 280, y: Math.floor(i / 5) })) }];
+  const bigSegs = splitStrokesForStream(big, 140, 1);
+  assert.ok(bigSegs.length <= 140, 'exceeded maxMessages: ' + bigSegs.length);
+  for (const s of bigSegs) {
+    assert.strictEqual(s.g, 1);
+    assert.ok(s.pts.length >= 2 && s.pts.length <= 600);
+  }
 });

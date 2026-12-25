@@ -9,6 +9,60 @@ exports.nightmare = true;
 
 const ROWS = 10;
 const COLS = 10;
+const CAPTAINS = ['air', 'torpedo', 'scout', 'shield'];
+const TOTAL_SHIP_CELLS = 17;
+
+function skillsOn(state) {
+  return !!(state && (state.bsSkills || (state._options && (state._options.bsSkills === true || state._options.bsSkills === 'true'))));
+}
+
+function getMyShips(state, playerIndex) {
+  if (Array.isArray(state.ships) && Array.isArray(state.ships[playerIndex])) return state.ships[playerIndex];
+  if (Array.isArray(state.myShips)) return state.myShips;
+  return [];
+}
+
+function getMyShots(state, playerIndex) {
+  if (Array.isArray(state.shots) && Array.isArray(state.shots[playerIndex])) return state.shots[playerIndex];
+  if (Array.isArray(state.myShots)) return state.myShots;
+  return [];
+}
+
+function getMyCaptain(state, playerIndex) {
+  if (Array.isArray(state.captains) && state.captains[playerIndex]) return state.captains[playerIndex];
+  if (state.myCaptain) return state.myCaptain;
+  return null;
+}
+
+function getMyEnergy(state, playerIndex) {
+  if (Array.isArray(state.energy)) return state.energy[playerIndex] || 0;
+  return 0;
+}
+
+function getMySonarResults(state, playerIndex) {
+  if (Array.isArray(state.sonarResults) && Array.isArray(state.sonarResults[playerIndex])) return state.sonarResults[playerIndex];
+  if (Array.isArray(state.mySonarResults)) return state.mySonarResults;
+  return [];
+}
+
+function getMyScoutReveals(state, playerIndex) {
+  if (Array.isArray(state.scoutReveals) && Array.isArray(state.scoutReveals[playerIndex])) return state.scoutReveals[playerIndex];
+  if (Array.isArray(state.myScoutReveals)) return state.myScoutReveals;
+  return [];
+}
+
+function getMyShield(state, playerIndex) {
+  if (Array.isArray(state.shields)) return state.shields[playerIndex] == null ? null : state.shields[playerIndex];
+  return state.myShield == null ? null : state.myShield;
+}
+
+function inBounds(r, c) {
+  return r >= 0 && r < ROWS && c >= 0 && c < COLS;
+}
+
+function isShipSunk(ship) {
+  return !!(ship && Array.isArray(ship.cells) && ship.cells.length > 0 && ship.cells.every(function (cl) { return cl.hit; }));
+}
 
 exports.createBot = function (playerIndex) {
   return {
@@ -16,9 +70,16 @@ exports.createBot = function (playerIndex) {
     getMove: function (state) {
       var difficulty = getDifficulty(state);
       if (state.phase === 'placing') {
+        if (skillsOn(state) && !getMyCaptain(state, playerIndex)) {
+          return { type: 'captain', captain: CAPTAINS[Math.floor(Math.random() * CAPTAINS.length)] };
+        }
         return getPlacementMove(state, playerIndex);
       }
       if (state.phase === 'shooting') {
+        if (skillsOn(state)) {
+          var skMove = getSkillOrTargetMove(state, playerIndex, difficulty);
+          if (skMove) return skMove;
+        }
         if (isNightmare(state)) return getDensityShootMove(state, playerIndex);
         if (difficulty === 'easy') return getRandomShootMove(state, playerIndex);
         if (difficulty === 'hard') return getSmartShootMove(state, playerIndex, true);
@@ -29,13 +90,160 @@ exports.createBot = function (playerIndex) {
   };
 };
 
+function getSkillOrTargetMove(state, playerIndex, difficulty) {
+  var shotSet = getAlreadyShot(state, playerIndex);
+  var myShots = getMyShots(state, playerIndex);
+  var energy = getMyEnergy(state, playerIndex);
+  var captain = getMyCaptain(state, playerIndex);
+  var reveals = getMyScoutReveals(state, playerIndex);
+  var sonars = getMySonarResults(state, playerIndex);
+
+  // Shoot any unshot cell revealed by Scout right away (normal/hard/nightmare)
+  if (difficulty !== 'easy') {
+    for (var ri = 0; ri < reveals.length; ri++) {
+      var rv = reveals[ri];
+      if (inBounds(rv.r, rv.c) && !shotSet[rv.r + ',' + rv.c]) {
+        return { r: rv.r, c: rv.c };
+      }
+    }
+  }
+
+  // Easy bot occasionally fires skills, mostly normal shots
+  var useRate = difficulty === 'easy' ? 0.35 : 0.9;
+  if (Math.random() > useRate) return null;
+
+  var unshotCount = 0;
+  for (var ur = 0; ur < ROWS; ur++) {
+    for (var uc = 0; uc < COLS; uc++) {
+      if (!shotSet[ur + ',' + uc]) unshotCount++;
+    }
+  }
+  if (unshotCount === 0) return null;
+
+  // Try captain ultimate at 6+ energy
+  if (energy >= 6 && captain) {
+    if (captain === 'scout') {
+      // Count known hits + sunk + unhit scout reveals without peeking at enemy ships
+      var hitKeys = {};
+      for (var hs = 0; hs < myShots.length; hs++) {
+        if (myShots[hs].result === 'hit' || myShots[hs].result === 'sunk') {
+          hitKeys[myShots[hs].r + ',' + myShots[hs].c] = true;
+        }
+      }
+      var unhitRevealed = 0;
+      for (var rv2 = 0; rv2 < reveals.length; rv2++) {
+        var rk = reveals[rv2].r + ',' + reveals[rv2].c;
+        if (!hitKeys[rk]) unhitRevealed++;
+      }
+      var totalCells = Array.isArray(state.shipSizes)
+        ? state.shipSizes.reduce(function (a, b) { return a + b; }, 0)
+        : TOTAL_SHIP_CELLS;
+      if (Object.keys(hitKeys).length + unhitRevealed < totalCells) {
+        return { type: 'skill', skill: 'scout' };
+      }
+    } else if (captain === 'shield') {
+      var myShield = getMyShield(state, playerIndex);
+      if (myShield === null) {
+        var myShips = getMyShips(state, playerIndex);
+        var bestIdx = -1;
+        var bestScore = -1;
+        for (var si = 0; si < myShips.length; si++) {
+          var sh = myShips[si];
+          if (isShipSunk(sh)) continue;
+          var hitCount = sh.cells.filter(function (cl) { return cl.hit; }).length;
+          // Prefer wounded ships close to sinking or larger ships
+          var sc = sh.cells.length + hitCount * 3;
+          if (sc > bestScore) { bestScore = sc; bestIdx = si; }
+        }
+        if (bestIdx >= 0) {
+          return { type: 'skill', skill: 'shield', shipId: bestIdx };
+        }
+      }
+    } else if (captain === 'torpedo') {
+      var bestRow = -1, bestRowScore = 0;
+      for (var tr = 0; tr < ROWS; tr++) {
+        var rowUnshot = 0;
+        var bonus = 0;
+        for (var tc = 0; tc < COLS; tc++) {
+          if (!shotSet[tr + ',' + tc]) rowUnshot++;
+        }
+        if (rowUnshot === 0) continue;
+        for (var rvi = 0; rvi < reveals.length; rvi++) {
+          if (reveals[rvi].r === tr && !shotSet[tr + ',' + reveals[rvi].c]) bonus += 5;
+        }
+        for (var sni = 0; sni < sonars.length; sni++) {
+          if (sonars[sni].found && Math.abs(sonars[sni].r - tr) <= 1) bonus += 2;
+        }
+        var rowScore = rowUnshot + bonus;
+        if (rowScore > bestRowScore) { bestRowScore = rowScore; bestRow = tr; }
+      }
+      if (bestRow >= 0) return { type: 'skill', skill: 'torpedo', row: bestRow };
+    } else if (captain === 'air') {
+      if (unshotCount >= 3) return { type: 'skill', skill: 'air' };
+    }
+  }
+
+  // Try bomb at 4+ energy (plus shape)
+  if (energy >= 4 && (difficulty === 'easy' ? Math.random() < 0.5 : (energy < 6 || !captain || unshotCount <= 12))) {
+    var bestBomb = null, bestBombScore = 0;
+    var offs = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]];
+    for (var br = 0; br < ROWS; br++) {
+      for (var bc = 0; bc < COLS; bc++) {
+        var cnt = 0, bScore = 0;
+        for (var oi = 0; oi < offs.length; oi++) {
+          var nr = br + offs[oi][0], nc = bc + offs[oi][1];
+          if (inBounds(nr, nc) && !shotSet[nr + ',' + nc]) {
+            cnt++;
+            bScore += 1;
+            // Bonus next to an open hit
+            if (myShots.some(function (s) { return s.result === 'hit' && Math.abs(s.r - nr) + Math.abs(s.c - nc) === 1; })) {
+              bScore += 2;
+            }
+          }
+        }
+        if (cnt >= (difficulty === 'easy' ? 1 : 3) && bScore > bestBombScore) {
+          bestBombScore = bScore;
+          bestBomb = { r: br, c: bc };
+        }
+      }
+    }
+    if (bestBomb) return { type: 'skill', skill: 'bomb', r: bestBomb.r, c: bestBomb.c };
+  }
+
+  // Try sonar at 2+ energy (when saving isn't urgent or on easy occasionally)
+  if (energy >= 2 && energy < 4 && (difficulty === 'easy' ? Math.random() < 0.4 : Math.random() < 0.35)) {
+    var scanned = {};
+    for (var soi = 0; soi < sonars.length; soi++) {
+      scanned[sonars[soi].r + ',' + sonars[soi].c] = true;
+    }
+    var bestSonar = null, bestUnshot = 0;
+    for (var sr = 1; sr < ROWS - 1; sr += 2) {
+      for (var sc2 = 1; sc2 < COLS - 1; sc2 += 2) {
+        if (scanned[sr + ',' + sc2]) continue;
+        var u = 0;
+        for (var dr = -1; dr <= 1; dr++) {
+          for (var dc = -1; dc <= 1; dc++) {
+            if (!shotSet[(sr + dr) + ',' + (sc2 + dc)]) u++;
+          }
+        }
+        if (u > bestUnshot) { bestUnshot = u; bestSonar = { r: sr, c: sc2 }; }
+      }
+    }
+    if (bestSonar && bestUnshot >= 5) {
+      return { type: 'skill', skill: 'sonar', r: bestSonar.r, c: bestSonar.c };
+    }
+  }
+
+  return null;
+}
+
 function getPlacementMove(state, playerIndex) {
-  var sizes = state.shipSizes;
+  var sizes = state.shipSizes || [5, 4, 3, 3, 2];
   var placed = state.placedCount[playerIndex];
   if (placed >= sizes.length) return { pass: true };
 
   var size = sizes[placed];
-  var ships = state.ships[playerIndex];
+  var ships = getMyShips(state, playerIndex);
 
   // Try random placements until valid
   for (var attempt = 0; attempt < 200; attempt++) {
@@ -89,7 +297,7 @@ function canPlace(ships, r, c, orientation, size) {
 
 function getAlreadyShot(state, playerIndex) {
   var set = {};
-  var shots = state.shots[playerIndex];
+  var shots = getMyShots(state, playerIndex);
   for (var i = 0; i < shots.length; i++) {
     set[shots[i].r + ',' + shots[i].c] = true;
   }
@@ -118,9 +326,13 @@ function getDensityShootMove(state, playerIndex) {
   var EMPTY = 0, BLOCKED = 1, HIT = 2;
   var grid = new Array(ROWS * COLS).fill(EMPTY);
   var afloat = FLEET.slice();
-  state.shots[playerIndex].forEach(function (s) {
+  getMyShots(state, playerIndex).forEach(function (s) {
+    if (s.result === 'blocked') return;
     grid[s.r * COLS + s.c] = s.result === 'miss' ? BLOCKED : HIT;
-    if (s.result === 'sunk') afloat.splice(afloat.indexOf(TYPE_SIZE[s.shipType]), 1);
+    if (s.result === 'sunk') {
+      var ti = afloat.indexOf(TYPE_SIZE[s.shipType]);
+      if (ti >= 0) afloat.splice(ti, 1);
+    }
   });
   var wrecks = ((state.ships && state.ships[1 - playerIndex]) || []).filter(function (sh) {
     return sh.cells.length && sh.cells.every(function (cl) { return cl.hit; });
@@ -162,11 +374,17 @@ function getDensityShootMove(state, playerIndex) {
 // Earlier hits on a ship stay 'hit' after it sinks; skip them
 function onSunkShip(state, playerIndex, shot) {
   var ships = (state.ships && state.ships[1 - playerIndex]) || [];
-  for (var i = 0; i < ships.length; i++) {
-    var cells = ships[i].cells || [];
-    if (cells.some(function (cl) { return cl.r === shot.r && cl.c === shot.c; })) {
-      return cells.every(function (cl) { return cl.hit; });
+  if (ships.length) {
+    for (var i = 0; i < ships.length; i++) {
+      var cells = ships[i].cells || [];
+      if (cells.some(function (cl) { return cl.r === shot.r && cl.c === shot.c; })) {
+        return cells.every(function (cl) { return cl.hit; });
+      }
     }
+    return false;
+  }
+  if (Array.isArray(state.enemyBoard) && state.enemyBoard[shot.r] && state.enemyBoard[shot.r][shot.c]) {
+    return state.enemyBoard[shot.r][shot.c].shot === 'sunk';
   }
   return false;
 }
@@ -176,7 +394,7 @@ function getSmartShootMove(state, playerIndex, parity) {
 
   // Hunt mode: look for unsunk hit cells to target
   var hits = [];
-  var shots = state.shots[playerIndex];
+  var shots = getMyShots(state, playerIndex);
   for (var i = 0; i < shots.length; i++) {
     if (shots[i].result === 'hit' && !onSunkShip(state, playerIndex, shots[i])) {
       hits.push(shots[i]);

@@ -1,8 +1,10 @@
 // games/twentyfour.js
 // 24 Game — all players race simultaneously, multiple rounds, final ranking
 
+const crownTop = require('./lib/top-seats');
+
 exports.name = 'twentyfour';
-exports.maxPlayers = 99;
+exports.maxPlayers = 6;
 exports.minPlayers = 1;
 
 // Pre-shuffled pool of all solvable 4-number combinations (1-13, sorted key, deduplicated).
@@ -80,6 +82,7 @@ exports.initGame = function(state, playerCount) {
   state.numbers = generateNumbers();
   state.phase = 'playing';
   state.winner = null;
+  state.winners = null;
   state.roundWinner = null;
   if (!state.roundsWon || state.roundsWon.length === 0) {
     state.roundsWon = Array(playerCount).fill(0);
@@ -92,6 +95,17 @@ exports.initGame = function(state, playerCount) {
   state.roundEndsAt = state.roundTime > 0 ? Date.now() + state.roundTime * 1000 : 0;
   state.roundStartedAt = state.roundTime > 0 ? Date.now() : 0;
   if (state._options && state._options.maxRounds) state.maxRounds = state._options.maxRounds;
+};
+
+// A player pressed "next round" (phase round_end): deal again, or end the game after the last round.
+exports.nextRound = function(state, playerCount) {
+  if (state.currentRound >= state.maxRounds) {
+    state.phase = 'over';
+    crownTop(state, state.roundsWon);
+    return;
+  }
+  state.currentRound++;
+  exports.initGame(state, playerCount);
 };
 
 exports.handleMove = function(data, state, playerIndex) {
@@ -145,6 +159,8 @@ exports.handleMove = function(data, state, playerIndex) {
     // correct answer wins when the countdown ends (exports.onTimeout below).
     state.playerSubmissions[playerIndex] = { expression, correct: true, submittedAt: Date.now() };
     state.solutions.push({ player: playerIndex, expression });
+    // Everyone has it: nothing left to wait for
+    if (state.roundsWon.every((_, i) => state.playerSubmissions[i] && state.playerSubmissions[i].correct)) exports.onTimeout(state);
     return null;
   }
 

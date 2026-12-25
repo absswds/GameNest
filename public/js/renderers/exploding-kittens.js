@@ -126,10 +126,7 @@
   var _lastDiscard = null; // discard size on the previous render, null before the first
   var drawTracker = window.Motion ? window.Motion.handTracker() : null;
 
-  function isReduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   function cardIcon(type) {
     return SVG_OPEN + (CARD_SVG[type] || '<circle cx="12" cy="12" r="6"/>') + '</svg>';
@@ -145,9 +142,8 @@
     var esc = window.CardTable.esc;
     var color = CARD_COLORS[c.type] || '#555';
     var name = _t(CARD_NAME_KEYS[c.type]) || c.type;
-    var isEn = window.__ACTIVE_LANG === 'en';
-    var tip = (isEn ? CARD_TIPS_EN[c.type] : CARD_TIPS_ZH[c.type]) || '';
-    var shortSub = (isEn ? CARD_SHORT_EN[c.type] : CARD_SHORT_ZH[c.type]) || '';
+    var tip = window._pick(CARD_TIPS_ZH[c.type], CARD_TIPS_EN[c.type]) || '';
+    var shortSub = window._pick(CARD_SHORT_ZH[c.type], CARD_SHORT_EN[c.type]) || '';
     var titleAttr = tip ? ' title="' + esc(tip) + '"' : '';
     return '<div class="' + cls + ' ek-t-' + esc(c.type) + '" style="--ek:' + color + '"' + titleAttr + (extraAttrs || '') + '>' +
       '<div class="ek-band">' + esc(name) + '</div>' +
@@ -411,14 +407,16 @@
         var escId = window.CardTable.esc(c.id);
         var cls = 'pc-card ek-card' + (inPlay ? ' pc-selectable' : ' is-dim');
         return cardHtml(c, cls, ' data-id="' + escId + '" data-mo-key="ek:' + escId + '" style="--i:' + idx + '"');
+      },
+      bind: function(handEl) {
+        handEl.querySelectorAll('.ek-card').forEach(function(el) {
+          if (el._ekBound) return;
+          el._ekBound = true;
+          el.addEventListener('click', function() {
+            window._ekPlayCard(el.getAttribute('data-id'));
+          });
+        });
       }
-    });
-    table.handEl.querySelectorAll('.ek-card').forEach(function(el) {
-      if (el._ekBound) return;
-      el._ekBound = true;
-      el.addEventListener('click', function() {
-        window._ekPlayCard(el.getAttribute('data-id'));
-      });
     });
   }
 

@@ -13,10 +13,7 @@
   var pendingVote = null;
   var pendingVoteKey = null;
 
-  function isReduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   // A centre card for every vote result, so a tie (PK) or a round with nobody out is not mistaken for an exile
   function announceVotes(state) {
@@ -29,7 +26,7 @@
       if (e.k === 'exile') {
         Motion.announce(t('uc_ann_exile', pName(e.p)), { icon: '🗳️', tone: 'loss', sub: t('uc_ann_role', roleName(e.role)) });
       } else if (e.k === 'tie_pk') {
-        Motion.announce(t('uc_ann_tie'), { icon: '⚖️', tone: 'warn', sub: (e.list || []).map(pName).join('、') });
+        Motion.announce(t('uc_ann_tie'), { icon: '⚖️', tone: 'warn', sub: window.listOf((e.list || []).map(pName)) });
       } else if (e.k === 'no_exile') {
         Motion.announce(t('uc_ann_no_exile'), { icon: '🤝', tone: 'info' });
       }
@@ -155,13 +152,7 @@
   }
 
   function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
-  function esc(str) {
-    return String(str == null ? '' : str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
+  var esc = window.escapeHtml;
 
   function phaseTitle(s) {
     if (s.phase === 'over') return t('uc_phase_over');
@@ -184,7 +175,7 @@
       case 'spoke':
         return (e.pk ? '[' + t('uc_pk_tag') + '] ' : '') + t('uc_log_spoke', pName(e.p));
       case 'tie_pk':
-        return t('uc_log_tie_pk', (e.list || []).map(pName).join('、'));
+        return t('uc_log_tie_pk', window.listOf((e.list || []).map(pName)));
       case 'exile':
         return t('uc_log_exile', pName(e.p), roleName(e.role));
       case 'no_exile':
@@ -227,7 +218,7 @@
       var isAbs = key2 === 'abstain';
       var tgtLabel = isAbs ? t('uc_abstained') : pName(Number(key2));
       var cnt = isAbs ? '' : '<span class="uc-lv-cnt">×' + (tally[key2] || byTarget[key2].length) + '</span>';
-      var voterNames = byTarget[key2].sort(function (a, b) { return a - b; }).map(pName).join('、');
+      var voterNames = window.listOf(byTarget[key2].sort(function (a, b) { return a - b; }).map(pName));
       rows += '<div class="uc-lv-row"><span class="uc-lv-tgt">' + esc(tgtLabel) + '</span>' + cnt +
         '<span class="uc-lv-who">← ' + esc(voterNames) + '</span></div>';
     }
@@ -346,7 +337,7 @@
       bannerSub = t('uc_blank_sub');
     } else {
       bannerText = t('uc_your_word_fmt', myWord || '—');
-      bannerSub = state.phase === 'over' ? '' : t('uc_word_sub');
+      bannerSub = state.phase === 'over' || !myAlive ? '' : t('uc_word_sub');
     }
     html += '<div class="uc-word-banner' + (isBlank && wordVisible ? ' is-blank' : '') + '">' +
       '<div>' +
@@ -604,7 +595,35 @@
 
   window.renderUndercover = renderUndercover;
   window.gameRenderers = window.gameRenderers || new Map();
+  // 卧底结算：胜负阵营 + 词卡 + 玩家 | 身份 | 结果（表格样式沿用跑得快的 pdk-score）
+  function resultTable(state, r) {
+    var roles = state.roles || [];
+    var outRound = {};
+    (state.log || []).forEach(function(e) { if (e.k === 'exile') outRound[e.p] = e.round; });
+    function card(cls, label, word) {
+      return '<div class="res-card ' + cls + '"><span>' + label + '</span><b>' + (word ? r.esc(word) : r.t('uc_no_word')) + '</b></div>';
+    }
+    var h = '<div class="res-camp">' + r.t(r.winner === -2 ? 'uc_win_civilian' : 'uc_win_undercover') + '</div>' +
+      '<div class="res-cards">' + card('civ', r.t('uc_card_civ'), state.civWord) + card('uc', r.t('uc_card_uc'), state.ucWord) +
+      (roles.indexOf('blank') >= 0 ? card('blank', r.t('uc_card_blank'), '') : '') + '</div>';
+    h += '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th class="pdk-name">' + r.t('uc_tbl_player') + '</th><th>' + r.t('uc_tbl_role') + '</th><th>' + r.t('uc_tbl_result') + '</th></tr></thead><tbody>';
+    roles.forEach(function(role, i) {
+      var res = outRound[i] ? r.t('uc_res_out_round').replace('%s', outRound[i]) : r.t('uc_res_alive');
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '>' + r.nameCell(i, (role === 'civilian') === (r.winner === -2)) + '<td><span class="res-tag ' + role + '">' + r.t('uc_role_' + role) + '</span></td><td>' + res + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  // -2 civilians win, -3 undercover side (undercover + blank) wins
+  function result(state, r) {
+    if (!state.roles) return;
+    var role = state.roles[r.me];
+    var ucSide = role === 'undercover' || role === 'blank';
+    return { outcome: (r.winner === -2) === !ucSide ? 'win' : 'lose', html: resultTable(state, r) };
+  }
+
   window.gameRenderers.set('undercover', {
+    result: result,
     init: function (container) {
       if (container) container._ucShell = false;
       wordVisible = true;

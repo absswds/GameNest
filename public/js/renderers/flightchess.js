@@ -46,10 +46,7 @@
     captures: []      // [{ player, plane, x, y, scale, rot }]
   };
 
-  function isReduced() {
-    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   function isBusy() {
     return anim.running || !!anim.cur || anim.queue.length > 0;

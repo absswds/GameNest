@@ -231,6 +231,7 @@ function createMockEnv() {
 
 function loadRenderer(env, relPath) {
   const src = fs.readFileSync(path.join(__dirname, '..', relPath), 'utf8');
+  vm.runInNewContext(require('./util-source'), env.sandbox);
   vm.runInNewContext(src, env.sandbox);
 }
 

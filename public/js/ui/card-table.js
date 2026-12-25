@@ -157,20 +157,13 @@
     '@media (prefers-reduced-motion: reduce) { .ct-seat, .ct-ava, .ct-me, .ct-status { transition: none; } .ct-seat.is-active .ct-ava::after, .ct-status.is-mine::after, .ct-me.is-active::after { animation: none; } }'
   ].join('\n');
 
-  function isReduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   function avatarHtml(av, who) {
     return window.AvatarUI ? window.AvatarUI.html(av, 'fill', who) : esc(av);
   }
 
-  function esc(v) {
-    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  var esc = window.escapeHtml;
 
   function player(i) {
     var list = window._players || [];
@@ -420,8 +413,16 @@
     var ids = rows + ':' + cards.map(function (c, i) { return c.id != null ? c.id : i; }).join(',');
     if (ids === t.ids) { // same cards: swap only the ones that look different now
       var els = t.handEl.querySelectorAll('.ct-row > *');
-      t.handEl.querySelectorAll('.pc-deal').forEach(function (r) { r.classList.remove('pc-deal'); }); // or a swapped card deals again
-      html.forEach(function (h, i) { if (h !== t.html[i] && els[i]) els[i].outerHTML = h; });
+      var stripped = false;
+      html.forEach(function (h, i) {
+        if (h !== t.html[i] && els[i]) {
+          if (!stripped) {
+            t.handEl.querySelectorAll('.pc-deal').forEach(function (r) { r.classList.remove('pc-deal'); }); // or a swapped card deals again
+            stripped = true;
+          }
+          els[i].outerHTML = h;
+        }
+      });
     } else {
       var per = Math.ceil(cards.length / rows);
       var out = '';
@@ -453,6 +454,7 @@
         cel.removeAttribute('aria-pressed');
       }
     }
+    if (opts.bind) opts.bind(t.handEl); // also after a rotation, which can deal the row again without the renderer
   }
 
   // Remember a class the renderer toggled by hand, so the next broadcast does not see a stale card.

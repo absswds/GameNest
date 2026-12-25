@@ -1,6 +1,7 @@
 // games/minigolf.js — turn-based mini golf for 1-6 players on 3/6/9 original holes.
 // The server simulates each stroke deterministically (games/lib/minigolf-physics.js) and puts the
-// sampled path in state.lastShot.frames; clients only replay it. Balls do not hit each other.
+// sampled path in state.lastShot.frames; clients only replay it. Balls that have left the tee can be hit:
+// their paths are in state.lastShot.others. Being knocked about costs its owner nothing.
 'use strict';
 
 const physics = require('./lib/minigolf-physics');
@@ -90,6 +91,18 @@ function finishGame(state) {
   state.currentPlayer = -1;
 }
 
+// Seats whose ball lies on the hole and can be hit. A ball that was not struck yet waits beside the tee.
+function othersInPlay(state, seat) {
+  const list = [];
+  state.balls.forEach((b, i) => { if (i !== seat && !b.done && b.strokes > 0) list.push(i); });
+  return list;
+}
+
+// Recorded frames until the last ball lies still
+function replayFrames(shot) {
+  return Math.max(shot.frames.length / 2, ...(shot.others || []).map((o) => o.from + o.frames.length / 2));
+}
+
 function handleMove(data, state, playerIndex) {
   if (!state || state.phase === 'over' || (state.winner !== null && state.winner !== undefined)) return 'g_game_over';
   if (!Array.isArray(state.balls) || !state.balls.length) return 'g_game_over';
@@ -106,7 +119,8 @@ function handleMove(data, state, playerIndex) {
   const mIdx = physics.moverIndex(course, state.holeShots);
   const fromX = ball.x;
   const fromY = ball.y;
-  const sim = physics.simulate(course, fromX, fromY, angle, power, mIdx);
+  const seats = othersInPlay(state, playerIndex);
+  const sim = physics.simulate(course, fromX, fromY, angle, power, mIdx, { others: seats.map((i) => state.balls[i]) });
 
   ball.strokes += 1;
   let penalty = 0;
@@ -118,6 +132,24 @@ function handleMove(data, state, playerIndex) {
     ball.x = sim.x;
     ball.y = sim.y;
   }
+  // Balls that were hit: into the cup counts as holed with the strokes played so far; from water or
+  // off the course the ball goes back to where it lay.
+  const knocked = [];
+  sim.others.forEach((o, k) => {
+    if (!o.moved) return;
+    const i = seats[k];
+    const b = state.balls[i];
+    if (o.result === 'holed' || o.result === 'stop') {
+      b.x = o.x;
+      b.y = o.y;
+    }
+    if (o.result === 'holed') {
+      b.holed = true;
+      b.done = true;
+      state.scores[i][h] = b.strokes;
+    }
+    knocked.push({ seat: i, result: o.result, from: o.from, frames: o.frames, score: b.done ? state.scores[i][h] : null });
+  });
   let pickedUp = false;
   if (sim.result === 'holed') {
     ball.holed = true;
@@ -153,6 +185,8 @@ function handleMove(data, state, playerIndex) {
     holeDone: false,
     fps: PHYS.FPS,
     frames: sim.frames,
+    others: knocked,
+    hits: sim.hits,
   };
   state.lastShot = shot;
 
@@ -222,13 +256,14 @@ const BOT_DELAY_MAX_MS = 16000;
 function botDelayMs(state) {
   const shot = state && state.lastShot;
   let replayMs = 0;
-  if (shot && Array.isArray(shot.frames)) replayMs = (shot.frames.length / 2) * (1000 / (shot.fps || PHYS.FPS));
+  if (shot && Array.isArray(shot.frames)) replayMs = replayFrames(shot) * (1000 / (shot.fps || PHYS.FPS));
   const card = shot && shot.holeDone ? HOLE_CARD_MS : 0;
   return Math.min(BOT_DELAY_MAX_MS, Math.round(replayMs + card + BOT_PAUSE_MS + BOT_AIM_MS));
 }
 
 exports.name = 'minigolf';
 exports.maxPlayers = 6;
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 exports.minPlayers = 1;
 exports.MAX_STROKES = MAX_STROKES;
 exports.PICKUP_SCORE = PICKUP_SCORE;
@@ -242,3 +277,4 @@ exports.setCurrentActor = setCurrentActor;
 exports.botFallback = botFallback;
 exports.botDelayMs = botDelayMs;
 exports.totals = totals;
+exports.othersInPlay = othersInPlay;

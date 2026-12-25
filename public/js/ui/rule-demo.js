@@ -137,6 +137,7 @@
     '  text-align: center;',
     '  padding: 2px;',
     '}',
+    '.rd-uno-card.is-word { font-size: 7.5px; letter-spacing: -0.03em; }',
     '.rd-uno-red { background: #c93b2b; }',
     '.rd-uno-blue { background: #2463a6; }',
     '.rd-uno-green { background: #2d8a4e; }',
@@ -900,17 +901,11 @@
     });
   }
 
-  function esc(v) {
-    return String(v == null ? '' : v)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
+  var esc = window.escapeHtml;
 
   function getItemTitle(item, lang) {
-    if (lang === 'en' && item.enTitle !== undefined) return item.enTitle;
-    if (item.title !== undefined) return item.title;
+    if (lang === 'en' && item.enTitle !== undefined) return window._pick(item.title, item.enTitle);
+    if (item.title !== undefined) return window._pick(item.title);
     return '';
   }
 
@@ -927,10 +922,10 @@
   };
 
   function getItemText(item, lang) {
-    if (lang === 'en' && item.enText !== undefined) return item.enText;
-    if (item.text !== undefined) return item.text;
-    if (lang === 'en' && item.enName !== undefined) return item.enName;
-    if (item.name !== undefined) return item.name;
+    if (lang === 'en' && item.enText !== undefined) return window._pick(item.text, item.enText);
+    if (item.text !== undefined) return window._pick(item.text);
+    if (lang === 'en' && item.enName !== undefined) return window._pick(item.name, item.enName);
+    if (item.name !== undefined) return window._pick(item.name);
     return '';
   }
 
@@ -992,6 +987,14 @@
         for (c = 1; c < cols; c++) {
           x = xMin + c * cw;
           lines += '<line x1="' + x + '" y1="' + yMin + '" x2="' + x + '" y2="' + yMax + '" stroke="rgba(255, 255, 255, 0.24)" stroke-width="0.5"/>';
+        }
+      } else if (demo.boardStyle === 'meadow') {
+        // Jungle: grass, with a stretch of river in the middle of the board
+        for (r = 0; r < rows; r++) {
+          for (c = 0; c < cols; c++) {
+            var wet = c === 2 && r > 0 && r < rows - 1;
+            lines += '<rect x="' + (xMin + c * cw) + '" y="' + (yMin + r * ch) + '" width="' + cw + '" height="' + ch + '" fill="' + (wet ? '#5fb2dd' : (r + c) % 2 ? '#a9cf7c' : '#b8d98c') + '" stroke="rgba(60, 40, 15, 0.25)" stroke-width="0.4"/>';
+          }
         }
       } else if (demo.boardStyle === 'g2048') {
         lines += '<rect x="' + xMin + '" y="' + yMin + '" width="' + (xMax - xMin) + '" height="' + (yMax - yMin) + '" rx="2" ry="2.8" fill="#bbada0" stroke="#a39487" stroke-width="0.8"/>';
@@ -1131,11 +1134,11 @@
       var leftRiver = document.createElement('span');
       leftRiver.className = 'rd-river-text';
       leftRiver.style.left = '28%';
-      leftRiver.textContent = '楚河';
+      leftRiver.textContent = window._pick('楚河');
       var rightRiver = document.createElement('span');
       rightRiver.className = 'rd-river-text';
       rightRiver.style.left = '72%';
-      rightRiver.textContent = '汉界';
+      rightRiver.textContent = window._pick('汉界');
       wrap.appendChild(leftRiver);
       wrap.appendChild(rightRiver);
     }
@@ -1151,21 +1154,23 @@
       } else {
         var isRed = item.color === 'red' || item.suit === 'h' || item.suit === 'd';
         var sym = item.suit && SUIT_SYM[item.suit] ? '<span class="rd-card-suit">' + SUIT_SYM[item.suit] + '</span>' : '';
-        el.innerHTML = '<div class="rd-playing-card' + (isRed ? ' is-red' : '') + (/^[A-Za-z]{4,}$/.test(text) ? ' is-word' : '') + '"><span>' + esc(text) + '</span>' + sym + '</div>';
+        el.innerHTML = '<div class="rd-playing-card' + (isRed ? ' is-red' : '') + (/^[A-Za-z\u00c0-\u024f]{4,}$/.test(text) ? ' is-word' : '') + '"><span>' + esc(text) + '</span>' + sym + '</div>';
       }
     } else if (k === 'uno') {
       if (item.back) {
         el.innerHTML = '<div class="rd-uno-card rd-uno-back">UNO</div>';
       } else {
         var uc = item.color || 'red';
-        el.innerHTML = '<div class="rd-uno-card rd-uno-' + esc(uc) + '">' + esc(text) + '</div>';
+        el.innerHTML = '<div class="rd-uno-card rd-uno-' + esc(uc) + (/^[A-Za-z\u00c0-\u024f]{5,}$/.test(text) ? ' is-word' : '') + '">' + esc(text) + '</div>';
       }
     } else if (k === 'stone') {
       var sc = item.color === 'white' ? 'white' : 'black';
       el.innerHTML = '<div class="rd-stone rd-stone-' + sc + '"></div>';
     } else if (k === 'xq') {
       var xc = item.color === 'red' ? 'red' : 'black';
-      el.innerHTML = '<div class="rd-xq rd-xq-' + xc + '">' + esc(text) + '</div>';
+      // The same characters as on the board (chinesechess.js)
+      var xt = window.traditionalPieces && window.traditionalPieces() ? ({ '帅': '帥', '将': '將', '車': xc === 'red' ? '俥' : '車', '车': xc === 'red' ? '俥' : '車', '馬': xc === 'red' ? '傌' : '馬', '马': xc === 'red' ? '傌' : '馬' })[text] || text : text;
+      el.innerHTML = '<div class="rd-xq rd-xq-' + xc + '">' + esc(xt) + '</div>';
     } else if (k === 'piece') {
       var pc = item.color === 'white' ? 'white' : 'black';
       el.innerHTML = '<div class="rd-piece rd-piece-' + pc + '">' + esc(text) + '</div>';
@@ -1186,7 +1191,7 @@
         el.innerHTML = '<div class="rd-ek rd-ek-back">?</div>';
       } else {
         var ekc = item.color || 'slate';
-        el.innerHTML = '<div class="rd-ek rd-ek-' + esc(ekc) + (/^[A-Za-z]{5,}$/.test(text) ? ' is-word' : '') + '">' + esc(text) + '</div>';
+        el.innerHTML = '<div class="rd-ek rd-ek-' + esc(ekc) + (/^[A-Za-z\u00c0-\u024f]{5,}$/.test(text) ? ' is-word' : '') + '">' + esc(text) + '</div>';
       }
     } else if (k === 'man') {
       var outCls = item.out ? ' is-out' : '';
@@ -1351,7 +1356,7 @@
     var steps = demo.steps;
 
     function captionText(step) {
-      return lang === 'en' ? (step.en || step.zh || '') : (step.zh || step.en || '');
+      return (lang === 'en' ? window._pick(step.zh, step.en) : window._pick(step.zh || step.en)) || '';
     }
 
     container.innerHTML = '';

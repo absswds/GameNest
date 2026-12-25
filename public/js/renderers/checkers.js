@@ -63,9 +63,7 @@
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
   }
 
-  function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
-  }
+  var isReduced = window.reducedMotion;
 
   function hasActiveAnims() {
     return !!(_pickupAnim || _activeMove || _moveQueue.length > 0 || _capAnims.length > 0 || _lastMovePulse);
@@ -488,6 +486,10 @@
   // ---- Renderer registration ----
 
   window.gameRenderers.set('checkers', {
+    hintSpots: function(move) {
+      var at = [move.from, move.to].map(function(p) { var s = toScreen(p.row, p.col); return { x: margin + s.col * cs, y: margin + s.row * cs, w: cs, h: cs }; });
+      return { canvas: canvas, width: W, at: at };
+    },
     init: function(container) {
       canvas = document.createElement('canvas');
       canvas.id = 'ckCanvas';

@@ -60,7 +60,7 @@ jobs:
           else
             rm -rf android/app/src/main/assets/nodejs-project
             mkdir -p android/app/src/main/assets/nodejs-project
-            cp -r server.js startup-port.js package.json package-lock.json android/app/src/main/assets/nodejs-project/
+            cp -r server.js startup-port.js lan-peers.js package.json package-lock.json android/app/src/main/assets/nodejs-project/
             cp -r android/main.js android/app/src/main/assets/nodejs-project/
             cp -r lang games bots public android/app/src/main/assets/nodejs-project/
             cp -r node_modules android/app/src/main/assets/nodejs-project/
@@ -100,6 +100,7 @@ jobs:
             --assets "bots/**/*" \
             --assets "lang/**/*" \
             --assets "startup-port.js" \
+            --assets "lan-peers.js" \
             --assets "node_modules/**/*" \
             --compress Brotli
           mv dist/desktop-entry.exe dist/GameNest-Windows.exe
@@ -108,7 +109,7 @@ jobs:
       - name: Create portable ZIP
         run: |
           mkdir -p dist/portable
-          cp server.js desktop-entry.js startup-port.js package.json package-lock.json dist/portable/
+          cp server.js desktop-entry.js startup-port.js lan-peers.js package.json package-lock.json dist/portable/
           cp -r games bots public lang dist/portable/
           cd dist/portable
           zip -r ../GameNest-Portable.zip .

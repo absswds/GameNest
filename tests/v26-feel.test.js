@@ -363,6 +363,7 @@ function createEnv({ width = 390, height = 844, maxTouchPoints = 5 } = {}) {
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -474,11 +475,16 @@ test('snakebattle: swipeToDirection, reverse filter, and continuous multi-turn s
   box.querySelector('[data-direction="down"]').dispatch('pointerdown', { pointerType: 'touch' });
   assert.deepEqual(plain(env.moves[2]), { direction: 'down' });
 
-  // Keyboard ignores exact reverse ('right' when heading 'left') and allows 'w' ('up')
+  // Right after 'down', 'right' is the second half of doubling back and is sent
   env.win.dispatchWindow('keydown', { key: 'ArrowRight', preventDefault() {} });
-  assert.equal(env.moves.length, 3);
+  assert.deepEqual(plain(env.moves[3]), { direction: 'right' });
+
+  // Keyboard ignores exact reverse ('right' when heading 'left') and allows 'w' ('up')
+  renderer.render(makeState(6, 'left'), box, 0);
+  env.win.dispatchWindow('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(env.moves.length, 4);
   env.win.dispatchWindow('keydown', { key: 'w', preventDefault() {} });
-  assert.deepEqual(plain(env.moves[3]), { direction: 'up' });
+  assert.deepEqual(plain(env.moves[4]), { direction: 'up' });
 });
 
 test('reflexparty: speed-race challenges answer on pointerdown and suppress trailing click', () => {

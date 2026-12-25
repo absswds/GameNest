@@ -426,4 +426,40 @@
     category: '派对同乐',
     tags: ['聚会', '推理', '猜谜'],
   };
+  window.__LANG.zh.catalog.jungle = {
+    name: '斗兽棋',
+    subtitle: '象狮虎豹，老鼠也能吃大象',
+    description: '小时候的动物棋：大的吃小的，老鼠偏偏能吃大象；狮虎跳河、踩陷阱、闯兽穴，先进对方兽穴的人获胜。',
+    players: '2人',
+    duration: '约10分钟',
+    category: '棋盘对弈',
+    tags: ['童年', '简单', '对弈'],
+  };
+  window.__LANG.zh.catalog.wallrace = {
+    name: '墙棋',
+    subtitle: '走一步，或者给对手砌堵墙',
+    description: '2～4 人比谁先走到对面：每回合走一格，或者放一堵墙逼对手绕远路。规则一分钟学会，越下越烧脑。',
+    players: '2-4人',
+    duration: '约10分钟',
+    category: '棋盘对弈',
+    tags: ['策略', '抢路', '多人'],
+  };
+  window.__LANG.zh.catalog.mole = {
+    name: '内鬼疑云',
+    subtitle: '五次任务，谁在搞破坏？',
+    description: '一群人出任务，里面混着内鬼。队长挑人、大家投票，靠聊天和投票记录把内鬼找出来；就算输了，内鬼还能靠认出线人翻盘。',
+    players: '5-10人',
+    duration: '约30分钟',
+    category: '派对同乐',
+    tags: ['身份', '推理', '聚会'],
+  };
+  window.__LANG.zh.catalog.codewords = {
+    name: '接头暗号',
+    subtitle: '一个词，让队友秒懂',
+    description: '两队抢着找齐自己的词：只有情报员看得到颜色，他用一个词加一个数字提示，队友商量着翻牌。小心别翻到陷阱！',
+    players: '4-10人',
+    duration: '约15分钟',
+    category: '派对同乐',
+    tags: ['组队', '词汇', '默契'],
+  };
 })();

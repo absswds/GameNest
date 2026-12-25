@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GameNest</string>
+    <string name="status_starting">🎲 Iniciando el servidor…</string>
+    <string name="status_ready_lan">📡 Otros dispositivos: %s</string>
+    <string name="status_no_wifi">📴 Sin Wi-Fi: solo en solitario o contra la IA</string>
+    <string name="status_timeout">⏳ Tarda más de lo normal. Si no pasa nada, reinicia la aplicación</string>
+    <string name="splash_title">GameNest</string>
+    <string name="splash_starting">Iniciando…</string>
+    <string name="room_channel">Mantener la sala en línea</string>
+    <string name="room_open_title">Tu sala sigue abierta</string>
+    <string name="room_open_text">Los demás jugadores siguen conectados a este teléfono. Toca para volver a la mesa</string>
+    <string name="old_webview_title">El componente web de este teléfono es antiguo</string>
+    <string name="old_webview">Es la versión %d y las mesas no se verán bien.\n\nUn navegador más reciente en este teléfono las muestra correctamente (deja esta aplicación abierta en segundo plano). También puedes actualizar Android System WebView en la tienda de aplicaciones.</string>
+    <string name="old_webview_browser">Abrir en el navegador</string>
+    <string name="old_webview_stay">Seguir aquí</string>
+    <string name="room_open_short">La sala está abierta y sigue en línea en segundo plano</string>
+    <string name="turn_channel">Tu turno</string>
+    <string name="live_your_turn">Es tu turno</string>
+    <string name="live_your_turn_chip">Tu turno</string>
+    <string name="live_turn_of">Turno de %s</string>
+    <string name="live_waiting">%s · esperando jugadores</string>
+    <string name="live_seats">%1$d de %2$d asientos ocupados</string>
+    <string name="live_room">sala %s</string>
+    <string name="live_round">ronda %1$d de %2$d</string>
+    <string name="live_over">%s · partida terminada</string>
+    <string name="live_over_text">Mira cómo terminó</string>
+    <string name="live_over_chip">Fin</string>
+    <string name="live_playing">%s · en juego</string>
+    <string name="live_playing_chip">En juego</string>
+    <string name="live_people">%d jugando</string>
+    <string name="live_back">Volver a la mesa</string>
+    <string name="keep_title">Seguir en línea en segundo plano</string>
+    <string name="keep_killed_title">El teléfono cerró tu sala la última vez</string>
+    <string name="keep_text">La sala está en este teléfono. Para ahorrar batería, el teléfono cierra las aplicaciones en segundo plano y entonces todos se desconectan.\n\nDeja que GameNest funcione en segundo plano y podrás responder mensajes o bloquear la pantalla sin parar la partida.</string>
+    <string name="keep_allow">Permitir</string>
+    <string name="keep_later">Ahora no</string>
+    <string name="keep_vendor_title">Un paso más</string>
+    <string name="keep_vendor_text">Esta marca de teléfono tiene su propio ajuste de segundo plano.\n\nEn la página siguiente:\n1. Activa el inicio automático\n2. Pon el ahorro de batería de GameNest en «Sin restricciones»</string>
+    <string name="keep_settings">Abrir ajustes</string>
+    <string name="update_title">Hay una nueva versión</string>
+    <string name="update_message">GameNest %s ya está disponible. Abre la página de descargas para obtener la nueva versión.</string>
+    <string name="update_open">Abrir página de descargas</string>
+    <string name="update_later">Más tarde</string>
+</resources>

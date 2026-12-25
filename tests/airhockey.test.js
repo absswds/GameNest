@@ -144,6 +144,20 @@ test('reaching the target score sets the winner', () => {
   assert.equal(ah.tick(state), false, 'no more ticks after the game ends');
 });
 
+test('while the puck waits to be served, a mallet stops at its edge instead of lying on it', () => {
+  const { PUCK_R, MALLET_R } = ah.TABLE;
+  const s = ah.createState();
+  ah.initGame(s, 2);
+  const seat = s.puck.y > 500 ? 0 : 1;
+  const spot = { x: s.puck.x, y: s.puck.y };
+  while (s.pause > 0) {
+    ah.handleMove({ type: 'pos', x: spot.x, y: spot.y }, s, seat);
+    ah.tick(s);
+    assert.ok(Math.hypot(s.mallets[seat].x - s.puck.x, s.mallets[seat].y - s.puck.y) >= PUCK_R + MALLET_R - 0.1);
+  }
+  assert.deepStrictEqual({ x: s.puck.x, y: s.puck.y }, spot);
+});
+
 test('a fast mallet hits the puck instead of passing through it, and the speed is capped', () => {
   const state = fresh();
   state.puck = { x: 300, y: 700, vx: 0, vy: 0 };
@@ -229,4 +243,59 @@ test('two bots (hard vs easy) finish a game to 5 with a winner', () => {
   }
   assert.notEqual(state.winner, null);
   assert.equal(state.scores[state.winner], 5);
+});
+
+// The puck lies still in a seat's half, out of the way of both mallets.
+function leaveLying(seat) {
+  const state = fresh();
+  state.puck = { x: 100, y: seat === 0 ? 700 : 300, vx: 0, vy: 0, spin: 0 };
+  state.hold = 0;
+  state.holdSeat = seat;
+  return state;
+}
+
+test('10 second rule: a puck that stays in one half goes to the other player', () => {
+  assert.equal(Math.round(T.HOLD_TICKS * T.TICK_MS / 1000), 10);
+  for (const seat of [0, 1]) {
+    const state = leaveLying(seat);
+    settle(state, T.HOLD_TICKS - 1);
+    assert.equal(state.lastFoul, null);
+    ah.tick(state);
+    assert.equal(state.lastFoul.by, seat);
+    assert.deepEqual(state.scores, [0, 0], 'nobody scores');
+    assert.equal(state.puck.y > T.HALF ? 0 : 1, 1 - seat, 'the other seat has the puck');
+    assert.equal(state.pause, T.GOAL_PAUSE_TICKS);
+    assert.equal(state.hold, 0);
+    settle(state, T.GOAL_PAUSE_TICKS);
+    assert.equal(state.hold, 0, 'the pause does not count');
+    ah.tick(state);
+    assert.equal(state.hold, 1);
+    assert.equal(state.holdSeat, 1 - seat);
+  }
+});
+
+test('10 second rule: holding the puck against a rail counts, crossing the line starts the clock again', () => {
+  const pinned = leaveLying(0);
+  pinned.puck.x = T.PUCK_R;
+  Object.assign(pinned.mallets[0], { x: T.PUCK_R + T.PUCK_R + T.MALLET_R, y: 700 });
+  ah.handleMove({ type: 'pos', x: 0, y: 700 }, pinned, 0);
+  settle(pinned, T.HOLD_TICKS);
+  assert.equal(pinned.lastFoul && pinned.lastFoul.by, 0);
+
+  const passed = leaveLying(0);
+  settle(passed, 250);
+  passed.puck = { x: 100, y: 510, vx: 0, vy: -20, spin: 0 };
+  ah.tick(passed);
+  assert.equal(passed.holdSeat, 1);
+  assert.equal(passed.hold, 1);
+  settle(passed, 60);
+  assert.equal(passed.lastFoul, null);
+});
+
+test('10 second rule: a puck that stops exactly on the line still counts for the half it came from', () => {
+  const state = leaveLying(1);
+  settle(state, 5);
+  state.puck = { x: 100, y: T.HALF, vx: 0, vy: 0, spin: 0 };
+  settle(state, T.HOLD_TICKS - 5);
+  assert.equal(state.lastFoul && state.lastFoul.by, 1);
 });

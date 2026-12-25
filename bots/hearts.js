@@ -100,17 +100,22 @@ function choosePlayNormal(state, playerIndex) {
 }
 
 // hard tier: card counting. `played` holds every card seen in completed or running tricks this round.
+// state.lastTrick outlives the deal (the table still shows how the last hand ended): only a trick of this hand counts.
+function lastTrickOf(state) {
+  return state.phase === 'playing' && state.trickCount > 0 && Array.isArray(state.lastTrick) ? state.lastTrick : [];
+}
+
 function observeTricks(mem, state, syncSeen) {
   if (syncSeen && Array.isArray(state.seenCards)) {
     mem.played = new Set(state.seenCards);
     mem.trickCount = state.trickCount || 0;
-    (state.lastTrick || []).forEach(function(e) { if (e && e.card) mem.played.add(e.card.id); });
+    lastTrickOf(state).forEach(function(e) { if (e && e.card) mem.played.add(e.card.id); });
     (state.currentTrick || []).forEach(function(e) { if (e && e.card) mem.played.add(e.card.id); });
     return;
   }
   if (state.phase === 'passing' || (mem.trickCount > state.trickCount)) mem.played = new Set();
   mem.trickCount = state.trickCount;
-  (state.lastTrick || []).forEach(function(e) { mem.played.add(e.card.id); });
+  lastTrickOf(state).forEach(function(e) { mem.played.add(e.card.id); });
   (state.currentTrick || []).forEach(function(e) { mem.played.add(e.card.id); });
 }
 
@@ -383,7 +388,7 @@ function buildWorldFactory(state, me, mem) {
         }
       }
     }
-    [state.lastTrick, state.currentTrick].forEach(function(trick) {
+    [lastTrickOf(state), state.currentTrick].forEach(function(trick) {
       if (!Array.isArray(trick) || trick.length < 2 || !trick[0] || !trick[0].card) return;
       var lead = trick[0].card.suit;
       for (var ti = 1; ti < trick.length; ti++) {

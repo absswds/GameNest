@@ -24,11 +24,7 @@
     return fallback || key;
   }
 
-  function escHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, function (ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escHtml = window.escapeHtml;
 
   function isReducedMotion() {
     if (window.Motion && typeof window.Motion.reduced === 'function') return window.Motion.reduced();
@@ -59,9 +55,10 @@
     return !!(document.body && document.body.classList.contains('gn-fs'));
   }
 
-  // Scores left, board in the middle, pad right: fullscreen, or a phone held sideways
+  // Scores left, board in the middle, pad right: fullscreen, or a phone held sideways.
+  // An upright phone keeps the board above the pad in fullscreen too (an iPhone cannot be turned by the page).
   function isWide() {
-    return isFullscreen() || (window.innerHeight < 540 && window.innerWidth > window.innerHeight);
+    return window.innerWidth > window.innerHeight && (isFullscreen() || window.innerHeight < 540);
   }
 
   function swipeToDirection(dx, dy, threshold) {
@@ -103,11 +100,16 @@
     return dir;
   }
 
+  var lastTurn = null; // { direction, tick }
   function sendDirection(direction) {
     var state = window._sbState;
     var me = state && state.snakes && state.snakes[window._sbPlayerIndex];
     if (!state || state.winner != null || !me || !me.alive) return false;
-    if (isReverseDirection(direction, inferSnakeHeading(me))) return false;
+    // A turn sent a moment ago counts as taken, so that two quick turns can double back (the server keeps the second)
+    var heading = inferSnakeHeading(me), since = lastTurn ? state.tick - lastTurn.tick : -1;
+    if (since >= 0 && since <= 1 && !isReverseDirection(lastTurn.direction, heading)) heading = lastTurn.direction;
+    if (isReverseDirection(direction, heading)) return false;
+    if (direction !== heading) lastTurn = { direction: direction, tick: state.tick };
     window.makeGameMove({ direction: direction });
     return true;
   }
@@ -334,7 +336,7 @@
 
       if (!snake.alive && deathAnims[index] && !deathAnims[index].done) {
         var dAnim = deathAnims[index];
-        var dt = (now - dAnim.start) / DEATH_MS;
+        var dt = Math.max(0, (now - dAnim.start) / DEATH_MS);
         if (dt < 1) {
           if (reduced) {
             var fadeAlpha = 0.84 - (0.84 - 0.17) * dt;
@@ -381,7 +383,7 @@
       var remaining = [];
       for (var i = 0; i < floatingTexts.length; i++) {
         var item = floatingTexts[i];
-        var pt = (now - item.start) / FLOAT_MS;
+        var pt = Math.max(0, (now - item.start) / FLOAT_MS);
         if (pt >= 1) continue;
         remaining.push(item);
         var pe = easeOut(pt);
@@ -624,6 +626,7 @@
       '.sb-wide .sb-players,.sb-wide .sb-status{display:none}' +
       '.sb-wide .sb-left{display:flex;flex-direction:column;justify-content:flex-start;align-self:stretch;gap:6px;min-width:0;min-height:0;overflow:hidden}' +
       'body.gn-fs .sb-left{padding-top:58px}' +
+      'body.gn-fs .sb-shell:not(.sb-wide){padding:58px 0 12px;height:100%;box-sizing:border-box;justify-content:center;gap:16px}' +
       '.sb-wide .sb-center{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}' +
       '.sb-wide .sb-right{display:flex;align-items:center;justify-content:center;align-self:stretch;min-width:0;min-height:0;touch-action:none}' +
       '.sb-wide .sb-canvas{border-radius:14px;box-shadow:var(--ge-shadow-lift,0 10px 26px rgba(21,44,34,.28))}' +
@@ -715,6 +718,7 @@
       deathAnims = {};
       scoreboardRows = [];
       prevScores = null;
+      lastTurn = null;
       swipeStart = null;
       padSwipeStart = null;
       if (rafId) cancelAnimationFrame(rafId);

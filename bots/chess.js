@@ -5,7 +5,7 @@ const Chess = require('../games/vendor/chessjs').Chess;
 const repetitionKey = require('../games/chess').posKey;
 const { botName } = require('./lib/bot-name');
 const { getDepth, getDifficulty, isNightmare, pickFor } = require('./lib/difficulty');
-const { chooseMove: chooseNightmareMove } = require('./lib/chess-engine');
+const { chooseMove: chooseNightmareMove, ChessEngine } = require('./lib/chess-engine');
 
 const files = 'abcdefgh';
 
@@ -97,59 +97,67 @@ const PST = {
   ],
 };
 
-function isEndgame(board) {
-  if (!Array.isArray(board)) board = board.board();
-  var queens = 0;
-  var minors = 0;
-  for (var r = 0; r < 8; r++) {
-    for (var col = 0; col < 8; col++) {
-      var p = board[r][col];
-      if (p) {
-        if (p.type === 'q') queens++;
-        else if (p.type === 'n' || p.type === 'b') minors++;
-      }
+// The board the search plays on: the nightmare engine's move generator with this bot's own judgement.
+// (chess.js needs ~0.3 ms per position, which made a hard move take over a second and hold up the server.)
+const TYPES = ['', 'p', 'n', 'b', 'r', 'q', 'k'];
+const board = new ChessEngine();
+const buffer = new Int32Array(256);
+const squareName = (sq) => files[sq & 7] + (8 - (sq >> 4));
+
+const search = {
+  load: function (fen) { board.loadFen(fen); },
+  move: function (m) { board.makeMove(m.packed); },
+  undo: function () { board.unmakeMove(); },
+  inCheck: function () { return board.isInCheck(board.side); },
+  // 53 bits of the position hash fit a plain number
+  key: function () { return (board.hashHi & 0x1FFFFF) * 4294967296 + (board.hashLo >>> 0); },
+  moves: function () {
+    const n = board.genMoves(buffer, 0, false);
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const packed = buffer[i];
+      const piece = TYPES[board.board[packed & 0x7F] & 7];
+      const legal = board.makeMove(packed);
+      if (!legal) continue; // the engine has already taken it back
+      board.unmakeMove();
+      list.push({
+        packed: packed,
+        piece: piece,
+        from: squareName(packed & 0x7F),
+        to: squareName((packed >> 7) & 0x7F),
+        promotion: TYPES[(packed >> 14) & 7] || undefined,
+        captured: TYPES[(packed >> 17) & 7] || undefined,
+      });
+    }
+    return list;
+  },
+};
+
+// Material and piece-square tables, for the side to move
+function evaluate() {
+  const sq = board.pieceSq;
+  let score = 0, queens = 0, minors = 0;
+  for (let side = 0; side < 2; side++) {
+    const start = side << 5, end = start + board.pieceLen[side], sign = side === 0 ? 1 : -1;
+    for (let i = start; i < end; i++) {
+      if (sq[i] < 0) continue;
+      const type = TYPES[board.board[sq[i]] & 7];
+      if (type === 'q') queens++;
+      else if (type === 'n' || type === 'b') minors++;
+      if (type === 'k') continue; // its table depends on the pieces left
+      // White perspective: row 0 = rank 8
+      const row = side === 0 ? sq[i] >> 4 : 7 - (sq[i] >> 4);
+      score += sign * (PIECE_VAL[type] + PST[type][row][sq[i] & 7]);
     }
   }
-  return queens === 0 || (queens === 2 && minors <= 1);
-}
-
-function evaluate(c) {
-  var board = c.board();
-  var endgame = isEndgame(board);
-  var score = 0;
-  for (var r = 0; r < 8; r++) {
-    for (var col = 0; col < 8; col++) {
-      var p = board[r][col];
-      if (!p) continue;
-      var val = PIECE_VAL[p.type] || 0;
-      var pstTable = (p.type === 'k' && endgame) ? PST.k_end : PST[p.type];
-      // White perspective: row 0 = rank 8 (black back rank)
-      var pstRow = p.color === 'w' ? r : 7 - r;
-      var pst = pstTable[pstRow][col];
-      if (p.color === 'w') {
-        score += val + pst;
-      } else {
-        score -= val + pst;
-      }
-    }
-  }
-  // Return relative to side to move
-  return c.turn() === 'w' ? score : -score;
-}
-
-function pieceVal(piece) {
-  if (!piece) return 0;
-  return PIECE_VAL[piece] || PIECE_VAL[piece.type] || 0;
+  const king = queens === 0 || (queens === 2 && minors <= 1) ? PST.k_end : PST.k;
+  score += king[board.kingSq[0] >> 4][board.kingSq[0] & 7];
+  score -= king[7 - (board.kingSq[1] >> 4)][board.kingSq[1] & 7];
+  return board.side === 0 ? score : -score;
 }
 
 function moveKey(m) {
   return m.promotion ? (m.from + m.to + m.promotion) : (m.from + m.to);
-}
-
-function posKey(fen) {
-  var i = fen.lastIndexOf(' ');
-  i = fen.lastIndexOf(' ', i - 1);
-  return fen.slice(0, i);
 }
 
 function toTTScore(score, ply) {
@@ -178,7 +186,7 @@ var history = {};
 var searchNodes = 0;
 var searchMaxNodes = 0;
 var searchDeadline = Infinity;
-var MAX_MS = 1500; // only slow phones get here: the search keeps the last finished depth
+var MAX_MS = 500; // a hard move takes ~30 ms on a desktop; only very slow phones get here, and keep the last finished depth
 var searchAborted = false;
 
 function resetHeuristics() {
@@ -232,18 +240,20 @@ function sortByOrder(arr) {
   }
 }
 
-function quiesce(c, alpha, beta, qDepth, ply) {
+function quiesce(alpha, beta, qDepth, ply) {
   if (searchNodes >= searchMaxNodes || performance.now() > searchDeadline) {
     searchAborted = true;
-    return evaluate(c);
+    return evaluate();
   }
   searchNodes++;
 
-  if (c.in_checkmate()) return -MATE + ply;
-
-  var key = posKey(c.fen());
+  var key = search.key();
   var entry = TT.get(key);
-  var standPat = (entry && entry.eval !== undefined) ? entry.eval : evaluate(c);
+  if (search.inCheck()) {
+    var replies = entry && entry.moves ? entry.moves : search.moves();
+    if (replies.length === 0) return -MATE + ply;
+  }
+  var standPat = (entry && entry.eval !== undefined) ? entry.eval : evaluate();
   if (entry && entry.eval === undefined) entry.eval = standPat;
 
   if (standPat >= beta) return standPat;
@@ -254,7 +264,7 @@ function quiesce(c, alpha, beta, qDepth, ply) {
   if (entry && entry.moves) {
     allMoves = entry.moves;
   } else {
-    allMoves = c.moves({ verbose: true });
+    allMoves = search.moves();
     if (entry) {
       entry.moves = allMoves;
     } else if (TT.size < TT_MAX_SIZE) {
@@ -287,9 +297,9 @@ function quiesce(c, alpha, beta, qDepth, ply) {
   sortByOrder(caps);
 
   for (var j = 0; j < caps.length; j++) {
-    c.move(caps[j]);
-    var val = -quiesce(c, -beta, -alpha, qDepth - 1, ply + 1);
-    c.undo();
+    search.move(caps[j]);
+    var val = -quiesce(-beta, -alpha, qDepth - 1, ply + 1);
+    search.undo();
     if (searchAborted) return standPat;
     if (val > standPat) standPat = val;
     if (standPat > alpha) alpha = standPat;
@@ -299,18 +309,18 @@ function quiesce(c, alpha, beta, qDepth, ply) {
   return standPat;
 }
 
-function negamax(c, depth, alpha, beta, ply) {
+function negamax(depth, alpha, beta, ply) {
   if (depth <= 0) {
-    return quiesce(c, alpha, beta, MAX_Q_DEPTH, ply);
+    return quiesce(alpha, beta, MAX_Q_DEPTH, ply);
   }
   if (searchNodes >= searchMaxNodes || performance.now() > searchDeadline) {
     searchAborted = true;
-    return evaluate(c);
+    return evaluate();
   }
   searchNodes++;
 
   var alpha0 = alpha;
-  var key = posKey(c.fen());
+  var key = search.key();
   var entry = TT.get(key);
   var ttMove = null;
 
@@ -329,14 +339,14 @@ function negamax(c, depth, alpha, beta, ply) {
   if (entry && entry.moves) {
     rawMoves = entry.moves;
   } else {
-    rawMoves = c.moves({ verbose: true });
+    rawMoves = search.moves();
     if (entry) {
       entry.moves = rawMoves;
     }
   }
 
   if (rawMoves.length === 0) {
-    return c.in_check() ? -MATE + ply : 0;
+    return search.inCheck() ? -MATE + ply : 0;
   }
 
   var moves = rawMoves.slice();
@@ -350,19 +360,19 @@ function negamax(c, depth, alpha, beta, ply) {
 
   for (var i = 0; i < moves.length; i++) {
     var m = moves[i];
-    c.move(m);
+    search.move(m);
     var val;
     if (i === 0) {
-      val = -negamax(c, depth - 1, -beta, -alpha, ply + 1);
+      val = -negamax(depth - 1, -beta, -alpha, ply + 1);
     } else {
-      val = -negamax(c, depth - 1, -alpha - 1, -alpha, ply + 1);
+      val = -negamax(depth - 1, -alpha - 1, -alpha, ply + 1);
       if (!searchAborted && val > alpha && val < beta) {
-        val = -negamax(c, depth - 1, -beta, -alpha, ply + 1);
+        val = -negamax(depth - 1, -beta, -alpha, ply + 1);
       }
     }
-    c.undo();
+    search.undo();
 
-    if (searchAborted) return best > -Infinity ? best : evaluate(c);
+    if (searchAborted) return best > -Infinity ? best : evaluate();
 
     if (val > best) {
       best = val;
@@ -447,7 +457,16 @@ exports.createBot = (playerIndex) => ({
         searchDeadline = performance.now() + MAX_MS;
         searchAborted = false;
 
-        var orderedMoves = moves.slice();
+        var positions = state && state._positions;
+        var seen = {}; // how often the position after each move has already been on the board
+        for (var s = 0; positions && s < moves.length; s++) {
+          c.move(moves[s]);
+          seen[moveKey(moves[s])] = positions[repetitionKey(c)] || 0;
+          c.undo();
+        }
+
+        search.load(state.fen);
+        var orderedMoves = search.moves();
         for (var i = 0; i < orderedMoves.length; i++) {
           orderedMoves[i]._order = scoreMove(orderedMoves[i], null, 0);
         }
@@ -465,32 +484,28 @@ exports.createBot = (playerIndex) => ({
           rootMargin = o.botMaxLoss + 10;
         }
 
-        var positions = state && state._positions;
-
         for (var d = 1; d <= maxDepth; d++) {
           var currentCands = [];
           var bestRootScore = -Infinity;
 
           for (var r = 0; r < orderedMoves.length; r++) {
             var rm = orderedMoves[r];
-            c.move(rm);
-
-            var repKey = positions ? repetitionKey(c) : null;
-            var repCount = (repKey && positions[repKey]) || 0;
+            search.move(rm);
+            var repCount = seen[moveKey(rm)] || 0;
 
             var val;
             if (repCount >= 2) {
               val = 0;
             } else if (d === 1 || r === 0) {
-              val = -negamax(c, d - 1, -Infinity, Infinity, 1);
+              val = -negamax(d - 1, -Infinity, Infinity, 1);
             } else {
               var rootAlpha = bestRootScore - rootMargin;
-              val = -negamax(c, d - 1, -rootAlpha - 1, -rootAlpha, 1);
+              val = -negamax(d - 1, -rootAlpha - 1, -rootAlpha, 1);
               if (!searchAborted && val > rootAlpha) {
-                val = -negamax(c, d - 1, -Infinity, -rootAlpha, 1);
+                val = -negamax(d - 1, -Infinity, -rootAlpha, 1);
               }
             }
-            c.undo();
+            search.undo();
 
             if (searchAborted) break;
 
@@ -528,6 +543,5 @@ exports.createBot = (playerIndex) => ({
 });
 
 var DEPTHS = { easy: 1, normal: 3, hard: 4 };
-// chess.js move generation manages only ~3-4k nodes/s in Node, so budgets keep hard near 1 s per move on a desktop
 var NODES = { easy: 800, normal: 1800, hard: 3000 };
 var PICK = { temp: { easy: 60, normal: 15 }, maxLoss: { easy: 200, normal: 60 } };

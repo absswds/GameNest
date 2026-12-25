@@ -7,6 +7,7 @@
 const SUITS = ['s','h','c','d'];
 const RANKS = ['J','Q','K'];
 const SUIT_SYMBOL = { s: '♠', h: '♥', c: '♣', d: '♦' };
+const shuffle = require('./lib/shuffle');
 const { pick } = require('./lib/i18n');
 
 exports.name = 'liarsbar';
@@ -26,13 +27,6 @@ function createDeck() {
   }
   deck.push({ rank: '👻', suit: 'ghost', id: 'ghost' });
   return deck;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
 }
 
 function nextAlive(state, fromIndex) {

@@ -425,7 +425,7 @@ class RoomService : Service() {
         /** Our own texts in the language the page is in, whatever the phone speaks. */
         fun textsIn(context: Context, lang: String?): Context =
             context.createConfigurationContext(Configuration(context.resources.configuration).apply {
-                setLocale(if (lang == "en") Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE)
+                setLocale(Locale.forLanguageTag(if (lang.isNullOrEmpty() || lang == "zh") "zh-CN" else if (lang == "zh-Hant") "zh-Hant-TW" else lang))
             })
     }
 }

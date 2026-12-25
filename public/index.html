@@ -8,6 +8,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } /* here, not in style.css: the browser decides before that has loaded */</style>
 <script src="/js/theme.js"></script>
+<script src="/js/util.js"></script>
 <link rel="stylesheet" href="/style.css">
 <!-- 字体已内嵌到 assets/fonts(离线可用),不再依赖 Google Fonts -->
 </head>
@@ -32,7 +33,7 @@
             <svg class="lb-ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
             <svg class="lb-ico-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
           </button>
-          <button type="button" class="lb-icon-btn lang-switch" id="langSwitchBtn" aria-label="切换语言" onclick="var l=window.__ACTIVE_LANG==='zh'?'en':'zh';window._switchLang(l)">中/EN</button>
+          <button type="button" class="lb-icon-btn lang-switch" id="langSwitchBtn" aria-label="切换语言" aria-haspopup="dialog">文/A</button>
           <button type="button" class="lb-icon-btn lb-me" id="meBtn" aria-haspopup="dialog" aria-label="我的头像和名字">
             <span class="lb-me-ava" id="meAvatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20c1.4-3.8 4.2-5.5 7.5-5.5s6.1 1.7 7.5 5.5"/></svg></span>
             <span class="lb-me-name is-empty" id="meName">起个名字</span>
@@ -96,6 +97,7 @@
       <div class="lb-sec">
         <h2 id="allGamesHeading">全部游戏</h2>
         <span class="lb-sec-count num" id="gameCount"></span>
+        <button type="button" class="lb-night-btn" id="nightBtn" aria-haspopup="dialog">多款连玩</button>
         <div class="lb-count-wrap">
           <div class="lb-count-seg" id="countChips" role="group" aria-label="人数"></div>
           <span class="lb-count-unit" id="countUnit">人</span>
@@ -117,20 +119,25 @@
   <button type="button" id="quickCreate" class="quick-create-btn">创建房间</button>
 
 <script src="/js/session-store.js"></script>
+<script src="/js/favorites.js"></script>
 <script src="/js/haptics.js"></script>
 <script src="/js/ui/avatar.js"></script>
 <script src="/js/lang/zh.js"></script>
 <script src="/js/lang/en.js"></script>
 <script src="/js/lang/catalog-zh.js"></script>
 <script src="/js/lang/catalog-en.js"></script>
+<script src="/js/lang/langs.js"></script>
 <script src="/js/game-catalog.js"></script>
 <script>
-const NEW_GAMES = ['minigolf', 'airhockey', 'bubblegulp', 'charades', 'reflexparty', 'turtlesoup'];
-
 let selectedGame = 'monopoly';
 let activeCategory = (typeof _t === 'function' ? _t('all_categories') : '\u5168\u90e8');
 let searchText = '';
 let activeCount = 0; // 0 = any; 6 means 6 or more
+const FAV_CATEGORY = '__fav__';
+const FAV_STAR_PATH = 'M12 2.8l2.84 5.75 6.35.92-4.6 4.48 1.09 6.33L12 17.3l-5.68 2.98 1.09-6.33-4.6-4.48 6.35-.92L12 2.8z';
+const FAV_STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + FAV_STAR_PATH + '"/></svg>';
+const FAV_CHIP_SVG = '<svg class="lb-fav-chip-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="' + FAV_STAR_PATH + '"/></svg>';
+const favIds = new Set(window.GNFavs ? window.GNFavs.get() : []);
 
 const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 const desktopMQ = window.matchMedia ? window.matchMedia('(min-width: 800px)') : { matches: true };
@@ -157,14 +164,6 @@ function playable(g) {
 const catalog = __allGames.filter(playable);
 const featuredGames = __allFeatured.filter(playable);
 
-function escapeHtml(text) {
-  return String(text || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function getGameInfo(id) {
   return window.gameCatalog.byId(id) || {
     id: id,
@@ -178,11 +177,6 @@ function getGameInfo(id) {
     tags: [],
     cover: ''
   };
-}
-
-function getSocketURL() {
-  const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  return protocol + location.host;
 }
 
 // Cards and the resume row show a 576px version; only the big hero needs the 1536px cover (6 MB each once decoded)
@@ -225,16 +219,82 @@ function wireCoverImages(container) {
 }
 
 function getHeroGames() {
-  var list = NEW_GAMES.map(function(id) {
-    return window.gameCatalog.byId(id);
-  }).filter(function(g) {
-    return g && playable(g);
-  });
+  var list = window.gameCatalog.newGames().filter(playable);
   if (!list.length) {
     if (featuredGames.length) list = [featuredGames[0]];
     else if (catalog.length) list = [catalog[0]];
   }
   return list;
+}
+
+function favLabel(gameId, on) {
+  var game = getGameInfo(gameId);
+  var name = game && game.name ? game.name : gameId;
+  var tpl = typeof _t === 'function' ? _t(on ? 'fav_remove' : 'fav_add') : (on ? '取消收藏 %s' : '收藏 %s');
+  return tpl.replace('%s', name);
+}
+
+function buildFavButton(game) {
+  var on = favIds.has(game.id);
+  return '<button type="button" class="lb-fav-btn' + (on ? ' is-fav' : '') + '" data-fav-game="' + escapeHtml(game.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + escapeHtml(favLabel(game.id, on)) + '">' +
+    '<span class="lb-fav-pill" aria-hidden="true">' + FAV_STAR_SVG + '</span>' +
+  '</button>';
+}
+
+function toggleFavorite(gameId) {
+  if (!gameId) return false;
+  var added;
+  if (favIds.has(gameId)) {
+    favIds.delete(gameId);
+    added = false;
+  } else {
+    favIds.add(gameId);
+    added = true;
+  }
+  if (window.GNFavs) window.GNFavs.set(Array.from(favIds));
+  return added;
+}
+
+function updateFavButtons(gameId) {
+  var on = favIds.has(gameId);
+  var label = favLabel(gameId, on);
+  document.querySelectorAll('.lb-fav-btn').forEach(function(btn) {
+    if (btn.dataset.favGame !== gameId) return;
+    btn.classList.toggle('is-fav', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+  });
+}
+
+function wireFavButtons(container) {
+  if (!container) return;
+  container.querySelectorAll('.lb-fav-btn').forEach(function(btn) {
+    btn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      e.preventDefault();
+      var gameId = this.dataset.favGame;
+      toggleFavorite(gameId);
+      updateFavButtons(gameId);
+      if (activeCategory === FAV_CATEGORY) {
+        renderCatalog({ animate: false });
+      }
+    });
+    btn.addEventListener('dblclick', function(e) {
+      e.stopPropagation();
+      e.preventDefault();
+    });
+    btn.addEventListener('pointerdown', function(e) {
+      e.stopPropagation();
+    });
+    btn.addEventListener('touchstart', function(e) {
+      e.stopPropagation();
+    }, { passive: true });
+    btn.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.stopPropagation();
+      }
+    });
+  });
 }
 
 function renderHero() {
@@ -253,17 +313,21 @@ function renderHero() {
   track.innerHTML = games.map(function(game) {
     var isSelected = game.id === selectedGame;
     var metaParts = [game.players, game.subtitle].filter(Boolean).join(' · ');
-    return '<button type="button" class="lb-hero-card' + (isSelected ? ' selected' : '') + '" data-game="' + escapeHtml(game.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
-      '<div class="lb-hero-media">' + buildCoverMedia(game, { hero: true, eager: true }) + '</div>' +
-      '<div class="lb-hero-cap">' +
-        '<span class="lb-hero-tag">' + escapeHtml(tagText) + '</span>' +
-        '<b class="lb-hero-name">' + escapeHtml(game.name) + '</b>' +
-        '<small class="lb-hero-meta num">' + escapeHtml(metaParts) + '</small>' +
-      '</div>' +
-      '<span class="lb-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>' +
-    '</button>';
+    return '<div class="lb-hero-wrap">' +
+      '<button type="button" class="lb-hero-card' + (isSelected ? ' selected' : '') + '" data-game="' + escapeHtml(game.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
+        '<div class="lb-hero-media">' + buildCoverMedia(game, { hero: true, eager: true }) + '</div>' +
+        '<div class="lb-hero-cap">' +
+          '<span class="lb-hero-tag">' + escapeHtml(tagText) + '</span>' +
+          '<b class="lb-hero-name">' + escapeHtml(game.name) + '</b>' +
+          '<small class="lb-hero-meta num">' + escapeHtml(metaParts) + '</small>' +
+        '</div>' +
+        '<span class="lb-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>' +
+      '</button>' +
+      buildFavButton(game) +
+    '</div>';
   }).join('');
   wireCoverImages(track);
+  wireFavButtons(track);
   track.querySelectorAll('.lb-hero-card').forEach(function(card) {
     card.addEventListener('click', function() {
       selectOrCreate(this.dataset.game);
@@ -284,7 +348,7 @@ function renderHero() {
       dots.querySelectorAll('.lb-hero-dot').forEach(function(dot) {
         dot.addEventListener('click', function() {
           var idx = +this.dataset.index;
-          var slides = track.querySelectorAll('.lb-hero-card');
+          var slides = track.querySelectorAll('.lb-hero-wrap');
           if (slides[idx]) {
             track.scrollTo({
               left: slides[idx].offsetLeft,
@@ -301,7 +365,7 @@ function renderHero() {
           scrollTick = true;
           requestAnimationFrame(function() {
             scrollTick = false;
-            var slides = track.querySelectorAll('.lb-hero-card');
+            var slides = track.querySelectorAll('.lb-hero-wrap');
             var dotEls = dots.querySelectorAll('.lb-hero-dot');
             if (!slides.length || !dotEls.length) return;
             var best = 0;
@@ -333,14 +397,17 @@ function buildBrowseCard(game, idx) {
   const isSelected = game.id === selectedGame;
   const selectedClass = isSelected ? ' selected' : '';
   const metaParts = [game.players, game.duration].filter(Boolean).join(' · ');
-  return '<button type="button" class="lb-card browse-card' + selectedClass + '" data-game="' + escapeHtml(game.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
-    '<div class="lb-card-media">' + buildCoverMedia(game, { hero: false, eager: idx < 6 }) + '</div>' +
-    '<div class="lb-card-scrim">' +
-      '<h3 class="lb-card-name">' + escapeHtml(game.name) + '</h3>' +
-      '<div class="lb-card-meta num">' + escapeHtml(metaParts) + '</div>' +
-    '</div>' +
-    '<span class="lb-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>' +
-  '</button>';
+  return '<div class="lb-card-wrap">' +
+    '<button type="button" class="lb-card browse-card' + selectedClass + '" data-game="' + escapeHtml(game.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
+      '<div class="lb-card-media">' + buildCoverMedia(game, { hero: false, eager: idx < 6 }) + '</div>' +
+      '<div class="lb-card-scrim">' +
+        '<h3 class="lb-card-name">' + escapeHtml(game.name) + '</h3>' +
+        '<div class="lb-card-meta num">' + escapeHtml(metaParts) + '</div>' +
+      '</div>' +
+      '<span class="lb-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>' +
+    '</button>' +
+    buildFavButton(game) +
+  '</div>';
 }
 
 // The floating button names the game it will open, so a tap is never a surprise
@@ -351,29 +418,10 @@ function updateQuickCreate() {
     (game && game.name ? '<span class="qc-game">' + escapeHtml(game.name) + '</span>' : '');
 }
 
-// Pinyin for game names, so typing "ddz" or "doudizhu" finds 斗地主
-const NAME_PINYIN = {
-  '井字棋': 'jing zi qi', '五子棋': 'wu zi qi', '达芬奇密码': 'da fen qi mi ma', '斗地主': 'dou di zhu',
-  '爆炸猫': 'bao zha mao', '魔力桥': 'mo li qiao', '数独': 'shu du', '24点': 'er shi si dian',
-  '扫雷竞速': 'sao lei jing su', '数字炸弹': 'shu zi zha dan', '抽鬼牌': 'chou gui pai', '骗子酒馆': 'pian zi jiu guan',
-  '大老二': 'da lao er', '麻将': 'ma jiang', '德州扑克': 'de zhou pu ke', '飞行棋': 'fei xing qi',
-  '贪吃蛇大乱斗': 'tan chi she da luan dou', '中国象棋': 'zhong guo xiang qi', '国际象棋': 'guo ji xiang qi',
-  '西洋跳棋': 'xi yang tiao qi', '四子棋': 'si zi qi', '黑白棋': 'hei bai qi', '围棋 9路': 'wei qi jiu lu',
-  '大富翁': 'da fu weng', '合成大西瓜': 'he cheng da xi gua', '羊了个羊': 'yang le ge yang', '你画我猜': 'ni hua wo cai',
-  '战舰': 'zhan jian', '红心大战': 'hong xin da zhan', '真心话大冒险': 'zhen xin hua da mao xian',
-  '你比我猜': 'ni bi wo cai', '海龟汤': 'hai gui tang'
-};
-function pinyinKeys(name) {
-  const py = NAME_PINYIN[name];
-  if (!py) return '';
-  const syl = py.split(' ');
-  return syl.join('') + ' ' + syl.map(function(x) { return x[0]; }).join('');
-}
-
 function matches(game) {
   const haystack = [
     game.id,
-    pinyinKeys(game.name),
+    window.gameCatalog.pinyin(game.id),
     game.name,
     game.subtitle,
     game.description,
@@ -381,7 +429,11 @@ function matches(game) {
     (game.tags || []).join(' ')
   ].join(' ').toLowerCase();
   const allLabel = (typeof _t === 'function' ? _t('all_categories') : '\u5168\u90e8');
-  if (activeCategory !== allLabel && game.category !== activeCategory) return false;
+  if (activeCategory === FAV_CATEGORY) {
+    if (!favIds.has(game.id)) return false;
+  } else if (activeCategory !== allLabel && game.category !== activeCategory) {
+    return false;
+  }
   if (activeCount) {
     const nums = (game.players || '').match(/\d+/g) || [];
     const lo = nums.length ? +nums[0] : 1, hi = nums.length ? +nums[nums.length - 1] : 99;
@@ -465,12 +517,16 @@ var catIndControl = (function() {
 })();
 
 function buildCategoryChips() {
-  const chips = [(typeof _t === 'function' ? _t('all_categories') : '\u5168\u90e8')].concat(window.gameCatalog.categories());
+  const allLabel = (typeof _t === 'function' ? _t('all_categories') : '\u5168\u90e8');
+  const favText = (typeof _t === 'function' ? _t('fav_filter') : '\u6536\u85cf');
+  const chips = [{ key: allLabel, label: allLabel, fav: false }, { key: FAV_CATEGORY, label: favText, fav: true }]
+    .concat(window.gameCatalog.categories().map(function(category) { return { key: category, label: category, fav: false }; }));
   const root = document.getElementById('categoryChips');
   if (!root) return;
-  root.innerHTML = '<span class="lb-chip-ind" aria-hidden="true"></span>' + chips.map(function(category) {
-    const isSel = category === activeCategory;
-    return '<button type="button" role="tab" aria-selected="' + (isSel ? 'true' : 'false') + '" class="lb-chip lb-cat-chip' + (isSel ? ' selected' : '') + '" data-category="' + escapeHtml(category) + '">' + escapeHtml(category) + '</button>';
+  root.innerHTML = '<span class="lb-chip-ind" aria-hidden="true"></span>' + chips.map(function(chip) {
+    const isSel = chip.key === activeCategory;
+    const icon = chip.fav ? FAV_CHIP_SVG : '';
+    return '<button type="button" role="tab" aria-selected="' + (isSel ? 'true' : 'false') + '" class="lb-chip lb-cat-chip' + (chip.fav ? ' lb-fav-chip' : '') + (isSel ? ' selected' : '') + '" data-category="' + escapeHtml(chip.key) + '">' + icon + escapeHtml(chip.label) + '</button>';
   }).join('');
   root.querySelectorAll('.lb-cat-chip').forEach(function(chip) {
     chip.addEventListener('click', function() {
@@ -621,8 +677,18 @@ function renderCatalog(opts) {
   const grid = document.getElementById('gameGrid');
   grid.removeAttribute('data-boot');
   grid.innerHTML = filtered.map(buildBrowseCard).join('');
-  document.getElementById('emptyState').style.display = filtered.length ? 'none' : '';
+  var emptyEl = document.getElementById('emptyState');
+  if (emptyEl) {
+    var hasPlayableFav = catalog.some(function(g) { return favIds.has(g.id); });
+    if (activeCategory === FAV_CATEGORY && !hasPlayableFav) {
+      emptyEl.textContent = typeof _t === 'function' ? _t('fav_empty_hint') : '还没有收藏，点卡片左上角的星标收藏。';
+    } else {
+      emptyEl.textContent = typeof _t === 'function' ? _t('no_results') : '没有找到匹配的游戏，换个关键词试试。';
+    }
+    emptyEl.style.display = filtered.length ? 'none' : '';
+  }
   wireCoverImages(grid);
+  wireFavButtons(grid);
   grid.querySelectorAll('.lb-card').forEach(function(card) {
     card.addEventListener('click', function() {
       selectOrCreate(this.dataset.game);
@@ -674,13 +740,23 @@ function renderLastGame() {
   row.style.display = '';
 }
 
-// Creating or joining another room overwrites the saved resume token, so free the old seat now
-// (otherwise it, and the host role, would linger for the whole reconnect grace period).
-function releaseOldSeat(ws, keepRoomId) {
-  var old = GNSession.get();
-  if (old && old.roomId && old.resumeToken && old.roomId !== keepRoomId) {
-    ws.send(JSON.stringify({ type: 'release_seat', data: { roomId: old.roomId, resumeToken: old.resumeToken } }));
-  }
+// Creating or joining another room overwrites the saved resume token, so free the old seat once
+// the new room succeeds (never before, or a mistyped / full room code would drop the valid seat).
+let lobbyActionBusy = false;
+window.addEventListener('pageshow', function() { lobbyActionBusy = false; });
+
+function releaseOldSeat(ws, old, keepRoomId, host) {
+  if (!old || !old.roomId || !old.resumeToken) return;
+  var oldHost = GNSession.validHost(old.host);
+  if (oldHost === (host || '') && old.roomId === keepRoomId) return;
+  var bye = JSON.stringify({ type: 'release_seat', data: { roomId: old.roomId, resumeToken: old.resumeToken } });
+  if (oldHost === (host || '')) { ws.send(bye); return; }
+  // The old seat is on another device; the room page opens meanwhile, so this may not get through,
+  // and then that seat simply runs out
+  try {
+    var other = new WebSocket(GNSession.socketURL(oldHost));
+    other.onopen = function() { other.send(bye); other.close(); };
+  } catch (e) {}
 }
 
 // Remembers where the list was, and lets the app take a picture of the lobby to slide the room over
@@ -691,70 +767,128 @@ function goToRoom(replace) {
   else location.href = '/game.html';
 }
 
-function createRoom() {
+// plan: game ids of a games night, played in this order (js/ui/night-plan.js)
+function createRoom(plan) {
+  if (lobbyActionBusy) return;
+  lobbyActionBusy = true;
+  var oldSession = GNSession.get();
+  var created = false;
+  var navigating = false;
   // Allowed on mobile data too: the room lives on this device's own server, so solo/AI play works.
-  const ws = new WebSocket(getSocketURL());
+  const ws = new WebSocket(GNSession.socketURL());
   ws.onopen = function() {
-    releaseOldSeat(ws, null);
-    ws.send(JSON.stringify({ type: 'create_room', data: { game: selectedGame, lang: window.__ACTIVE_LANG || 'zh' } }));
+    ws.send(JSON.stringify({ type: 'create_room', data: { game: plan ? plan[0] : selectedGame, lang: window.__UI_LANG || 'zh' } }));
   };
   ws.onmessage = function(e) {
-    const msg = JSON.parse(e.data);
+    const msg = JSON.parse(window._fromServer(e.data));
     if (msg.type === 'room_created') {
+      releaseOldSeat(ws, oldSession, msg.roomId);
       GNSession.set({ roomId: msg.roomId, playerIndex: msg.playerIndex, game: msg.game, resumeToken: msg.resumeToken });
       rememberLastGame(msg.game);
       GNSession.sendProfile(ws); // new seat: apply the remembered name / avatar
+      if (plan) {
+        created = true;
+        ws.send(JSON.stringify({ type: 'plan_night', data: { games: plan } }));
+        return; // leave once it is kept
+      }
+      navigating = true;
+      ws.close();
+      goToRoom(true);
+    } else if (msg.type === 'game_changed') {
+      navigating = true;
       ws.close();
       goToRoom(true);
     } else if (msg.type === 'error') {
       toast((typeof _t === 'function' ? _t('error_prefix') : '\u9519\u8bef\uff1a') + msg.message);
+      ws.close();
+      lobbyActionBusy = false;
+      if (created) { renderResumeBanner(); renderLastGame(); }
     }
   };
   ws.onerror = function() {
     toast(typeof _t === 'function' ? _t('connection_failed') : '\u8fde\u63a5\u5931\u8d25\uff0c\u670d\u52a1\u5668\u662f\u5426\u5df2\u542f\u52a8\uff1f');
   };
+  ws.onclose = function() {
+    if (!navigating) {
+      lobbyActionBusy = false;
+      if (created) { renderResumeBanner(); renderLastGame(); }
+    }
+  };
 }
+
+document.getElementById('nightBtn').addEventListener('click', function() {
+  NightPlan.open({ people: 4, least: 1, onStart: function(games) { createRoom(games); } });
+});
 
 document.getElementById('quickCreate').addEventListener('click', function() {
   createRoom();
 });
 
-function joinRoom(code) {
+// host: the device that has the room ('' = this server); left out when only the code is known
+function joinRoom(code, host) {
   code = (code || '').trim().toUpperCase();
+  var restoreJoinBtn = function() {
+    var jb = document.getElementById('joinBtn');
+    if (jb) jb.textContent = typeof _t === 'function' ? _t('join') : '加入';
+  };
   if (!code) {
     toast(typeof _t === 'function' ? _t('room_code_empty') : '\u8bf7\u8f93\u5165\u623f\u95f4\u53f7');
+    restoreJoinBtn();
     return;
   }
   // Already seated in this room (resume banner): go back to that seat instead of taking a new one
   var saved = GNSession.get();
-  if (saved && saved.roomId === code && saved.resumeToken) {
+  if (saved && saved.roomId === code && saved.resumeToken && (host === undefined || GNSession.validHost(saved.host) === host)) {
     goToRoom(false);
     return;
   }
-  const ws = new WebSocket(getSocketURL());
+  if (lobbyActionBusy) return;
+  lobbyActionBusy = true;
+  if (host === undefined) {
+    var jb = document.getElementById('joinBtn');
+    if (jb) jb.textContent = '...'; // looking through the Wi-Fi for a code we don't have takes a few seconds
+    fetch('/api/find-room/' + encodeURIComponent(code)).then(function(r) { return r.json(); })
+      .then(function(d) { return GNSession.validHost(d.host); }, function() { return ''; })
+      .then(function(found) { lobbyActionBusy = false; joinRoom(code, found); });
+    return;
+  }
+  var navigating = false;
+  const ws = new WebSocket(GNSession.socketURL(host));
   ws.onopen = function() {
-    releaseOldSeat(ws, code);
-    ws.send(JSON.stringify({ type: 'join_room', data: { roomId: code, lang: window.__ACTIVE_LANG || 'zh' } }));
+    ws.send(JSON.stringify({ type: 'join_room', data: { roomId: code, lang: window.__UI_LANG || 'zh' } }));
   };
   ws.onmessage = function(e) {
-    const msg = JSON.parse(e.data);
+    const msg = JSON.parse(window._fromServer(e.data));
     if (msg.type === 'room_joined') {
-      GNSession.set({ roomId: msg.roomId, playerIndex: msg.playerIndex, game: msg.game, resumeToken: msg.resumeToken });
+      releaseOldSeat(ws, saved, msg.roomId, host);
+      GNSession.set({ host: host, roomId: msg.roomId, playerIndex: msg.playerIndex, game: msg.game, resumeToken: msg.resumeToken });
       rememberLastGame(msg.game);
       GNSession.sendProfile(ws); // new seat: apply the remembered name / avatar
+      navigating = true;
       ws.close();
       goToRoom(true);
     } else if (msg.type === 'error') {
       toast((typeof _t === 'function' ? _t('error_prefix') : '\u9519\u8bef\uff1a') + msg.message);
-      if (msg.code === 'ROOM_NOT_FOUND') GNSession.clear();
-      var jb = document.getElementById('joinBtn');
-      if (jb) jb.textContent = typeof _t === 'function' ? _t('join') : '加入';
+      if (msg.code === 'ROOM_NOT_FOUND' && saved && saved.roomId === code) {
+        GNSession.clear();
+        var rs = document.getElementById('resumeSection');
+        if (rs) rs.style.display = 'none';
+        renderLastGame();
+      }
+      restoreJoinBtn();
+      lobbyActionBusy = false;
+      ws.close();
     }
   };
   ws.onerror = function() {
     toast(typeof _t === 'function' ? _t('connection_failed') : '\u8fde\u63a5\u5931\u8d25\uff0c\u670d\u52a1\u5668\u662f\u5426\u5df2\u542f\u52a8\uff1f');
-    var jb = document.getElementById('joinBtn');
-    if (jb) jb.textContent = typeof _t === 'function' ? _t('join') : '加入';
+    restoreJoinBtn();
+  };
+  ws.onclose = function() {
+    if (!navigating) {
+      restoreJoinBtn();
+      lobbyActionBusy = false;
+    }
   };
 }
 
@@ -768,8 +902,9 @@ document.getElementById('roomCodeInput').addEventListener('keydown', function(e)
   }
 });
 
-function fetchLanRooms() {
-  fetch('/api/rooms').then(function(r) { return r.json(); }).then(function(data) {
+// now: look for other devices before answering (the refresh button)
+function fetchLanRooms(now) {
+  fetch('/api/nearby-rooms' + (now === true ? '?now=1' : '')).then(function(r) { return r.json(); }).then(function(data) {
     renderLanRooms(data && data.rooms ? data.rooms : []);
   }).catch(function() {
     renderLanRooms([]);
@@ -795,7 +930,7 @@ function renderLanRooms(rooms) {
     var name = (g && g.name) || r.gameName || r.game;
     var hostTemplate = typeof _t === 'function' ? _t('lan_room_host') : '房主：%s';
     var hostText = hostTemplate.replace('%s', r.hostName || 'Host');
-    html += '<button type="button" class="lan-room-card" data-room-id="' + escapeHtml(r.roomId) + '">' +
+    html += '<button type="button" class="lan-room-card" data-room-id="' + escapeHtml(r.roomId) + '" data-host="' + escapeHtml(r.host || '') + '"' + (g ? '' : ' data-unknown="1"') + '>' +
       '<div class="lan-room-card-main">' +
         '<span class="lan-room-icon">' + escapeHtml(icon) + '</span>' +
         '<div class="lan-room-info">' +
@@ -814,13 +949,15 @@ function renderLanRooms(rooms) {
   for (var j = 0; j < cards.length; j++) {
     cards[j].addEventListener('click', function() {
       var rid = this.getAttribute('data-room-id');
-      if (rid) joinRoom(rid);
+      // A friend's newer version may have a game this one lacks
+      if (this.hasAttribute('data-unknown')) { toast(_t('lan_room_newer')); return; }
+      if (rid) joinRoom(rid, GNSession.validHost(this.getAttribute('data-host')));
     });
   }
 }
 
 var refreshBtn = document.getElementById('refreshRoomsBtn');
-if (refreshBtn) refreshBtn.addEventListener('click', fetchLanRooms);
+if (refreshBtn) refreshBtn.addEventListener('click', function() { fetchLanRooms(true); });
 
 // Header: C6 scroll hide on phones + C2 search expand + C4 circular reveal theme switch
 (function() {
@@ -944,6 +1081,7 @@ if (refreshBtn) refreshBtn.addEventListener('click', fetchLanRooms);
   }, { passive: true });
 
   // C4: circular reveal from theme button
+  var themeTransitionSeq = 0;
   async function circleReveal(e, update) {
     if (!document.startViewTransition || reduceMotion.matches) {
       update();
@@ -955,6 +1093,8 @@ if (refreshBtn) refreshBtn.addEventListener('click', fetchLanRooms);
     var y = e.detail ? e.clientY : b.top + b.height / 2;
     var r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
     var root = document.documentElement;
+    var seq = ++themeTransitionSeq;
+    var cleanup = function() { if (seq === themeTransitionSeq) root.classList.remove('theming'); };
     var updated = false;
     root.classList.add('theming');
     try {
@@ -962,14 +1102,14 @@ if (refreshBtn) refreshBtn.addEventListener('click', fetchLanRooms);
         updated = true;
         update();
       });
-      t.finished.finally(function() { root.classList.remove('theming'); });
+      t.finished.then(cleanup, cleanup);
       await t.ready;
       root.animate(
         { clipPath: ['circle(0 at ' + x + 'px ' + y + 'px)', 'circle(' + r + 'px at ' + x + 'px ' + y + 'px)'] },
         { duration: 320, easing: 'cubic-bezier(0.33, 1, 0.68, 1)', pseudoElement: '::view-transition-new(root)' }
       );
     } catch (err) {
-      root.classList.remove('theming');
+      cleanup();
       if (!updated) update();
     }
   }
@@ -1057,12 +1197,15 @@ var __saved = GNSession.get();
 if (__saved && __saved.roomId && __saved.resumeToken) {
   var roomId = __saved.roomId;
   renderResumeBanner();
-  // Verify the room still exists with the server
-  fetch('/api/room-exists/' + encodeURIComponent(roomId)).then(function(r) { return r.json(); }).then(function(data) {
+  // Verify the room still exists with the server (a friend's phone may just be asleep: keep that one)
+  if (!GNSession.validHost(__saved.host)) fetch('/api/room-exists/' + encodeURIComponent(roomId)).then(function(r) { return r.json(); }).then(function(data) {
     if (!data.exists) {
-      GNSession.clear();
-      document.getElementById('resumeSection').style.display = 'none';
-      renderLastGame();
+      var cur = GNSession.get();
+      if (cur && cur.roomId === roomId) {
+        GNSession.clear();
+        document.getElementById('resumeSection').style.display = 'none';
+        renderLastGame();
+      }
     }
   }).catch(function() { /* offline; keep banner so user can retry */ });
 }
@@ -1155,6 +1298,8 @@ if (sessionStorage.getItem('_returnFromGame')) {
   if (el) el.placeholder = _t('search_placeholder');
   el = document.getElementById('emptyState');
   if (el) el.textContent = _t('no_results');
+  el = document.getElementById('nightBtn');
+  if (el) el.textContent = _t('np_title');
   el = document.getElementById('allGamesHeading');
   if (el) el.textContent = _t('lobby_all_games');
   el = document.getElementById('searchOpen');
@@ -1182,6 +1327,10 @@ if (sessionStorage.getItem('_returnFromGame')) {
 </script>
 <!-- only needed once the profile button is tapped: kept out of the way of the first paint -->
 <script src="/js/ui/sheet.js"></script>
+<script src="/js/ui/segmented.js"></script>
+<script src="/js/ui/night-board.js"></script>
+<script src="/js/ui/night-plan.js"></script>
 <script src="/js/ui/avatar-picker.js"></script>
+<script src="/js/ui/lang-picker.js"></script>
 </body>
 </html>

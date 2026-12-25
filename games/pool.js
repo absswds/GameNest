@@ -492,6 +492,7 @@ function botDelayMs(state) {
 
 exports.name = 'pool';
 exports.maxPlayers = 2;
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 exports.minPlayers = 2;
 exports.TABLE = TABLE;
 exports.SNOOKER_TABLE = snooker.SNOOKER_TABLE;

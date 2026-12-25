@@ -142,7 +142,7 @@ exports.handleMove = (data, state, playerIndex) => {
       for (let p = 0; p < state.lives.length; p++)
         if (!state.eliminated[p]) remaining.push(p);
       if (remaining.length === 1) state.winner = remaining[0];
-      else if (remaining.length === 0) state.winner = -1; // all dead: draw
+      else if (remaining.length === 0) state.winner = -2; // playing alone: a loss, not a draw
     }
     // A fatal mistake changed the whole game state (elimination / result): report success so the
     // server broadcasts it right away instead of only sending this player an error.

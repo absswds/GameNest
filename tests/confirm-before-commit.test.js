@@ -129,6 +129,9 @@ function makeDom() {
       delete this.attrs[k];
       if (k === 'disabled') this.disabled = false;
     }
+    get dataset() {
+      return new Proxy({}, { get: (t, k) => this.getAttribute('data-' + String(k).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())) || undefined });
+    }
     addEventListener(type, fn) {
       (this.listeners[type] = this.listeners[type] || []).push(fn);
     }
@@ -140,8 +143,12 @@ function makeDom() {
       if (this.disabled) return;
       const event = ev || { target: this, currentTarget: this, stopPropagation() {}, preventDefault() {} };
       if (!event.target) event.target = this;
-      if (typeof this.onclick === 'function') this.onclick(event);
-      (this.listeners.click || []).slice().forEach((fn) => fn.call(this, event));
+      let stopped = false;
+      event.stopPropagation = () => { stopped = true; };
+      for (let el = this; el && el.nodeType === 1 && !stopped; el = el.parentNode) { // bubbles like the real one
+        if (typeof el.onclick === 'function') el.onclick(event);
+        (el.listeners.click || []).slice().forEach((fn) => fn.call(el, event));
+      }
     }
     focus() {}
     select() {}
@@ -312,6 +319,7 @@ function createEnv({ coarsePointer = false } = {}) {
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -751,4 +759,40 @@ test('hearts: touch raises on 1st tap and plays on 2nd tap; mouse plays on 1st c
 
   mBox.querySelector('[data-id="2c"]').click();
   assert.deepEqual(mouseEnv.moves, [{ card: '2c' }]);
+
+  // Turning the phone rebuilds the hand without a new state: the new cards have to work too
+  const five = mBox.querySelector('[data-id="5d"]');
+  five.outerHTML = mouseEnv.win.CardUI.render(st.myHand[1], { className: 'pc-selectable' });
+  mBox.querySelector('[data-id="5d"]').click();
+  assert.deepEqual(mouseEnv.moves.slice(1), [{ card: '5d' }]);
+});
+
+test('doudizhu: hints only offer bombs that beat the table, and a refused play keeps the selection', () => {
+  const env = createEnv();
+  env.loadScript('public/js/ui/cards.js');
+  env.loadScript('public/js/renderers/doudizhu.js');
+  const ddz = require('../games/doudizhu');
+  const four = (r) => ['s', 'h', 'c', 'd'].map((suit) => ({ rank: r, suit, id: r + suit }));
+  const table = (cards) => ({ lastPlay: { player: 1, cards, play: ddz.detectType(cards) } });
+  const base = { phase: 'playing', currentPlayer: 0, landlord: 1, hands: [four('5').concat(four('9')), [], []] };
+  env.win.sessionStorage = { getItem: () => '0' };
+  const r = env.win.gameRenderers.get('doudizhu');
+  const box = env.doc.createElement('div');
+  env.doc.body.appendChild(box);
+  r.init(box);
+  const state = Object.assign({}, base, table(four('7')));
+  r.render(state, box, 0, null);
+  env.win._ddzHint();
+  env.win._ddzPlay();
+  const nines = ['9c', '9d', '9h', '9s'];
+  assert.deepEqual(env.moves[0].cards.slice().sort(), nines);
+  env.win._ddzPlay(); // the server said no and sent no new state
+  assert.deepEqual(env.moves[1].cards.slice().sort(), nines);
+  // nothing beats the rocket
+  env.win._ddzReset();
+  const rocket = [{ rank: '小王', suit: '', id: 'SJ' }, { rank: '大王', suit: '', id: 'BJ' }];
+  r.render(Object.assign({}, base, table(rocket)), box, 0, null);
+  env.win._ddzHint();
+  env.win._ddzPlay();
+  assert.equal(env.moves.length, 2);
 });

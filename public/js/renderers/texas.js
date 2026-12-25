@@ -177,21 +177,14 @@
     return !!(document.body && document.body.classList && document.body.classList.contains('gn-fs'));
   }
 
-  function isReduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   function setAvatar(el, av, cls, who) {
     if (window.AvatarUI) window.AvatarUI.set(el, av, cls, who);
     else if (el && el.textContent !== av) el.textContent = av;
   }
 
-  function escHtml(str) {
-    return String(str == null ? '' : str).replace(/[&<>"']/g, function(ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escHtml = window.escapeHtml;
 
   function cardSpan(c) {
     return window.CardUI.render(c, { size: 'md' });
@@ -1130,7 +1123,37 @@
     });
   }
 
+  // 德州结算：一行说明（第几手 / 牌局结束）+ 名次 | 玩家 | 筹码
+  function resultTable(state, r) {
+    var chips = state.chips;
+    var order = chips.map(function(_, i) { return i; }).sort(function(a, b) { return (chips[b] || 0) - (chips[a] || 0) || a - b; });
+    var line = state.sessionOver
+      ? r.t('tx_session_over') + ' · ' + r.t('tx_champion') + (r.winner === r.me ? r.t('you') : r.name(r.winner))
+      : r.t('tx_hand_no').replace('%s', state.handNumber || 1);
+    var h = '<div class="res-camp">' + r.esc(line) + '</div><div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('pdk_tbl_rank') + '</th><th class="pdk-name">' + r.t('pdk_tbl_player') + '</th><th class="pdk-num">' + r.t('tx_standings') + '</th></tr></thead><tbody>';
+    order.forEach(function(i, rank) {
+      var c = chips[i] || 0;
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (rank === 0 ? '🏆' : rank + 1) + '</td>' + r.nameCell(i, rank === 0) + '<td class="pdk-num pdk-total">' + (c > 0 ? '$' + c : r.t('tx_out')) + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  // Continuous session: showdownWinners lists everyone who took a pot (splits, side pots);
+  // winner alone is the champion when sessionOver, or the last seat left after folds
+  function result(state, r) {
+    if (!state.chips) return;
+    var pots = state.showdownWinners;
+    var won = !state.sessionOver && Array.isArray(pots) && pots.length ? pots : [r.winner];
+    return {
+      outcome: won.indexOf(r.me) >= 0 ? 'win' : 'lose',
+      html: resultTable(state, r),
+      button: { text: r.t(state.sessionOver ? 'tx_new_session' : 'tx_next_hand'), hidden: !state.sessionOver && (state.chips[r.me] || 0) <= 0 }
+    };
+  }
+
   window.gameRenderers.set('texas', {
+    result: result,
+    resultKeepsFullscreen: true,
     init: function(container) {
       if (typeof window.injectStylesOnce === 'function') {
         window.injectStylesOnce('txFsStyles', STYLES);
@@ -1453,20 +1476,23 @@
       var toCall = (s.currentBet || 0) - myBet;
       var canCheck = toCall <= 0;
       var raiseCost = minRaiseTo(s, selfIdx) - myBet;
-      var canRaise = !s.raiseClosed && chips >= raiseCost;
+      var someoneElseCanAct = (s.chips || []).some(function(c, i) {
+        return i !== selfIdx && !(s.folded || [])[i] && !(s.allIn || [])[i] && c > 0;
+      });
+      var canRaise = !s.raiseClosed && chips >= raiseCost && someoneElseCanAct;
 
       var html = '';
       html += '<button class="btn btn-sm btn-outline" onclick="window._txFold()">' + _t('tx_fold') + '</button>';
       if (canCheck) {
         html += '<button class="btn btn-sm btn-primary" onclick="window._txCheck()">' + _t('tx_check') + '</button>';
         if (canRaise) html += '<button class="btn btn-sm btn-accent" onclick="window._txShowRaise()">' + _t('tx_raise') + '</button>';
-        if (chips > 0) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + ' ($' + chips + ')</button>';
+        if (chips > 0 && !s.raiseClosed && someoneElseCanAct) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + ' ($' + chips + ')</button>';
       } else {
         if (chips > toCall) {
           html += '<button class="btn btn-sm btn-primary" onclick="window._txCall()">' + _t('tx_call') + toCall + '</button>';
           if (canRaise) html += '<button class="btn btn-sm btn-accent" onclick="window._txShowRaise()">' + _t('tx_raise') + '</button>';
         }
-        if (!s.raiseClosed || chips <= toCall) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + (chips > 0 ? (' ($' + chips + ')') : '') + '</button>';
+        if ((!s.raiseClosed && someoneElseCanAct) || chips <= toCall) html += '<button class="btn btn-sm" style="background:var(--danger);color:#fff;" onclick="window._txAllIn()">' + _t('tx_all_in') + (chips > 0 ? (' ($' + chips + ')') : '') + '</button>';
       }
 
       el.innerHTML = html;

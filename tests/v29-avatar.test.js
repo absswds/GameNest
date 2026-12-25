@@ -12,6 +12,7 @@ const SRC = fs.readFileSync(path.join(ROOT, 'public/js/ui/avatar.js'), 'utf8');
 
 function load(extra) {
   const window = Object.assign({}, extra);
+  vm.runInNewContext(require('./util-source'), { window, console });
   vm.runInNewContext(SRC, { window, console });
   return window.AvatarUI;
 }

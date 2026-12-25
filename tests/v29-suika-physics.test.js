@@ -42,6 +42,7 @@ function page() {
   vm.createContext(sb);
   vm.runInContext('var self = this;' + read('public/vendor/matter.min.js'), sb); // same realm, or Matter treats our option objects as foreign
   win.Matter = sb.Matter;
+  vm.runInContext(require('./util-source'), sb);
   vm.runInContext(read('public/js/renderers/suikabattle.js'), sb);
   const r = win.gameRenderers.get('suikabattle');
   const M = win.Matter, realUpdate = M.Engine.update;
@@ -118,5 +119,47 @@ test('suikabattle: a state that arrives before the physics library still sets th
     p.win.Matter = p.M;
     p.head.children.find((c) => c.tag === 'script').onload();
     assert.match(p.infoBar().innerHTML, /sk_next_label/);
+  } finally { p.restore(); }
+});
+
+test('suikabattle: twins that lie side by side merge, and nothing is pressed through a wall', () => {
+  const run = (fruits, ms) => {
+    const p = page();
+    try {
+      p.store['suikabattle.snapshot.local.0'] = JSON.stringify({ version: 1, playerIndex: 0, fruits });
+      p.start();
+      p.run(ms, 60);
+      return p.engine.world.bodies.filter((b) => b.label === 'fruit').map((b) => ({ x: b.position.x, r: Math.round(b.circleRadius) }));
+    } finally { p.restore(); }
+  };
+  // Resting on the floor, 0.4 closer than two circles: the polygons Matter uses do not meet
+  const flat = run([{ type: 6, x: 80, y: 420, angle: 0 }, { type: 6, x: 199.6, y: 420, angle: 0 }], 50);
+  assert.equal(flat.map((f) => f.r).join(), '68');
+  for (const vx of [-70, 70]) {
+    const [cherry] = run([{ type: 0, x: 160, y: 300, vx, vy: 0, angle: 0 }], 1500);
+    assert.ok(cherry.x > 0 && cherry.x < 320, 'a cherry left the box, x = ' + cherry.x);
+  }
+});
+
+test('suikabattle: a new game starts with an empty box, a reconnect gets its box back', () => {
+  const p = page();
+  const fruitsIn = () => p.engine.world.bodies.filter((b) => b.label === 'fruit').length;
+  const show = (gameId) => { p.r.render({ ...p.state, gameId }, p.box, 0, null); p.run(100, 60); return fruitsIn(); };
+  try {
+    p.r.init(p.box);
+    assert.equal(show('one'), 0);
+    p.box.children[0].main.children.find((c) => c.tag === 'canvas').on.click({ clientX: 160 });
+    p.run(200, 60);
+    assert.equal(fruitsIn(), 1);
+    assert.ok(Object.keys(p.store).length, 'the box is saved');
+
+    p.r.init(p.box); // same game after a reload
+    assert.equal(show('one'), 1);
+    assert.equal(show('two'), 0, 'back to the room and started again: same renderer, new game');
+
+    p.box.children[0].main.children.find((c) => c.tag === 'canvas').on.click({ clientX: 160 });
+    p.run(200, 60);
+    p.r.init(p.box); // play again: only the host used to throw the saved box away
+    assert.equal(show('three'), 0);
   } finally { p.restore(); }
 });

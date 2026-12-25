@@ -7,6 +7,7 @@ const targets = [
   'server.js',
   'android/main.js',
   'startup-port.js',
+  'lan-peers.js',
   'games',
   'bots',
   'public/js',

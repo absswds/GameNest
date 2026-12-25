@@ -126,6 +126,7 @@ function setup({ coarsePointer = false } = {}) {
   };
   win.window = win;
   vm.runInNewContext(autoTypeSource, win, { filename: 'auto-type.js' });
+  vm.runInNewContext(require('./util-source'), win);
   vm.runInNewContext(rendererSource, win, { filename: 'drawguess.js' });
   const renderer = win.gameRenderers.get('drawguess');
   const container = doc.createElement('div');
@@ -371,4 +372,65 @@ test('drawguess stage: a tap draws a dot', () => {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].stroke.pts.length, 2);
   assert.equal(dg.handleMove(sent[0], st, 0), null, 'server accepts it');
+});
+
+// The host can restart in the middle of round 1. The page keeps its renderer then: only a finished game re-creates it.
+function restarted(mode, wordChoices) {
+  const st = dg.createState();
+  st._options = { mode, wordChoices };
+  dg.initGame(st, 3);
+  st.stepStartTime += 5000; // later than the game before
+  return st;
+}
+
+test('drawguess whisper: after a restart the first drawer can draw again, on an empty canvas', () => {
+  const first = restarted('whisper', 1);
+  first.stepStartTime -= 5000;
+  const ui = setup();
+  ui.render(viewFor(first, 0));
+  ui.pointer('mousedown', 10, 10); ui.pointer('mousemove', 60, 60); ui.pointer('mouseup', 60, 60);
+
+  // Restarted while still drawing: the new word shows, the old lines are gone
+  const second = restarted('whisper', 1);
+  second.word = 'zebra';
+  ui.render(viewFor(second, 0));
+  assert.match(ui.container.textContent, /zebra/);
+  const submit = () => ui.container.querySelectorAll('button').filter((b) => b.textContent === 'dg_submit_drawing')[0];
+  ui.pointer('mousedown', 10, 10); ui.pointer('mousemove', 60, 60); ui.pointer('mouseup', 60, 60);
+  submit().onclick();
+  assert.equal(ui.moves.length, 1);
+  assert.equal(ui.moves[0].content.length, 1);
+
+  // Restarted after handing it in: not stuck on "submitted"
+  const third = restarted('whisper', 1);
+  third.stepStartTime += 5000;
+  ui.render(viewFor(third, 0));
+  assert.ok(submit(), 'the drawing screen is back');
+});
+
+test('drawguess stage: a restart in round 1 gives the drawer an empty canvas', () => {
+  const first = restarted('stage', 1);
+  first.stepStartTime -= 5000;
+  const ui = setup();
+  ui.render(viewFor(first, 0));
+  ui.pointer('mousedown', 10, 10); ui.pointer('mousemove', 60, 60); ui.pointer('mouseup', 60, 60);
+  const ctx = ui.canvas().ctx, before = ctx.strokes;
+  ui.render(viewFor(restarted('stage', 1), 0));
+  assert.equal(ctx.strokes, before, 'no old line is painted again');
+  assert.equal(ui.container.querySelectorAll('canvas').length, 1);
+  const undo = ui.container.querySelectorAll('button').filter((b) => b.textContent === 'dg_undo')[0], sent = ui.moves.length;
+  undo.onclick();
+  assert.equal(ui.moves.length, sent, 'nothing left to undo');
+});
+
+test('drawguess: every answer in the word banks fits in the guess box', () => {
+  const { BANKS, entry } = require('../games/lib/word-langs');
+  const library = require('../games/drawguess-words');
+  const words = Object.values(library).flatMap((c) => [...c.words, ...(c.wordsEn || [])])
+    .concat(Object.values(BANKS).flatMap((b) => Object.values(b.drawguess).flat().map((t) => entry(t).word)));
+  const longest = Math.max(...words.map((w) => w.length));
+  const st = newGame();
+  const ui = setup();
+  ui.render(viewFor(st, 1));
+  assert.ok(ui.container.querySelector('input').maxLength >= longest, longest + ' characters');
 });

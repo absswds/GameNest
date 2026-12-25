@@ -24,7 +24,17 @@
     var stage = box && box.closest('#gameStage.stage-side');
     var sideways = window.innerHeight < 540 && window.innerWidth > window.innerHeight;
     var floor = sideways || (stage && getComputedStyle(stage).display === 'grid') ? 0 : 120;
-    var h = window.innerHeight - Math.max(floor, Math.min(top, 320)) - 24;
+    // Desktop: the stage card and the page keep more than 24px under the board. Reserve what is
+    // really there, or the page scrolls.
+    var reserve = 24;
+    var card = window.innerWidth >= 1024 && !sideways && box && box.closest && box.closest('#gameStage');
+    if (card) {
+      var st = getComputedStyle(card);
+      reserve = (parseFloat(st.paddingBottom) || 0) + (parseFloat(st.borderBottomWidth) || 0) +
+        (parseFloat(getComputedStyle(document.body).paddingBottom) || 0);
+      reserve = Math.max(24, Math.ceil(reserve));
+    }
+    var h = window.innerHeight - Math.max(floor, Math.min(top, 320)) - reserve;
     return { w: w, h: h };
   };
 

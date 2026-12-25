@@ -6,7 +6,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const WebSocket = require('ws');
 
-const PORT = 3297;
+const PORT = 3289;
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 let srv;
 const socks = new Set();
@@ -178,4 +178,18 @@ test('chess gives a minute, an AI client three times as long, and it never becom
   all[0].ws.terminate();
   await delay(900);
   assert.equal(all[1].saw('seat_waiting').length, 0);
+});
+
+test('Code Contact knows at once which seats are bots, when one takes over and when the person is back', async () => {
+  const all = await table('codewords', 4), host = all[0];
+  all.forEach((c, i) => c.send('game_move', { type: 'role', chief: i < 2 }));
+  await host.until(() => host.state.phase === 'clue');
+  assert.equal(host.state.botClues, undefined);
+  // The view that comes with the news, not the one after the next move
+  const viewAfter = (type) => host.until(() => { const at = host.msgs.findIndex((m) => m.type === type); return at >= 0 && host.msgs.slice(at).find((m) => m.type === 'game_state'); });
+  all[2].send('leave_room');
+  assert.ok((await viewAfter('seat_taken_over')).state.botClues, 'a team of bots: the contact gets the clues they understand');
+  const back = await connect();
+  back.send('join_room', { roomId: host.roomId, resumeToken: all[2].token });
+  assert.equal((await viewAfter('seat_returned')).state.botClues, undefined, 'a person guesses again');
 });

@@ -16,7 +16,7 @@ const SIZES = [['phone', 390, 844, true], ['sideways', 812, 375, true], ['tablet
   const problems = [];
   for (const theme of ['light', 'dark']) {
     for (const [tag, width, height, touch] of SIZES) {
-      const ctx = await b.newContext({ viewport: { width, height }, hasTouch: touch, colorScheme: theme });
+      const ctx = await b.newContext({ locale: 'zh-CN', viewport: { width, height }, hasTouch: touch, colorScheme: theme });
       const page = await ctx.newPage();
       const errs = [];
       page.on('pageerror', (e) => errs.push(e.message));
@@ -54,7 +54,7 @@ const SIZES = [['phone', 390, 844, true], ['sideways', 812, 375, true], ['tablet
     }
   }
   // reduced motion: switching theme and category must not animate
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const ctx = await b.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   await page.goto(base + '/');
   await page.waitForTimeout(500);

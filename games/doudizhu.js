@@ -26,13 +26,6 @@ function createDeck() {
   return deck;
 }
 
-function shuffle(arr) {
-  for (var i = arr.length - 1; i > 0; i--) {
-    var j = Math.floor(Math.random() * (i + 1));
-    var tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
-  }
-}
-
 function sortHand(hand) {
   hand.sort(function(a, b) { return rankVal(a.rank) - rankVal(b.rank); });
 }
@@ -97,6 +90,7 @@ exports.createState = function() {
     currentTurnDeadline: null,
     // multi-round
     cumulativeScore: [0, 0, 0],
+    scores: null, // points won or lost in the round that just ended
     roundHistory: [],
     continueVoting: null,
     totalRounds: 1,
@@ -174,6 +168,7 @@ function resetRoundState(state) {
 function calculatePerRoundScores(state) {
   var base = 100;
   var multiplier = state.gameMultiplier || 1;
+  var before = state.cumulativeScore.slice();
   if (state.roundWinner === -2) {
     // Landlord wins
     state.cumulativeScore[state.landlord] += 2 * base * multiplier;
@@ -187,6 +182,7 @@ function calculatePerRoundScores(state) {
       if (g !== state.landlord) state.cumulativeScore[g] += base * multiplier;
     }
   }
+  state.scores = state.cumulativeScore.map(function(v, i) { return v - before[i]; }); // this round only
   state.roundHistory.push({ winner: state.roundWinner, multiplier: multiplier, landlord: state.landlord, scores: state.cumulativeScore.slice() });
 }
 
@@ -586,6 +582,7 @@ exports.getCurrentActor = function(state) {
 };
 
 // Hide other players' cards (and draw piles) from each client.
+const shuffle = require('./lib/shuffle');
 const { maskView } = require('./lib/hidden');
 exports.playerView = function (state, playerIndex) {
   var opts = { piles: state.phase === 'bidding' ? ['bottomCards'] : [] };

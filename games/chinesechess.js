@@ -1,5 +1,8 @@
 // games/chinesechess.js — 中国象棋 (2 players)
 // 9×10 board, 7 piece types, check/checkmate detection
+// Optional room option `xqJieqi`: 揭棋 (flip chess)
+
+const shuffle = require('./lib/shuffle');
 
 const ROWS = 10, COLS = 9;
 
@@ -8,6 +11,36 @@ const RED = 0, BLACK = 1;
 
 exports.name = 'chinesechess';
 exports.maxPlayers = 2;
+exports.match = true; // best of 1/3/5, seats swap between games (games/lib/match.js)
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
+
+function isJieqi(state) {
+  return !!(state && (state.jieqi || (state._options && (state._options.xqJieqi === true || state._options.xqJieqi === 'true'))));
+}
+exports.isJieqi = isJieqi;
+
+const JIEQI_SLOTS = [
+  [0, 0, 'R'], [0, 1, 'H'], [0, 2, 'E'], [0, 3, 'A'], [0, 5, 'A'], [0, 6, 'E'], [0, 7, 'H'], [0, 8, 'R'],
+  [2, 1, 'C'], [2, 7, 'C'],
+  [3, 0, 'P'], [3, 2, 'P'], [3, 4, 'P'], [3, 6, 'P'], [3, 8, 'P'],
+];
+const JIEQI_POOL = ['R', 'R', 'H', 'H', 'E', 'E', 'A', 'A', 'C', 'C', 'P', 'P', 'P', 'P', 'P'];
+
+function createJieqiBoard() {
+  const board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  // Generals start face up in place
+  board[0][4] = { type: 'K', side: BLACK };
+  board[9][4] = { type: 'K', side: RED };
+
+  const blackPool = shuffle(JIEQI_POOL.slice());
+  const redPool = shuffle(JIEQI_POOL.slice());
+  for (let i = 0; i < JIEQI_SLOTS.length; i++) {
+    const [br, bc, moveType] = JIEQI_SLOTS[i];
+    board[br][bc] = { type: blackPool[i], side: BLACK, hidden: true, moveType };
+    board[9 - br][bc] = { type: redPool[i], side: RED, hidden: true, moveType };
+  }
+  return board;
+}
 
 // Initial board layout
 // Convention: row 0 = black's back rank (top), row 9 = red's back rank (bottom)
@@ -46,9 +79,26 @@ exports.createState = () => ({
   _quiet: 0,            // plies since the last capture (120 = draw)
 });
 
+exports.initGame = (state) => {
+  if (isJieqi(state)) {
+    state.board = createJieqiBoard();
+    state.jieqi = true;
+    state.moveHistory = [];
+    state._seen = {};
+    state._plies = null;
+    state._quiet = 0;
+    state.winner = null;
+    state.currentPlayer = RED;
+  }
+};
+
 const QUIET_LIMIT = 120;
-function positionKey(board, turn) {
-  return board.map(r => r.map(c => (c ? c.type + c.side : '0')).join('')).join('|') + turn;
+function positionKey(board, turn, jieqi) {
+  return board.map(r => r.map(c => {
+    if (!c) return '0';
+    if (c.hidden) return '?' + c.moveType + c.side;
+    return c.type + c.side;
+  }).join('')).join('|') + (jieqi ? 'J' : '') + turn;
 }
 exports.positionKey = positionKey;
 
@@ -60,17 +110,19 @@ function inBounds(r, c) { return Number.isInteger(r) && Number.isInteger(c) && r
 function findKing(board, side) {
   for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < COLS; c++)
-      if (board[r][c] && board[r][c].type === 'K' && board[r][c].side === side)
+      if (board[r][c] && !board[r][c].hidden && board[r][c].type === 'K' && board[r][c].side === side)
         return { row: r, col: c };
   return null;
 }
 
 // Generate pseudo-legal moves for a piece at (r,c)
 // Does NOT filter moves that leave own king in check — filtered later
-function getPieceMoves(board, r, c) {
+function getPieceMoves(board, r, c, jieqi) {
   const piece = board[r][c];
   if (!piece) return [];
-  const { type, side } = piece;
+  const side = piece.side;
+  const type = (piece.hidden && piece.moveType) ? piece.moveType : piece.type;
+  const freeAE = !!(jieqi && !piece.hidden);
   const moves = [];
   const enemy = side === RED ? BLACK : RED;
 
@@ -95,20 +147,26 @@ function getPieceMoves(board, r, c) {
       }
       break;
     }
-    case 'A': { // Advisor: diagonal one step in palace
-      const palace = side === RED
-        ? { rMin: 7, rMax: 9, cMin: 3, cMax: 5 }
-        : { rMin: 0, rMax: 2, cMin: 3, cMax: 5 };
+    case 'A': { // Advisor: diagonal one step in palace (anywhere on board when revealed in Jieqi)
       const dirs = [[1,1],[1,-1],[-1,1],[-1,-1]];
-      for (const [dr, dc] of dirs) {
-        const nr = r + dr, nc = c + dc;
-        if (nr >= palace.rMin && nr <= palace.rMax && nc >= palace.cMin && nc <= palace.cMax) {
-          addIfValid(nr, nc);
+      if (freeAE) {
+        for (const [dr, dc] of dirs) {
+          addIfValid(r + dr, c + dc);
+        }
+      } else {
+        const palace = side === RED
+          ? { rMin: 7, rMax: 9, cMin: 3, cMax: 5 }
+          : { rMin: 0, rMax: 2, cMin: 3, cMax: 5 };
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr, nc = c + dc;
+          if (nr >= palace.rMin && nr <= palace.rMax && nc >= palace.cMin && nc <= palace.cMax) {
+            addIfValid(nr, nc);
+          }
         }
       }
       break;
     }
-    case 'E': { // Elephant: diagonal 2 steps, blocked by eye piece, cannot cross river
+    case 'E': { // Elephant: diagonal 2 steps, blocked by eye piece, cannot cross river (unless revealed in Jieqi)
       const homeRows = side === RED ? [5,6,7,8,9] : [0,1,2,3,4];
       const dirs = [[2,2],[2,-2],[-2,2],[-2,-2]];
       const eyes = [[1,1],[1,-1],[-1,1],[-1,-1]];
@@ -117,7 +175,7 @@ function getPieceMoves(board, r, c) {
         const [er, ec] = eyes[i];
         const nr = r + dr, nc = c + dc;
         const eyeR = r + er, eyeC = c + ec;
-        if (inBounds(nr, nc) && homeRows.includes(nr)) {
+        if (inBounds(nr, nc) && (freeAE || homeRows.includes(nr))) {
           if (!board[eyeR][eyeC]) { // eye not blocked
             addIfValid(nr, nc);
           }
@@ -199,7 +257,7 @@ function getPieceMoves(board, r, c) {
 }
 
 // Check if a side's king is in check
-function isInCheck(board, side) {
+function isInCheck(board, side, jieqi) {
   const king = findKing(board, side);
   if (!king) return true; // king captured = in check
   const enemy = side === RED ? BLACK : RED;
@@ -208,7 +266,7 @@ function isInCheck(board, side) {
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       if (board[r][c] && board[r][c].side === enemy) {
-        const moves = getPieceMoves(board, r, c);
+        const moves = getPieceMoves(board, r, c, jieqi);
         for (const m of moves) {
           if (m.toRow === king.row && m.toCol === king.col) return true;
         }
@@ -249,15 +307,15 @@ function undoMove(board, move, captured) {
 }
 
 // Get all legal moves for a side (filtered for check + facing king rule)
-function getLegalMoves(board, side) {
+function getLegalMoves(board, side, jieqi) {
   const allMoves = [];
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       if (board[r][c] && board[r][c].side === side) {
-        const pieceMoves = getPieceMoves(board, r, c);
+        const pieceMoves = getPieceMoves(board, r, c, jieqi);
         for (const move of pieceMoves) {
           const captured = makeMove(board, move);
-          if (!isInCheck(board, side) && !kingsAreFacing(board)) {
+          if (!isInCheck(board, side, jieqi) && !kingsAreFacing(board)) {
             allMoves.push(move);
           }
           undoMove(board, move, captured);
@@ -269,13 +327,13 @@ function getLegalMoves(board, side) {
 }
 
 // Legal moves of the single piece at (r,c): same filter as getLegalMoves, one piece only.
-function getLegalMovesFrom(board, r, c) {
+function getLegalMovesFrom(board, r, c, jieqi) {
   const piece = board[r][c];
   if (!piece) return [];
   const result = [];
-  for (const move of getPieceMoves(board, r, c)) {
+  for (const move of getPieceMoves(board, r, c, jieqi)) {
     const captured = makeMove(board, move);
-    if (!isInCheck(board, piece.side) && !kingsAreFacing(board)) result.push(move);
+    if (!isInCheck(board, piece.side, jieqi) && !kingsAreFacing(board)) result.push(move);
     undoMove(board, move, captured);
   }
   return result;
@@ -327,8 +385,10 @@ exports.handleMove = (data, state, playerIndex) => {
   const target = state.board[tr][tc];
   if (target && target.side === playerIndex) return 'xq_cannot_take_own';
 
+  const jieqi = isJieqi(state);
+
   // Validate move against legal moves
-  const legalMoves = getLegalMovesFrom(state.board, fr, fc);
+  const legalMoves = getLegalMovesFrom(state.board, fr, fc, jieqi);
   const found = legalMoves.find(m =>
     m.fromRow === fr && m.fromCol === fc && m.toRow === tr && m.toCol === tc
   );
@@ -337,28 +397,43 @@ exports.handleMove = (data, state, playerIndex) => {
   // The opening position counts as the first occurrence (otherwise returning to it needs 4 visits).
   if (!state._plies) {
     state._seen = state._seen || {};
-    const k0 = positionKey(state.board, playerIndex);
+    const k0 = positionKey(state.board, playerIndex, jieqi);
     state._seen[k0] = (state._seen[k0] || 0) + 1;
     state._plies = [{ key: k0, mover: null, check: false }];
   }
 
   // Execute
+  const wasHidden = !!piece.hidden;
+  const oldMoveType = piece.moveType;
   const captured = makeMove(state.board, found);
-  state.moveHistory.push({ ...found, piece: { ...piece }, captured: captured ? { ...captured } : null });
+  if (jieqi && wasHidden) {
+    delete piece.hidden;
+    delete piece.moveType;
+    piece.revealed = true;
+  }
+  const histPiece = wasHidden
+    ? { type: piece.type, side: piece.side, wasHidden: true, moveType: oldMoveType }
+    : { type: piece.type, side: piece.side };
+  const histCap = captured
+    ? (captured.hidden
+        ? { type: captured.type, side: captured.side, hidden: true, moveType: captured.moveType }
+        : { type: captured.type, side: captured.side })
+    : null;
+  state.moveHistory.push({ ...found, piece: histPiece, captured: histCap });
 
   // Switch turn
   const enemy = playerIndex === RED ? BLACK : RED;
   state.currentPlayer = enemy;
 
   // Draw rules: the same position three times, or 60 moves each without a capture
-  const key = positionKey(state.board, enemy);
+  const key = positionKey(state.board, enemy, jieqi);
   state._seen = state._seen || {};
   state._seen[key] = (state._seen[key] || 0) + 1;
   state._quiet = captured ? 0 : (state._quiet || 0) + 1;
 
   // Check if enemy has no legal moves → checkmate or stalemate
-  const enemyMoves = getLegalMoves(state.board, enemy);
-  const gaveCheck = isInCheck(state.board, enemy);
+  const enemyMoves = getLegalMoves(state.board, enemy, jieqi);
+  const gaveCheck = isInCheck(state.board, enemy, jieqi);
   state.moveHistory[state.moveHistory.length - 1].check = gaveCheck;
   state._plies.push({ key, mover: playerIndex, check: gaveCheck });
   if (enemyMoves.length === 0) {
@@ -373,18 +448,97 @@ exports.handleMove = (data, state, playerIndex) => {
   return null;
 };
 
+function maskPieceForView(piece) {
+  if (!piece) return null;
+  if (piece.hidden) {
+    return { type: '?', side: piece.side, hidden: true, moveType: piece.moveType };
+  }
+  const out = { type: piece.type, side: piece.side };
+  if (piece.revealed) out.revealed = true;
+  return out;
+}
+
+function maskHistoryEntryForView(entry, playerIndex) {
+  if (!entry) return entry;
+  const out = { ...entry };
+  if (entry.piece) out.piece = { ...entry.piece };
+  if (entry.captured) {
+    if (entry.captured.hidden) {
+      const capturer = entry.piece ? entry.piece.side : -1;
+      if (playerIndex === capturer) {
+        out.captured = {
+          type: entry.captured.type,
+          side: entry.captured.side,
+          wasHidden: true,
+          moveType: entry.captured.moveType,
+        };
+      } else {
+        out.captured = {
+          type: '?',
+          side: entry.captured.side,
+          hidden: true,
+          moveType: entry.captured.moveType,
+        };
+      }
+    } else {
+      out.captured = { ...entry.captured };
+    }
+  }
+  return out;
+}
+
 // Per-player view: include legal moves for the current player only
+// In Jieqi mode, strip identity of all face-down pieces (even from their owner),
+// and reveal captured face-down pieces only to the player who captured them.
 exports.playerView = function(state, playerIndex) {
+  if (!state) return null;
+  const jieqi = isJieqi(state);
+  const rawBoard = Array.isArray(state.board) ? state.board : [];
+  const rawHistory = Array.isArray(state.moveHistory) ? state.moveHistory : [];
+  const gameOver = state.winner !== null && state.winner !== undefined;
+
+  let viewBoard;
+  let viewHistory;
+  if (jieqi) {
+    if (gameOver) {
+      viewBoard = rawBoard.map(row => Array.isArray(row) ? row.map(c => {
+        if (!c) return null;
+        const out = { type: c.type, side: c.side };
+        if (c.hidden) out.wasHidden = true;
+        if (c.revealed) out.revealed = true;
+        return out;
+      }) : []);
+      viewHistory = rawHistory.map(entry => {
+        if (!entry) return entry;
+        const out = { ...entry };
+        if (entry.piece) out.piece = { ...entry.piece };
+        if (entry.captured) {
+          out.captured = entry.captured.hidden
+            ? { type: entry.captured.type, side: entry.captured.side, wasHidden: true, moveType: entry.captured.moveType }
+            : { ...entry.captured };
+        }
+        return out;
+      });
+    } else {
+      viewBoard = rawBoard.map(row => Array.isArray(row) ? row.map(maskPieceForView) : []);
+      viewHistory = rawHistory.map(entry => maskHistoryEntryForView(entry, playerIndex));
+    }
+  } else {
+    viewBoard = rawBoard;
+    viewHistory = rawHistory;
+  }
+
   var view = {
     currentPlayer: state.currentPlayer,
     winner: state.winner,
-    board: state.board,
-    moveHistory: state.moveHistory,
+    board: viewBoard,
+    moveHistory: viewHistory,
     _playerCount: state._playerCount,
   };
+  if (jieqi) view.jieqi = true;
   // Only include legal moves if it is this player's turn and game is not over
-  if (state.winner === null && state.currentPlayer === playerIndex) {
-    view.legalMoves = getLegalMoves(state.board, playerIndex);
+  if (state.winner === null && state.currentPlayer === playerIndex && rawBoard.length === ROWS) {
+    view.legalMoves = getLegalMoves(viewBoard, playerIndex, jieqi);
   } else {
     view.legalMoves = [];
   }

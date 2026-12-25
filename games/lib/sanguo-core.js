@@ -6,6 +6,7 @@
 // every pending effect is a frame on s.stack, and a frame that needs a
 // player's decision sets s.ask and waits. handleMove stores the answer on the
 // top frame and runs the stack again.
+const shuffle = require('./shuffle');
 
 const EQUIP = {
   zhuge: { slot: 'weapon', range: 1 }, qinggang: { slot: 'weapon', range: 2 }, cixiong: { slot: 'weapon', range: 2 },
@@ -45,15 +46,11 @@ const ROLES = {
   8: ['lord', 'loyal', 'loyal', 'rebel', 'rebel', 'rebel', 'rebel', 'spy'],
 };
 
-const SEC = { play: 40, respond: 15, wuxie: 10, discard: 25, pick: 15, confirm: 12, wugu: 15 };
+const SEC = { general: 25, play: 40, respond: 15, wuxie: 10, discard: 25, pick: 15, confirm: 12, wugu: 15 };
 
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
+// Lord skills work only for the lord: general -> skill
+const LORD_SKILL = { liubei: 'jijiang', caocao: 'hujia', sunquan: 'jiuyuan' };
+const HELP_FOR = { sha: 'jijiang', shan: 'hujia' };
 
 function buildDeck() {
   const cards = [];
@@ -74,7 +71,9 @@ function setup(s, n, generals) {
   const lordSeat = Math.floor(Math.random() * n);
   const seatRoles = [];
   for (let i = 0, k = 0; i < n; i++) seatRoles.push(i === lordSeat ? 'lord' : roles[k++]);
+  // The lord picks first, from the generals with a lord skill and two more; the rest are dealt from what is left.
   const pool = shuffle(generals.slice());
+  const options = pool.filter((g) => LORD_SKILL[g.id]).concat(pool.filter((g) => !LORD_SKILL[g.id]).slice(0, 2)).map((g) => g.id);
   Object.assign(s, {
     n,
     winner: null,
@@ -82,22 +81,16 @@ function setup(s, n, generals) {
     deck: shuffle(buildDeck()),
     discard: [],
     processing: [],
-    stack: [],
+    stack: [{ op: 'choose', p: lordSeat, options, pool }],
     ask: null,
     askSeq: 0,
     round: 1,
     current: lordSeat,
     lord: lordSeat,
     log: [],
-    players: seatRoles.map((role, i) => {
-      const g = pool[i % pool.length];
-      const maxHp = g.hp + (role === 'lord' ? 1 : 0);
-      return { role, general: g.id, gender: g.gender, kingdom: g.kingdom, hp: maxHp, maxHp, alive: true,
-        hand: [], equip: {}, judge: [], shaUsed: 0, skipPlay: false };
-    }),
+    players: seatRoles.map((role) => ({ role, general: null, gender: null, kingdom: null, hp: 0, maxHp: 0, alive: true,
+      hand: [], equip: {}, judge: [], shaUsed: 0, skipPlay: false })),
   });
-  for (let i = 0; i < n; i++) draw(s, i, 4);
-  s.stack.push({ op: 'turn', p: lordSeat });
   run(s);
 }
 
@@ -153,6 +146,23 @@ function aliveFrom(s, start) {
   return out;
 }
 const nextAlive = (s, p) => aliveFrom(s, p + 1)[0];
+
+// The lord's own lord skill, or null. Kin: living players of the lord's kingdom, in turn order.
+const lordSkill = (s, p) => (p === s.lord && LORD_SKILL[gen(s, p)]) || null;
+const kin = (s, p) => aliveFrom(s, p + 1).filter((i) => i !== p && s.players[i].kingdom === s.players[p].kingdom);
+const canCallSha = (s, p) => lordSkill(s, p) === 'jijiang' && !(s.players[p].used || {}).jijiang && kin(s, p).length > 0
+  && (s.players[p].shaUsed < 1 || noShaLimit(s, p));
+
+// jijiang / hujia under way in frame f: ask the kin one after another for a card.
+// Returns undefined while waiting, then true (s.lastNeedCards holds the card) or false.
+function askKin(s, f, lord, name) {
+  if (!f.kin) f.kin = kin(s, lord);
+  else if (s.lastNeed) { f.kin = null; return true; }
+  if (!f.kin.length) { f.kin = null; return false; }
+  // armorOk false: nobody's armour is flipped for them without being asked
+  s.stack.push({ op: 'need', to: f.kin.shift(), name, from: lord, reason: HELP_FOR[name], helps: lord, armorOk: false, count: 1 });
+  return undefined;
+}
 
 function distance(s, a, b) {
   if (a === b) return 0;
@@ -215,6 +225,20 @@ const pop = (s) => s.stack.pop();
 function answer(f) { const a = f.answer; f.answer = undefined; return a; }
 
 const OPS = {
+  choose(s, f) {
+    if (f.answer === undefined) return setAsk(s, { type: 'general', to: f.p, options: f.options }, SEC.general);
+    const id = answer(f).general;
+    pop(s);
+    const rest = f.pool.filter((g) => g.id !== id);
+    for (const p of aliveFrom(s, f.p)) {
+      const g = p === f.p ? f.pool.find((x) => x.id === id) : rest.pop();
+      const maxHp = g.hp + (p === f.p ? 1 : 0);
+      Object.assign(s.players[p], { general: g.id, gender: g.gender, kingdom: g.kingdom, hp: maxHp, maxHp });
+      draw(s, p, 4);
+    }
+    s.stack.push({ op: 'turn', p: f.p });
+  },
+
   turn(s, f) {
     const p = f.p, P = s.players[p];
     if (!P.alive && f.step !== 'next') f.step = 'end';
@@ -447,6 +471,12 @@ const OPS = {
   // Ask `to` for `count` cards named `name` (shan or sha). Sets s.lastNeed.
   need(s, f) {
     if (f.got === undefined) f.got = 0;
+    if (f.calling) {
+      const got = askKin(s, f, f.to, f.name);
+      if (got === undefined) return;
+      f.calling = false;
+      if (got) f.got++;
+    }
     while (f.got < (f.count || 1)) {
       // bagua may be tried once for each shan still needed
       if (f.answer === undefined && f.name === 'shan' && f.armorOk !== false && armor(s, f.to) === 'bagua' && f.baguaAt !== f.got) {
@@ -456,20 +486,39 @@ const OPS = {
       }
       const P = s.players[f.to];
       const canAnswer = canPlay(s, f.to, f.name) || (f.name === 'sha' && weapon(s, f.to) === 'zhangba' && P.hand.length >= 2);
-      if (!canAnswer && f.answer === undefined) { s.lastNeed = false; s.lastNeedCards = null; return pop(s); }
+      // hujia / jijiang: the lord may ask the kin first, once for each card
+      const help = f.helpedAt !== f.got && lordSkill(s, f.to) === HELP_FOR[f.name] && kin(s, f.to).length ? HELP_FOR[f.name] : null;
+      if (!canAnswer && !help && f.answer === undefined) { s.lastNeed = false; s.lastNeedCards = null; return pop(s); }
       if (f.answer === undefined) {
-        return setAsk(s, { type: 'respond', need: f.name, to: f.to, from: f.from, reason: f.reason || null }, SEC.respond);
+        return setAsk(s, { type: 'respond', need: f.name, to: f.to, from: f.from, reason: f.reason || null, help }, SEC.respond);
       }
       const a = answer(f);
+      if (a.help) {
+        f.helpedAt = f.got;
+        f.calling = true;
+        log(s, { t: 'skill', p: f.to, skill: help });
+        return;
+      }
       if (!a.cards) { s.lastNeed = false; s.lastNeedCards = null; return pop(s); }
       toDiscard(s, a.cards);
       s.lastNeedCards = a.cards;
-      log(s, { t: 'respond', p: f.to, name: f.name, cards: a.cards });
+      log(s, Object.assign({ t: 'respond', p: f.to, name: f.name, cards: a.cards }, f.helps === undefined ? {} : { helps: f.helps }));
       if (f.name === 'sha' && f.to === s.current) s.players[f.to].shaPlayed = true;
       f.got++;
     }
     s.lastNeed = true;
     pop(s);
+  },
+
+  // jijiang in the play phase: a kinsman's sha counts as used by the lord
+  jijiang(s, f) {
+    const got = askKin(s, f, f.from, 'sha');
+    if (got === undefined) return;
+    pop(s);
+    const P = s.players[f.from];
+    if (!got) { P.used.jijiang = true; return; } // nobody helped: not again this turn
+    P.shaUsed++;
+    s.stack.push({ op: 'sha', from: f.from, to: f.to, card: s.lastNeedCards });
   },
 
   damage(s, f) {
@@ -537,6 +586,10 @@ const OPS = {
           toDiscard(s, a.cards);
           P.hp += 1;
           log(s, { t: 'save', p: q, who: f.who });
+          if (q !== f.who && lordSkill(s, f.who) === 'jiuyuan' && s.players[q].kingdom === P.kingdom) {
+            P.hp = Math.min(P.maxHp, P.hp + 1);
+            log(s, { t: 'skill', p: f.who, skill: 'jiuyuan' });
+          }
           continue;
         }
       }
@@ -744,6 +797,17 @@ function useSkill(s, p, data) {
   const P = s.players[p];
   const used = P.used || (P.used = {});
   const ids = Array.isArray(data.cardIds) ? data.cardIds : [];
+  if (data.skill === 'jijiang') {
+    const t = Array.isArray(data.targets) ? data.targets[0] : undefined;
+    if (lordSkill(s, p) !== 'jijiang' || !kin(s, p).length) return 'sg_bad_skill';
+    if (used.jijiang) return 'sg_skill_used';
+    if (!canCallSha(s, p)) return 'sg_sha_limit';
+    if (!Number.isInteger(t) || data.targets.length !== 1 || !s.players[t] || !s.players[t].alive || t === p) return 'sg_bad_target';
+    if (!inRange(s, p, t)) return 'sg_out_of_range';
+    log(s, { t: 'skill', p, skill: 'jijiang', target: t });
+    s.pendingSkillFrame = { op: 'jijiang', from: p, to: t };
+    return null;
+  }
   if (!ids.length || !handCards(s, p, ids)) return 'sg_bad_card';
   const alive = (t) => Number.isInteger(t) && t >= 0 && t < s.n && s.players[t].alive;
   const g = gen(s, p);
@@ -771,7 +835,8 @@ function useSkill(s, p, data) {
     if (ids.length !== 1 || !alive(a) || !alive(b) || a === b || s.players[a].gender !== 'm' || s.players[b].gender !== 'm') return 'sg_bad_target';
     used.lijian = true;
     toDiscard(s, takeFromHand(s, p, ids[0]));
-    s.pendingSkillFrame = { op: 'trick', name: 'juedou', from: a, to: b };
+    // This duel cannot be nullified: start past the wuxie window
+    s.pendingSkillFrame = { op: 'trick', name: 'juedou', step: 'juedou', from: a, to: b };
   } else return 'sg_bad_skill';
   log(s, { t: 'skill', p, skill: data.skill, target: target === undefined ? null : target });
   return null;
@@ -784,7 +849,10 @@ function handleMove(data, s, p) {
   const f = s.stack[s.stack.length - 1];
   const P = s.players[p];
 
-  if (ask.type === 'play') {
+  if (ask.type === 'general') {
+    if (ask.options.indexOf(data.general) < 0) return 'sg_not_now';
+    f.answer = { general: data.general };
+  } else if (ask.type === 'play') {
     if (data.type === 'end' || data.pass) { f.answer = { end: true }; s.ask = null; run(s); return null; }
     if (data.type === 'skill') {
       const err = useSkill(s, p, data);
@@ -803,7 +871,10 @@ function handleMove(data, s, p) {
     f.answer = { frame: plan.frame };
   } else if (ask.type === 'respond') {
     if (data.type === 'pass' || data.pass) f.answer = {};
-    else {
+    else if (data.type === 'skill') {
+      if (!ask.help || data.skill !== ask.help) return 'sg_bad_skill';
+      f.answer = { help: true };
+    } else {
       const ids = Array.isArray(data.cardIds) ? data.cardIds : [data.cardId];
       const cards = handCards(s, p, ids);
       if (!cards) return 'sg_bad_card';
@@ -844,7 +915,8 @@ function onTimeout(s) {
   if (!ask || s.winner !== null) return;
   const f = s.stack[s.stack.length - 1];
   const P = s.players[ask.to];
-  if (ask.type === 'play') f.answer = { end: true };
+  if (ask.type === 'general') f.answer = { general: ask.options[0] };
+  else if (ask.type === 'play') f.answer = { end: true };
   else if (ask.type === 'respond') f.answer = {};
   else if (ask.type === 'discard') f.answer = { cardIds: ask.optional ? null : P.hand.slice(-ask.count).map((c) => c.id) };
   else if (ask.type === 'pick') {
@@ -859,5 +931,5 @@ function onTimeout(s) {
 module.exports = {
   EQUIP, TRICKS, DELAYED, HARMFUL, ROLES, SEC,
   buildDeck, cardType, isRed, isBlack, setup, run, handleMove, onTimeout, planUse, asCard, canPlay,
-  distance, attackRange, inRange, aliveFrom, weapon, armor, hasCard, checkWin,
+  distance, attackRange, inRange, aliveFrom, weapon, armor, hasCard, checkWin, LORD_SKILL, canCallSha,
 };

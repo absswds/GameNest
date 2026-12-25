@@ -7,6 +7,8 @@ const files = 'abcdefgh';
 
 exports.name = 'chess';
 exports.maxPlayers = 2;
+exports.match = true; // best of 1/3/5, seats swap between games (games/lib/match.js)
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 
 exports.createState = () => ({
   currentPlayer: 0,

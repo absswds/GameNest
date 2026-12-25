@@ -9,18 +9,18 @@ const { pickFor, getDifficulty } = require('./lib/difficulty');
 const physics = golf.physics;
 const PHYS = physics.PHYS;
 
-// Provisional — run `node scripts/bot-tier-eval.js minigolf --calibrate --dup` to tune.
+// bot-tier-eval --dup (2026-12-22): hard vs normal 69%, normal vs easy 90%, hard vs easy 99% (n=40), with AIM_NOISE below
 // Scores are in world units of path distance (a hole-out is worth HOLED_BONUS).
 const PICK = {
-  temp: { easy: 140, normal: 35 },
-  maxLoss: { easy: 700, normal: 160 },
+  temp: { easy: 80, normal: 20 },
+  maxLoss: { easy: 320, normal: 80 },
 };
 
 // Even the bot cannot strike perfectly: the chosen stroke is shaken by up to this much
 // (angle in radians, power as a fraction of itself), roughly like a steady human hand.
 const AIM_NOISE = {
-  easy: { angle: 0.2, power: 0.35 },
-  normal: { angle: 0.1, power: 0.2 },
+  easy: { angle: 0.12, power: 0.24 },
+  normal: { angle: 0.065, power: 0.14 },
   hard: { angle: 0.045, power: 0.1 },
 };
 
@@ -30,6 +30,7 @@ const GH = Math.ceil(PHYS.H / CELL);
 const HOLED_BONUS = 2000;
 const WATER_PENALTY = 450;
 const SAND_PENALTY = 60;
+const GIFT_PENALTY = 200; // knocking a rival into the cup
 
 const fieldCache = new Map();
 
@@ -141,11 +142,13 @@ function pathDist(field, course, x, y) {
   return best;
 }
 
-function scoreShot(course, field, ball, angle, power, mIdx) {
-  const sim = physics.simulate(course, ball.x, ball.y, angle, power, mIdx, { recordFrames: false });
-  if (sim.result === 'holed') return HOLED_BONUS;
-  if (sim.result === 'water' || sim.result === 'out') return -pathDist(field, course, ball.x, ball.y) - WATER_PENALTY;
-  let s = -pathDist(field, course, sim.x, sim.y);
+// others: the balls of the other players that can be hit
+function scoreShot(course, field, ball, angle, power, mIdx, others) {
+  const sim = physics.simulate(course, ball.x, ball.y, angle, power, mIdx, { recordFrames: false, others });
+  const gift = sim.others.filter((o) => o.result === 'holed').length * GIFT_PENALTY;
+  if (sim.result === 'holed') return HOLED_BONUS - gift;
+  if (sim.result === 'water' || sim.result === 'out') return -pathDist(field, course, ball.x, ball.y) - WATER_PENALTY - gift;
+  let s = -pathDist(field, course, sim.x, sim.y) - gift;
   if (physics.anyZone(course.sand, sim.x, sim.y)) s -= SAND_PENALTY;
   return s;
 }
@@ -159,6 +162,7 @@ function chooseShot(state, idx, opts) {
   const course = state.course[state.holeIndex];
   const ball = state.balls[idx];
   const mIdx = physics.moverIndex(course, state.holeShots);
+  const others = golf.othersInPlay(state, idx).map((i) => state.balls[i]);
   const field = distanceField(course);
   const cands = [];
   const ANG = 120;
@@ -166,7 +170,7 @@ function chooseShot(state, idx, opts) {
   const base = Math.atan2(course.cup.y - ball.y, course.cup.x - ball.x);
   for (let a = 0; a < ANG; a++) {
     const angle = base + (a / ANG) * Math.PI * 2;
-    for (const power of POWERS) cands.push({ angle, power, score: scoreShot(course, field, ball, angle, power, mIdx) });
+    for (const power of POWERS) cands.push({ angle, power, score: scoreShot(course, field, ball, angle, power, mIdx, others) });
   }
   // Refine around the best few coarse strokes
   const top = cands.slice().sort((p, q) => q.score - p.score).slice(0, 6);
@@ -177,7 +181,7 @@ function chooseShot(state, idx, opts) {
         if (!da && !dp) continue;
         const angle = t.angle + (da * step) / 5;
         const power = Math.max(PHYS.MIN_POWER, Math.min(1, t.power + dp * 0.02));
-        cands.push({ angle, power, score: scoreShot(course, field, ball, angle, power, mIdx) });
+        cands.push({ angle, power, score: scoreShot(course, field, ball, angle, power, mIdx, others) });
       }
     }
   }
@@ -191,7 +195,7 @@ function chooseShot(state, idx, opts) {
     pool = cands.slice().sort((p, q) => q.score - p.score).slice(0, 40).map((c) => {
       let sum = c.score;
       for (const [fa, fp] of OFFS) {
-        sum += scoreShot(course, field, ball, c.angle + fa * n.angle, clampP(c.power * (1 + fp * n.power)), mIdx);
+        sum += scoreShot(course, field, ball, c.angle + fa * n.angle, clampP(c.power * (1 + fp * n.power)), mIdx, others);
       }
       return { angle: c.angle, power: c.power, score: sum / (OFFS.length + 1) };
     });

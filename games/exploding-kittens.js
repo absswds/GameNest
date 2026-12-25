@@ -1,5 +1,6 @@
 // games/exploding-kittens.js
 // 爆炸猫 — Russian roulette card game. Avoid drawing Exploding Kittens!
+const shuffle = require('./lib/shuffle');
 const { pick } = require('./lib/i18n');
 
 exports.name = 'exploding-kittens';
@@ -30,13 +31,6 @@ function createDeck(playerCount) {
   // Steal (official: 4)
   for (let i = 0; i < 4 * scale; i++) deck.push({ type: 'steal', id: 'steal-' + i });
   return deck;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
 }
 
 exports.createState = () => ({
@@ -223,6 +217,10 @@ exports.handleMove = (data, state, playerIndex) => {
            targetPlayer < 0 || targetPlayer >= state.alive.length || !state.alive[targetPlayer])) {
         return 'ek_invalid_target';
       }
+      if (hand[idx].type === 'favor' || hand[idx].type === 'steal') {
+        if (!Number.isInteger(targetPlayer) || targetPlayer === playerIndex) return 'ek_must_target_player';
+        if (!state.alive[targetPlayer]) return 'ek_target_out';
+      }
       const card = hand.splice(idx, 1)[0];
       state.discard.push(card);
       // Public: reveal which card was played (so others can see defuse/skip/etc.)
@@ -271,13 +269,7 @@ exports.handleMove = (data, state, playerIndex) => {
 
         case 'favor':
         case 'steal':
-          // 偷牌 — directly steal a random card from the target player
-          if (!Number.isInteger(targetPlayer) || targetPlayer === playerIndex) {
-            hand.push(card); state.discard.pop(); return 'ek_must_target_player';
-          }
-          if (!state.alive[targetPlayer]) {
-            hand.push(card); state.discard.pop(); return 'ek_target_out';
-          }
+          // 偷牌 — directly steal a random card from the target player (target validated above)
           {
             const targetHand = state.hands[targetPlayer];
             if (targetHand && targetHand.length > 0) {

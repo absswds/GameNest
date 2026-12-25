@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GameNest</string>
+    <string name="status_starting">🎲 サーバーを起動しています…</string>
+    <string name="status_ready_lan">📡 ほかの端末からのアクセス：%s</string>
+    <string name="status_no_wifi">📴 Wi-Fi なし：ひとりか AI との対戦のみ</string>
+    <string name="status_timeout">⏳ 起動にいつもより時間がかかっています。始まらないときはアプリを再起動してください</string>
+    <string name="splash_title">GameNest</string>
+    <string name="splash_starting">起動しています…</string>
+    <string name="room_channel">部屋をオンラインに保つ</string>
+    <string name="room_open_title">部屋は開いたままです</string>
+    <string name="room_open_text">ほかのプレイヤーはこのスマホにつながっています。タップでテーブルに戻ります</string>
+    <string name="old_webview_title">端末のウェブ部品が古すぎます</string>
+    <string name="old_webview">現在のバージョンは %d のため、テーブルが正しく表示されません。\n\n新しいブラウザで開けば正常に遊べます（アプリは閉じずに裏で開いたままに）。アプリストアで Android System WebView を更新する方法もあります。</string>
+    <string name="old_webview_browser">ブラウザで開く</string>
+    <string name="old_webview_stay">このまま遊ぶ</string>
+    <string name="room_open_short">部屋は開いています。ほかのアプリに切り替えても切れません</string>
+    <string name="turn_channel">あなたの番</string>
+    <string name="live_your_turn">あなたの番です</string>
+    <string name="live_your_turn_chip">あなたの番</string>
+    <string name="live_turn_of">%s の番</string>
+    <string name="live_waiting">%s · 参加者を待っています</string>
+    <string name="live_seats">%2$d 席中 %1$d 席が着席</string>
+    <string name="live_room">部屋 %s</string>
+    <string name="live_round">%2$d 局中 %1$d 局目</string>
+    <string name="live_over">%s · 終了</string>
+    <string name="live_over_text">結果を見る</string>
+    <string name="live_over_chip">終了</string>
+    <string name="live_playing">%s · プレイ中</string>
+    <string name="live_playing_chip">プレイ中</string>
+    <string name="live_people">%d 人がプレイ中</string>
+    <string name="live_back">テーブルに戻る</string>
+    <string name="keep_title">裏に回しても切れないように</string>
+    <string name="keep_killed_title">前回の部屋はスマホに閉じられました</string>
+    <string name="keep_text">部屋はこのスマホの中にあります。省電力のためにアプリが裏で止められると、全員の接続が切れます。\n\nGameNest のバックグラウンド動作を許可すると、メッセージの返信や画面ロックをしても、ほかの人はそのまま遊べます。</string>
+    <string name="keep_allow">許可する</string>
+    <string name="keep_later">あとで</string>
+    <string name="keep_vendor_title">あと一歩です</string>
+    <string name="keep_vendor_text">このメーカーのスマホには、独自のバックグラウンド設定があります。\n\n次の画面で：\n1. 「自動起動」をオンにする\n2. 省電力の設定を「制限なし」にする</string>
+    <string name="keep_settings">設定を開く</string>
+    <string name="update_title">新しいバージョンがあります</string>
+    <string name="update_message">GameNest %s が公開されています。ダウンロードページを開いて最新版を入手できます。</string>
+    <string name="update_open">ダウンロードページを開く</string>
+    <string name="update_later">あとで</string>
+</resources>

@@ -3,6 +3,8 @@
 
 exports.name = 'rummikub';
 exports.maxPlayers = 4;
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
+const shuffle = require('./lib/shuffle');
 const { pick } = require('./lib/i18n');
 
 const COLORS = ['black', 'blue', 'red', 'orange'];
@@ -20,13 +22,6 @@ function createTiles() {
   tiles.push({ color: 'joker', num: 0, id: 'joker-0', wild: true });
   tiles.push({ color: 'joker', num: 0, id: 'joker-1', wild: true });
   return tiles;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
 }
 
 function sortHand(hand) {

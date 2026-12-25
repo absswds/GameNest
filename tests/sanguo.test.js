@@ -38,6 +38,11 @@ test('sanguo: setup deals 4 cards, lord gets +1 hp and moves first', () => {
     sg.initGame(s, n);
     const roles = s.players.map((P) => P.role).sort();
     assert.deepEqual(roles, core.ROLES[n].slice().sort());
+    assert.equal(s.ask.type, 'general');
+    assert.equal(s.ask.to, s.lord);
+    assert.ok(s.players.every((P) => P.general === null && P.hand.length === 0));
+    ok(s, s.lord, { type: 'general', general: s.ask.options[1] });
+    assert.equal(new Set(s.players.map((P) => P.general)).size, n); // nobody shares a general
     const lord = s.players[s.lord];
     assert.equal(lord.maxHp, sg.GENERALS.find((g) => g.id === lord.general).hp + 1);
     assert.equal(s.ask.type, 'play');
@@ -209,6 +214,7 @@ test('sanguo: discard down to hp at the end of the turn', () => {
 test('sanguo: playerView hides other hands, the deck and hidden roles', () => {
   const s = sg.createState();
   sg.initGame(s, 5);
+  sg.onTimeout(s); // the lord takes the first general on offer
   const me = (s.lord + 1) % 5;
   const before = JSON.stringify(s);
   const v = sg.playerView(s, me);
@@ -394,4 +400,136 @@ test('sanguo: hanbing discards from hand or equipment only, never the judge zone
   assert.ok(s.players[1].judge.includes(lebu), 'the lebu stays in the judge zone');
   assert.ok(!s.players[1].hand.includes(h1), 'the hand card was discarded instead');
   assert.equal(s.players[1].hp, 4, 'hanbing prevented the damage');
+});
+
+// ---- the lord's choice and the lord skills ----
+test('sanguo: only the lord sees the generals on offer; a general that is not on offer is refused', () => {
+  const s = sg.createState();
+  sg.initGame(s, 6);
+  const { options } = s.ask;
+  assert.equal(options.length, 5);
+  for (const g of ['liubei', 'caocao', 'sunquan']) assert.ok(options.includes(g));
+  assert.deepEqual(sg.playerView(s, s.lord).ask.options, options);
+  for (const i of [(s.lord + 1) % 6, -1]) {
+    assert.equal(sg.playerView(s, i).ask.options, null);
+    assert.ok(!JSON.stringify(sg.playerView(s, i)).includes('caocao'));
+  }
+  const other = sg.GENERALS.find((g) => !options.includes(g.id)).id;
+  assert.equal(sg.handleMove({ type: 'general', general: other }, s, s.lord), 'sg_not_now');
+  assert.equal(sg.handleMove({ type: 'general', general: options[0] }, s, (s.lord + 1) % 6), 'sg_not_your_turn');
+});
+
+// Seat 0 is the lord; `kin` seats share the kingdom.
+function court(general, kingdom, kin, p = 0) {
+  const s = table(5, { p });
+  s.players.forEach((P, i) => { P.kingdom = i === 0 || kin.includes(i) ? kingdom : 'qun'; });
+  s.players[0].general = general;
+  return s;
+}
+
+test('sanguo hujia: the lord asks the kin in turn order; whoever plays a dodge saves him', () => {
+  const s = court('caocao', 'wei', [2, 4], 1);
+  const [sha] = give(s, 1, card('sha'));
+  give(s, 2, card('shan'));
+  const [d4] = give(s, 4, card('shan'));
+  give(s, 3, card('shan'));
+  ok(s, 1, { type: 'use', cardId: sha.id, targets: [0] });
+  assert.deepEqual([s.ask.to, s.ask.need, s.ask.help], [0, 'shan', 'hujia']); // asked although he holds no dodge himself
+  ok(s, 0, { type: 'skill', skill: 'hujia' });
+  assert.deepEqual([s.ask.to, s.ask.reason, s.ask.help], [2, 'hujia', null]);
+  pass(s);
+  assert.equal(s.ask.to, 4); // seat 3 is of another kingdom
+  ok(s, 4, { type: 'respond', cardId: d4.id });
+  assert.equal(s.players[0].hp, 4);
+  assert.equal(s.ask.type, 'play');
+  assert.ok(s.log.some((e) => e.t === 'respond' && e.p === 4 && e.helps === 0));
+});
+
+test('sanguo hujia: nobody helps, then the lord may still play his own dodge, but not ask again', () => {
+  const s = court('caocao', 'wei', [2], 1);
+  const [sha] = give(s, 1, card('sha'));
+  const [own] = give(s, 0, card('shan'));
+  ok(s, 1, { type: 'use', cardId: sha.id, targets: [0] });
+  ok(s, 0, { type: 'skill', skill: 'hujia' });
+  assert.deepEqual([s.ask.to, s.ask.help], [0, null]); // seat 2 has no dodge and is not even asked
+  assert.equal(sg.handleMove({ type: 'skill', skill: 'hujia' }, s, 0), 'sg_bad_skill');
+  ok(s, 0, { type: 'respond', cardId: own.id });
+  assert.equal(s.players[0].hp, 4);
+});
+
+test('sanguo hujia: against lvbu each of the two dodges can come from someone else', () => {
+  const s = court('caocao', 'wei', [2], 1);
+  s.players[1].general = 'lvbu';
+  const [sha] = give(s, 1, card('sha'));
+  const [own] = give(s, 0, card('shan'));
+  const [kin] = give(s, 2, card('shan'));
+  ok(s, 1, { type: 'use', cardId: sha.id, targets: [0] });
+  ok(s, 0, { type: 'skill', skill: 'hujia' });
+  ok(s, 2, { type: 'respond', cardId: kin.id });
+  assert.deepEqual([s.ask.to, s.ask.help], [0, 'hujia']);
+  ok(s, 0, { type: 'respond', cardId: own.id });
+  assert.equal(s.players[0].hp, 4);
+});
+
+test('sanguo lord skills: worth nothing to anyone but the lord', () => {
+  const s = court('none', 'wei', [2, 3], 1);
+  s.players[2].general = 'caocao';
+  const [sha] = give(s, 1, card('sha'));
+  give(s, 3, card('shan'));
+  ok(s, 1, { type: 'use', cardId: sha.id, targets: [2] });
+  assert.equal(s.players[2].hp, 3);
+});
+
+test('sanguo jijiang: a kinsman supplies the slash of the play phase, and it counts as the one of this turn', () => {
+  const s = court('liubei', 'shu', [2]);
+  const [k] = give(s, 2, card('sha'));
+  const call = (t) => sg.handleMove({ type: 'skill', skill: 'jijiang', targets: [t] }, s, 0);
+  assert.equal(call(2), 'sg_out_of_range');
+  assert.equal(call(0), 'sg_bad_target');
+  assert.equal(call(1), null);
+  assert.deepEqual([s.ask.to, s.ask.reason], [2, 'jijiang']);
+  ok(s, 2, { type: 'respond', cardId: k.id });
+  assert.equal(s.players[1].hp, 3);
+  assert.equal(s.ask.type, 'play');
+  assert.equal(call(1), 'sg_sha_limit');
+  assert.equal(s.discard.filter((c) => c.id === k.id).length, 1); // the card exists once
+});
+
+test('sanguo jijiang: nobody helps: no slash, and not again this turn; it works in a duel too', () => {
+  const s = court('liubei', 'shu', [2]);
+  assert.equal(sg.handleMove({ type: 'skill', skill: 'jijiang', targets: [1] }, s, 0), null);
+  assert.equal(s.ask.type, 'play');
+  assert.equal(s.players[1].hp, 4);
+  assert.equal(sg.handleMove({ type: 'skill', skill: 'jijiang', targets: [1] }, s, 0), 'sg_skill_used');
+  const d = court('liubei', 'shu', [2], 1);
+  const [duel] = give(d, 1, card('juedou'));
+  const [k] = give(d, 2, card('sha'));
+  ok(d, 1, { type: 'use', cardId: duel.id, targets: [0] });
+  ok(d, 0, { type: 'skill', skill: 'jijiang' });
+  ok(d, 2, { type: 'respond', cardId: k.id });
+  assert.deepEqual([d.players[0].hp, d.players[1].hp], [4, 3]);
+});
+
+test('sanguo jiuyuan: a peach from another player of the kingdom heals the dying lord by two', () => {
+  for (const [saver, hp] of [[2, 2], [3, 1]]) {
+    const s = court('sunquan', 'wu', [2], 1);
+    s.players[0].hp = 1;
+    const [sha] = give(s, 1, card('sha'));
+    const [tao] = give(s, saver, card('tao', 'H', 3));
+    ok(s, 1, { type: 'use', cardId: sha.id, targets: [0] });
+    assert.deepEqual([s.ask.to, s.ask.need], [saver, 'tao']);
+    ok(s, saver, { type: 'respond', cardId: tao.id });
+    assert.equal(s.players[0].hp, hp);
+  }
+});
+
+test('sanguo: the duel of lijian cannot be nullified', () => {
+  const s = table(4);
+  s.players[0].general = 'diaochan';
+  const [c] = give(s, 0, card('shan'));
+  give(s, 2, card('sha'));
+  give(s, 3, card('wuxie'));
+  ok(s, 0, { type: 'skill', skill: 'lijian', cardIds: [c.id], targets: [1, 2] });
+  assert.equal(s.ask.need, 'sha');
+  assert.equal(s.ask.to, 2);
 });

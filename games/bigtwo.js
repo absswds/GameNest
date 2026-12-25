@@ -49,13 +49,6 @@ function createDeck() {
   return deck;
 }
 
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-}
-
 function sortHand(hand) {
   hand.sort((a, b) => cardVal(a) - cardVal(b));
 }
@@ -204,6 +197,13 @@ exports.createState = () => {
   };
 };
 
+// The running score goes on while the same people play on (newFaces: somebody new sat down).
+exports.carryOver = (prev, next, playerCount, { newFaces } = {}) => {
+  if (newFaces || !Array.isArray(prev.cumulativeScore) || prev.cumulativeScore.length !== playerCount) return;
+  next.cumulativeScore = prev.cumulativeScore;
+  next.roundNumber = (prev.roundNumber || 1) + (prev.winner != null ? 1 : 0);
+};
+
 exports.initGame = function(state, playerCount) {
   const deck = createDeck();
   shuffle(deck);
@@ -312,6 +312,7 @@ exports.cardVal = cardVal;
 exports.penaltyMultiplier = penaltyMultiplier;
 
 // Hide other players' cards (and draw piles) from each client.
+const shuffle = require('./lib/shuffle');
 const { maskView } = require('./lib/hidden');
 exports.playerView = function (state, playerIndex) {
   return maskView(state, playerIndex);

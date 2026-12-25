@@ -1,13 +1,14 @@
 // Screenshot a game in the middle of play: the real module and bots play N moves offline, then the seat-0
 // view is handed to the real renderer in the page. Good for late-game layouts that shot-boards.js never reaches.
 // Usage: node scripts/shot-midgame.js <baseUrl> <outDir> <game> <players> <moves[,moves...]>
-//   needs playwright-core on NODE_PATH, a running server, and env CHROME (same as shot-boards.js). Env SIZES too.
+//   needs playwright-core on NODE_PATH, a running server, and env CHROME (same as shot-boards.js). Env SIZES and UI_LANG (ja, ko, es ...) too.
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright-core');
 
 const [base, outDir, game, nArg, movesArg] = process.argv.slice(2);
 const n = +nArg;
+const UI_LANG = process.env.UI_LANG;
 const stops = String(movesArg || '20').split(',').map(Number);
 const mod = require('../games/' + game);
 const makeBot = require('../bots/' + game).createBot;
@@ -17,6 +18,7 @@ const sizes = (process.env.SIZES || 'desk:1280x800,phone:375x812,side:812x375').
 function play(limit) {
   const state = mod.createState();
   state._options = {};
+  if (UI_LANG) Object.assign(state, { _lang: /^zh/.test(UI_LANG) ? 'zh' : 'en', _wordLang: UI_LANG });
   if (mod.initGame) mod.initGame(state, n);
   const bots = Array.from({ length: n }, (_, i) => makeBot(i));
   let moves = 0;
@@ -38,14 +40,20 @@ function play(limit) {
   for (const stop of stops) {
     const { view, winner, moves } = play(stop);
     for (const [tag, viewport] of sizes) {
-      const page = await b.newPage({ viewport });
+      const page = await b.newPage({ viewport, locale: 'zh-CN' });
       const errs = [];
       page.on('pageerror', (e) => errs.push(e.message));
+      if (UI_LANG) {
+        await page.addInitScript((id) => {
+          localStorage.setItem('gn_ui_lang', id);
+          localStorage.setItem('lang', /^zh/.test(id) ? 'zh' : 'en');
+        }, UI_LANG);
+      }
       await page.goto(base + '/');
       await page.evaluate(async ({ game, base }) => {
         const ws = new WebSocket(base.replace(/^http/, 'ws'));
         const msg = await new Promise((res) => {
-          ws.onopen = () => ws.send(JSON.stringify({ type: 'create_room', data: { game, lang: 'zh' } }));
+          ws.onopen = () => ws.send(JSON.stringify({ type: 'create_room', data: { game, lang: window.__UI_LANG } }));
           ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'room_created') res(m); };
         });
         GNSession.set({ roomId: msg.roomId, playerIndex: msg.playerIndex, game: msg.game, resumeToken: msg.resumeToken });

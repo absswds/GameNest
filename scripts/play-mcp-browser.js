@@ -4,9 +4,11 @@
 //   NODE_PATH=<dir with playwright-core> CHROME=<browser binary> node scripts/play-mcp-browser.js <outDir> [game ...]
 // Env: LIM = seconds per game (default 150), SPEED = server clock (default 3, realtime games always 1), JOBS (default 3),
 //      THEME = dark | light also lists text that is too faint on its background (a board drawn behind it can fool this),
-//      SIZE = phone (default) | side | desk, SKEW = ms the page clock runs ahead of the frame clock (try 8).
+//      SIZE = phone (default) | side | desk, FS = 1 also takes snakebattle and bubblegulp fullscreen,
+//      SKEW = ms the page clock runs ahead of the frame clock (try 8), SET = extra room options, e.g. SET=tttThree=true,c4Bomb=true.
 // The browser joins with the room code typed into the lobby, taps Ready, then plays the moves its game's bot
 // suggests for its own view; the MCP seat uses wait_for_turn -> suggest_move -> make_move.
+// "table width / top jumps": the table changed its width, or its canvas moved up or down, in the middle of a game.
 // Prints one line per game and writes <game>-1..4.png (early, middle, late, result) plus report.json.
 // Games without a bot (drawguess, minesweeper, suikabattle, truthdare) only get the opening: play those by hand.
 const path = require('path');
@@ -14,7 +16,7 @@ const fs = require('fs');
 const net = require('net');
 const { spawn } = require('child_process');
 const { chromium } = require('playwright-core');
-const { toBotState } = require('../mcp/bot-state');
+const { toBotState } = require('../bots/lib/bot-state');
 const ROOT = path.resolve(__dirname, '..');
 const mcpRequire = require('module').createRequire(path.join(ROOT, 'mcp', 'package.json'));
 const { Client } = mcpRequire('@modelcontextprotocol/client');
@@ -50,8 +52,12 @@ if (!out) { console.error('usage: node scripts/play-mcp-browser.js <outDir> [gam
 const LIM = Number(process.env.LIM || 150) * 1000, SPEED = Number(process.env.SPEED || 3), JOBS = Number(process.env.JOBS || 3);
 const VIEW = { phone: [390, 844], side: [844, 390], desk: [1280, 800] }[process.env.SIZE || 'phone'];
 // Seats beyond the two players under test, and short options
-const BOTS = { doudizhu: 1, bigtwo: 2, guandan: 2, hearts: 2, sanguo: 2, undercover: 3, werewolf: 5, 'mahjong-sichuan': 2, 'mahjong-cantonese': 2 };
+const BOTS = { wallrace: 1, mole: 4, codewords: 2, doudizhu: 1, bigtwo: 2, guandan: 2, hearts: 2, sanguo: 2, undercover: 3, werewolf: 5, 'mahjong-sichuan': 2, 'mahjong-cantonese': 2 };
 const OPTS = { blackjack: { rounds: 5 }, minigolf: { holes: 3 }, doudizhu: { totalRounds: 1 }, bubblegulp: { minutes: 2 }, guandan: { gdLength: 4 }, quizrace: { questionCount: 10, timePerQuestion: 10 } };
+const SET = Object.fromEntries((process.env.SET || '').split(',').filter(Boolean).map((kv) => {
+  const [k, v = 'true'] = kv.split('=');
+  return [k, v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v) ? Number(v) : v];
+}));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const games = fs.readdirSync(path.join(ROOT, 'games')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3))
   .filter((g) => { const m = require(path.join(ROOT, 'games', g)); return m.createState && m.handleMove; })
@@ -94,13 +100,13 @@ const isOver = (s) => !!s && ((s.winner !== null && s.winner !== undefined) || [
 
 async function play(browser, game) {
   const mod = require(path.join(ROOT, 'games', game));
-  const res = { game, result: '', browserMoves: 0, mcpMoves: 0, browserRefused: [], mcpRefused: [], pageErrors: [], notes: [], shots: [] };
+  const res = { game, result: '', browserMoves: 0, mcpMoves: 0, browserRefused: [], mcpRefused: [], pageErrors: [], notes: [], shots: [], table: {} };
   const port = await freePort(), url = 'http://127.0.0.1:' + port;
   const srv = spawn(process.execPath, ['-r', path.join(__dirname, 'sim-full-games.js'), 'server.js'], {
     cwd: ROOT, env: { ...process.env, PORT: String(port), SIM_FULL_CHILD: '1', SIM_SPEED: String(mod.realtime ? 1 : SPEED), SIM_SEED: '7' }, stdio: ['ignore', 'ignore', 'pipe'] });
   srv.stderr.on('data', (d) => { const s = String(d); if (/error|throw/i.test(s)) res.notes.push('server: ' + s.slice(0, 200)); });
   const client = new Client({ name: 'playtest', version: '1.0.0' });
-  const ctx = await browser.newContext({ viewport: { width: VIEW[0], height: VIEW[1] }, hasTouch: VIEW[0] < 1000, isMobile: VIEW[0] < 1000, colorScheme: process.env.THEME || 'light' });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: VIEW[0], height: VIEW[1] }, hasTouch: VIEW[0] < 1000, isMobile: VIEW[0] < 1000, colorScheme: process.env.THEME || 'light' });
   const page = await ctx.newPage();
   const faint = new Set();
   const faintTimer = process.env.THEME && setInterval(() => page.evaluate(faintText).then((l) => l.forEach((x) => faint.add(x))).catch(() => {}), 700);
@@ -129,12 +135,14 @@ async function play(browser, game) {
     await page.waitForURL(/game\.html/, { timeout: 8000 });
     await page.locator('#readyBtn').click({ timeout: 8000 });
     for (let i = 0; i < (BOTS[game] || 0); i++) await call('add_bot');
-    for (const [key, value] of Object.entries(OPTS[game] || {})) await call('set_option', { key, value });
+    for (const [key, value] of Object.entries({ ...OPTS[game], ...SET })) await call('set_option', { key, value });
     await call('ready');
     const first = await call('start_game');
     if (first.phase !== 'playing') throw new Error('did not start: ' + JSON.stringify(first).slice(0, 200));
     await page.waitForFunction(() => window.__state, null, { timeout: 8000 });
-    await page.getByText('点击全屏游玩').click({ timeout: 1200 }).catch(() => {});
+    // Tables made for fullscreen wait behind a card; the others have a button (FS=1)
+    await page.locator('.fs-launch-card').click({ timeout: /^(texas|doudizhu|sanguo|pool|mahjong)/.test(game) ? 8000 : 300 }).catch(() => {});
+    if (process.env.FS) await page.locator('#fsEnterBtn').click({ timeout: 1000 }).catch(() => {});
 
     let botMod = null;
     try { botMod = require(path.join(ROOT, 'bots', game)); } catch (e) { res.notes.push('no bot'); }
@@ -157,7 +165,11 @@ async function play(browser, game) {
     const at = [2500, LIM * 0.12, LIM * 0.4];
     while (Date.now() < end) {
       if (n <= 3 && Date.now() - t0 > at[n - 1]) await shot(n++);
-      const v = await page.evaluate(() => ({ s: JSON.parse(JSON.stringify(window.__state)), seat: window.__seat, errors: window.__errors.splice(0), over: document.scrollingElement.scrollHeight - innerHeight }));
+      const v = await page.evaluate(() => ({ s: JSON.parse(JSON.stringify(window.__state)), seat: window.__seat, errors: window.__errors.splice(0), over: document.scrollingElement.scrollHeight - innerHeight, table: (() => {
+        const root = document.querySelector('#boardArea > :not(style)'), cv = [...document.querySelectorAll('#boardArea canvas')].filter((c) => c.offsetParent).sort((a, b) => b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight)[0];
+        return root && { width: root.offsetWidth, top: cv && Math.round(cv.getBoundingClientRect().top + scrollY) };
+      })() }));
+      if (v.table && Date.now() - t0 > 2500 && !isOver(v.s)) for (const k of ['width', 'top']) if (v.table[k] !== undefined) (res.table[k] = res.table[k] || new Set()).add(v.table[k]);
       if (v.over > (res.over || 12)) { res.over = v.over; if (!res.shots.includes(game + '-tall.png') || v.over > 60) await shot('tall').catch(() => {}); }
       v.errors.forEach((e) => res.browserRefused.push(e + ' ' + last.slice(0, 80)));
       if (isOver(v.s)) { over = true; break; }
@@ -207,6 +219,7 @@ async function play(browser, game) {
       all.push(r);
       fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(all, null, 1));
       const bad = [r.browserRefused.length && 'page refused ' + r.browserRefused.length + ': ' + uniq(r.browserRefused), r.mcpRefused.length && 'mcp refused ' + r.mcpRefused.length + ': ' + uniq(r.mcpRefused),
+        ...Object.entries(r.table).map(([k, set]) => { const l = [...set], lo = Math.min(...l), hi = Math.max(...l); return hi - lo > 12 && `table ${k} jumps between ${lo} and ${hi}`; }),
         r.over && 'page ' + r.over + 'px taller than the screen',
         r.pageErrors.length && 'page errors: ' + uniq(r.pageErrors), r.notes.length && 'notes: ' + uniq(r.notes)].filter(Boolean).join(' | ');
       console.log(`${r.game.padEnd(18)} ${r.result.padEnd(9)} ${String(r.seconds || 0).padStart(4)}s page ${r.browserMoves} mcp ${r.mcpMoves} "${r.dialog || ''}" ${bad}`);

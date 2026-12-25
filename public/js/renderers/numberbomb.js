@@ -4,9 +4,10 @@
 (function() {
   var SIDE_W = 220; // side panel width on wide screens
   var _container = null;
+  var _boomKey = ''; // everyone's lives after the explosion shown last
   window.gameRenderers = window.gameRenderers || new Map();
 
-  function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
   function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
   function pname(i, me) {
@@ -79,8 +80,15 @@
     if (right) right.style.maxHeight = sideMaxH;
   }
 
+  // -2: a solo run lost its last life
+  function result(state, r) {
+    if (r.winner === -2) return { outcome: 'lose', sub: r.t('out_of_lives'), status: r.t('out_of_lives') };
+  }
+
   window.gameRenderers.set('numberbomb', {
+    result: result,
     init: function(container) {
+      _boomKey = '';
       _container = container;
       container.innerHTML = '' +
         '<div class="nb-wrap" id="nbWrap"><aside class="nb-side" id="nbLeft"></aside>' +
@@ -321,8 +329,8 @@
           if (winner >= 0) {
             statusEl.innerHTML = gi('trophy') + ' ' + esc(winner === playerIndex ? _t('nb_you_win') : _tf('nb_player_wins', pname(winner, playerIndex)));
             statusEl.classList.add('win');
-          } else if (winner === -1) {
-            statusEl.innerHTML = art(esc(_t('nb_draw')));
+          } else {
+            statusEl.innerHTML = gi('skull') + ' ' + esc(_t('out_of_lives'));
             statusEl.classList.add('danger');
           }
         } else if (state.lives && state.lives[playerIndex] <= 0) {
@@ -352,7 +360,11 @@
       fit(container);
 
       // Boom overlay
-      if (state.lastGuess && state.lastGuess.hit) {
+      // Once per hit: a state sent again (someone rejoined) must not flash it again
+      var boomKey = state.lastGuess && state.lastGuess.hit ? state.lives.join() : '';
+      var newBoom = boomKey && boomKey !== _boomKey;
+      _boomKey = boomKey;
+      if (newBoom) {
         var boom = document.getElementById('nbBoom');
         if (boom) {
           boom.style.display = 'flex';

@@ -189,6 +189,7 @@ function makeDom() {
     focus() {}
     scrollIntoView() {}
     getBoundingClientRect() { return { left: 0, top: 120, width: 360, height: 360 }; }
+    getClientRects() { return [this.getBoundingClientRect()]; }
     getContext() {
       return {
         setTransform() {}, scale() {}, clearRect() {}, fillRect() {},
@@ -338,6 +339,7 @@ function createEnv({ lang = 'zh', width = 390, height = 844, fitW = 360, fitH = 
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -562,7 +564,7 @@ test('room-client stageInfo: shows captured pieces for chess/chinesechess/go9 an
     }
     doc.getElementById('overlay').innerHTML = '<div class="overlay-card"><div id="resultText"></div><div id="resultSub"></div><button class="btn-accent"></button><button class="btn-outline" id="resultViewBoard"></button><button class="btn-outline"></button><button class="btn-outline"></button></div>';
     let sock = null;
-    env.win.GNSession = {
+    env.win.GNSession = { validHost: () => '', socketURL: () => 'ws://x',
       get: () => ({ game: gameId, roomId, playerIndex: 0, resumeToken: 'tok' }),
       set() {},
       clear() {},
@@ -579,6 +581,8 @@ test('room-client stageInfo: shows captured pieces for chess/chinesechess/go9 an
     env.loadScript('public/js/lang/zh.js');
     env.loadScript('public/js/ui/avatar.js');
     env.loadScript('public/js/ui/avatar-picker.js');
+    env.loadScript('public/js/game-catalog.js');
+    for (const f of ['util', 'ui/result', 'room/game-options', 'room/stage-info', 'room/fullscreen']) env.loadScript('public/js/' + f + '.js');
     env.loadScript('public/js/room-client.js');
     assert.ok(sock);
     return { env, doc, sock };

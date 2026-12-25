@@ -132,7 +132,7 @@ android/
         │   ├── layout/activity_main.xml  # WebView + 顶部状态栏 + Splash / WebView + top bar + splash
         │   ├── values/colors.xml         # 镜像 web 端的配色 / Match web color scheme
         │   ├── values/themes.xml
-        │   ├── values/strings.xml
+        │   ├── values/strings.xml (English; values-zh, -ja, -ko, -es, -b+zh+Hant)
         │   ├── drawable/                 # Adaptive icon 矢量图 / Vector adaptive icon
         │   ├── mipmap-anydpi-v26/        # Adaptive icon 容器 / Adaptive icon container
         │   └── xml/                      # 网络安全和备份规则 / Network security and backup rules

@@ -337,6 +337,7 @@ function createEnv({ lang = 'zh', width = 375, height = 812 } = {}) {
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -644,5 +645,33 @@ test('game-specific CardTable layouts: hearts trick cross, oldmaid draw, davinci
     }, box, 0, null);
     assert.ok(box.querySelector('.uno-color-ring'));
     assert.ok(box.querySelector('.ct-seat .ct-count.is-low'));
+  }
+});
+
+test('a hand that is dealt again because the phone was turned can still be tapped', () => {
+  const games = {
+    uno: { hands: [[], [null]], discard: [{ id: 'top', color: 'red', value: '5' }], deck: [null], currentColor: 'red', currentPlayer: 0, direction: 1, drawStack: 0, unoCalled: [true, true], winner: null },
+    'exploding-kittens': { hands: [[], [null]], alive: [true, true], phase: 'play', currentPlayer: 0, deck: [null], discard: [], winner: null },
+  };
+  for (const [id, state] of Object.entries(games)) {
+    const env = createEnv({ width: 412, height: 906 }); // nine cards take two rows upright, one row sideways
+    env.loadScript('public/js/renderers/' + id + '.js');
+    const mount = env.win.CardTable.mount;
+    let t;
+    env.win.CardTable.mount = (...args) => (t = mount(...args));
+    state.hands[0] = Array.from({ length: 9 }, (_, i) => ({ id: 'c' + i, color: 'red', value: String(i + 1), type: 'skip' }));
+    const box = env.doc.createElement('div');
+    env.doc.body.appendChild(box);
+    const r = env.win.gameRenderers.get(id);
+    r.init(box);
+    r.render(state, box, 0, null);
+    const tapped = [];
+    env.win[id === 'uno' ? '_unoPlayCard' : '_ekPlayCard'] = (card) => tapped.push(card);
+    const before = t.handEl.querySelectorAll('.ct-row').length;
+    env.win.innerWidth = 906; env.win.innerHeight = 412;
+    env.win.CardTable.refreshHand(t);
+    assert.deepEqual([before, t.handEl.querySelectorAll('.ct-row').length], [2, 1], id);
+    t.handEl.querySelectorAll('.ct-row > *')[3].click();
+    assert.deepEqual(tapped, ['c3'], id);
   }
 });

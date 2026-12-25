@@ -139,7 +139,7 @@ test('a player leaving between hands: the others keep their chips (seat map from
   // Seat 1 left; the server compacts old seats [0, 2, 3] into new seats [0, 1, 2]
   const prev = finished([300, 500, 900, 300], 1);
   const s = texas.createState();
-  assert.strictEqual(texas.carryOver(prev, s, 3, [0, 2, 3]), true);
+  assert.strictEqual(texas.carryOver(prev, s, 3, { seats: [0, 2, 3] }), true);
   texas.initGame(s, 3);
   assert.strictEqual(s.handNumber, 2);
   assert.strictEqual(total(s), 1500);
@@ -150,6 +150,6 @@ test('a player leaving between hands: the others keep their chips (seat map from
 test('a leaver who was the only other stack: the next restart starts fresh', () => {
   const prev = finished([0, 1500, 500], 1);
   const s = texas.createState();
-  assert.strictEqual(texas.carryOver(prev, s, 2, [0, 1]), false);
-  assert.strictEqual(texas.carryOver(prev, texas.createState(), 2, [0, 5]), false);
+  assert.strictEqual(texas.carryOver(prev, s, 2, { seats: [0, 1] }), false);
+  assert.strictEqual(texas.carryOver(prev, texas.createState(), 2, { seats: [0, 5] }), false);
 });

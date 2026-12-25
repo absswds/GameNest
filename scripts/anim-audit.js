@@ -78,7 +78,7 @@ function pickControl() {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
   for (const game of games) {
-    const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+    const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();
     const errors = new Set();
     page.on('pageerror', (e) => errors.add(e.message));

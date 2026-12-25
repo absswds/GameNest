@@ -886,11 +886,7 @@
     document.head.appendChild(s);
   }
 
-  function escapeHtml(str) {
-    return String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escapeHtml = window.escapeHtml;
 
   function currentLang() {
     if (window.__ACTIVE_LANG === 'en') return 'en';
@@ -921,7 +917,7 @@
       const nm = window.getPlayerName(p);
       if (nm) return String(nm);
     }
-    return (currentLang() === 'en' ? 'Player ' : '玩家') + (p + 1);
+    return window._pick('玩家', 'Player ') + (p + 1);
   }
 
   function playSfx(name) {
@@ -1716,7 +1712,7 @@
     }
 
     activePhase = phase;
-    activeDeadline = state.deadline || 0;
+    activeDeadline = state.deadline ? Date.now() + window.ServerClock.msLeft(state) : 0; // on this device's clock
     if (phase === 'over') {
       if (timerInterval) {
         clearInterval(timerInterval);
@@ -1731,7 +1727,13 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
+  // Ties share the win; when everyone ties it is a draw
+  function result(state, r) {
+    if (Array.isArray(state.scores)) return { outcome: r.outcome(state.scores.length), html: r.tieLine('ts_result_tie', state.scores.length) + r.rankTable('ts_tbl_rank', 'ts_tbl_player', 'ts_tbl_score') };
+  }
+
   window.gameRenderers.set('turtlesoup', {
+    result: result,
     init: function (container) {
       clearTimers();
       hasRendered = false;

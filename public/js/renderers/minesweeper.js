@@ -8,6 +8,8 @@
   var _longPressTimer = null;
   var _touchMoved = false;
   var _preventNextClick = false;
+  var _touchAt = 0;
+  var _gridHtml = '';
   var _container = null;
   var _flagMode = false; // tap flags instead of revealing (phones)
   var _rows = 10;
@@ -172,6 +174,7 @@
     // Right-click = flag (desktop)
     newCell.addEventListener('contextmenu', function(e) {
       e.preventDefault();
+      if (Date.now() - _touchAt < 1500) return; // a phone's long press: the timer below flags, once
       if (alive[playerIndex] === false) return;
       window.makeGameMove({ action: 'flag', row: parseInt(this.dataset.r), col: parseInt(this.dataset.c) });
     });
@@ -180,6 +183,8 @@
     newCell.addEventListener('touchstart', function(e) {
       _touchMoved = false;
       _preventNextClick = false;
+      _touchAt = Date.now();
+      clearTimeout(_longPressTimer); // a second finger replaces the first
       var self = this;
       _longPressTimer = setTimeout(function() {
         if (!_touchMoved) {
@@ -204,7 +209,7 @@
     });
   }
 
-  function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
 
   // Toggle the side panels when the stage is wide enough for grid + both panels
   function resize() {
@@ -316,7 +321,13 @@
         '<li>' + _t('ms_tip_1') + '</li><li>' + _t('ms_tip_2') + '</li><li>' + _t('ms_tip_3') + '</li><li>' + _t('ms_tip_4') + '</li></ol></div>';
   }
 
+  // -2: a solo run ended on a mine
+  function result(state, r) {
+    if (r.winner === -2) return { outcome: 'lose', sub: r.t('ms_solo_lost'), status: r.t('ms_solo_lost') };
+  }
+
   window.gameRenderers.set('minesweeper', {
+    result: result,
     init: function(container) {
       injectStylesOnce('msStyles', STYLES);
       _container = container;
@@ -327,6 +338,7 @@
       _timerEnd = 0;
       if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
       window._msState = null;
+      _gridHtml = '';
       container.innerHTML = '<div class="ms"><aside class="ms-side" id="msLeft"></aside><div class="ms-main">' +
         '<div class="ms-wrap">' +
           '<div class="ms-players" id="msPlayers"></div>' +
@@ -359,8 +371,10 @@
       if (state.rows) _rows = state.rows;
       if (state.cols) _cols = state.cols;
 
+      // Someone who is only watching gets an empty board
+      var hasBoard = !!(state.board && state.board.length);
       var flags = 0;
-      if (state.board) {
+      if (hasBoard) {
         for (var r = 0; r < state.board.length; r++) {
           for (var c = 0; c < state.board[r].length; c++) if (state.board[r][c].flagged) flags++;
         }
@@ -408,9 +422,13 @@
       }
 
       // Grid
-      if (state.board) {
+      // Rebuilt only when this board changed: a rival's move must not swallow a tap in progress
+      // or replay the explosion.
+      var gridChanged = false;
+      if (hasBoard) {
         var wrap = document.getElementById('msGridWrap');
-        if (wrap) wrap.innerHTML = renderGrid(state.board, state.rows, state.cols);
+        var gridHtml = renderGrid(state.board, state.rows, state.cols);
+        if (wrap && gridHtml !== _gridHtml) { wrap.innerHTML = _gridHtml = gridHtml; gridChanged = true; }
       }
 
       updateSides(state, alive, revealed, playerIndex, flags);
@@ -431,6 +449,7 @@
       resize();
 
       // Attach events per cell
+      if (!gridChanged) return;
       var cells = document.querySelectorAll('#msGrid .ms-cell');
       for (var i = 0; i < cells.length; i++) {
         attachCellEvents(cells[i], alive, playerIndex);

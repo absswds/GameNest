@@ -3,6 +3,7 @@
 
 exports.name = 'oldmaid';
 exports.maxPlayers = 6;
+const shuffle = require('./lib/shuffle');
 const { pick } = require('./lib/i18n');
 
 const SUITS = ['s', 'h', 'c', 'd'];
@@ -17,13 +18,6 @@ function createDeck() {
   }
   deck.push({ rank: '👻', suit: '', id: 'J1' });
   return deck;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
 }
 
 function findPair(hand) {

@@ -32,10 +32,7 @@
     root.appendChild(ind);
     var indPos = null;
 
-    function reducedMotion() {
-      if (window.Motion && typeof window.Motion.reduced === 'function') return window.Motion.reduced();
-      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    }
+    var reducedMotion = window.reducedMotion;
 
     function placeInd(animate) {
       var btn = buttons[selectedIdx];

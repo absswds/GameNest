@@ -8,7 +8,7 @@ exports.maxPlayers = 8;
 exports.minPlayers = 4;
 
 // Historical names; each general has one or two skills (ids only; text lives in the lang packs).
-// Lord skills (jijiang, hujia, jiuyuan) are not implemented yet.
+// Lord skills (jijiang, hujia, jiuyuan) are in the core's LORD_SKILL: they work only for the lord.
 const GENERALS = [
   { id: 'liubei', skills: ['rende'], kingdom: 'shu', hp: 4, gender: 'm' },
   { id: 'guanyu', skills: ['wusheng'], kingdom: 'shu', hp: 4, gender: 'm' },
@@ -53,6 +53,8 @@ exports.playerView = (state, idx) => {
     discard: [],
     discardCount: (state.discard || []).length,
     msLeft,
+    // what the lord may choose from is the lord's business
+    ask: state.ask && state.ask.options && state.ask.to !== idx ? Object.assign({}, state.ask, { options: null }) : state.ask,
     players: state.players.map((P, i) => {
       const mine = i === idx;
       return Object.assign({}, P, {

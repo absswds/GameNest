@@ -13,6 +13,7 @@ function createMockEnv(opts) {
   let nextTimerId = 1;
   const rafQueue = [];
   const moves = [];
+  const announced = [];
   const resizeListeners = [];
   const createdCanvases = [];
   let reducedMotion = !!(opts && opts.reduced);
@@ -64,6 +65,7 @@ function createMockEnv(opts) {
     const elCtx = tag === 'canvas' ? makeCtx() : null;
     const el = {
       tagName: String(tag || 'div').toUpperCase(),
+      innerHTML: '',
       style: {},
       width: 0,
       height: 0,
@@ -106,7 +108,7 @@ function createMockEnv(opts) {
     _tf: (k, ...a) => k + ':' + a.join(','),
     Motion: {
       reduced: () => reducedMotion,
-      announce() {},
+      announce(text) { announced.push(text); },
     },
     addEventListener(ev, fn) {
       if (ev === 'resize') resizeListeners.push(fn);
@@ -144,6 +146,7 @@ function createMockEnv(opts) {
     },
   };
 
+  vm.runInNewContext(require('./util-source'), sandbox);
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'renderers', 'battleship.js'), 'utf8');
   vm.runInNewContext(src, sandbox, { filename: 'public/js/renderers/battleship.js' });
 
@@ -161,6 +164,7 @@ function createMockEnv(opts) {
     mainCanvas,
     createdCanvases,
     moves,
+    announced,
     rafQueue,
     setWidth(w) { innerWidth = w; },
     setReduced(v) { reducedMotion = !!v; },
@@ -341,4 +345,116 @@ test('battleship renderer: the shell waits for the server before it bursts or sp
     assert.equal(flash(), false, 'a miss never flashes');
   }
   assert.equal(env.rafQueue.length, 0);
+});
+
+// ---- Captain skills (room option bsSkills) ----
+
+function skillsBattle(captain) {
+  const s = battleship.createState();
+  s._options = { bsSkills: true };
+  battleship.initGame(s, 2);
+  for (const seat of [0, 1]) {
+    s.shipSizes.forEach((size, i) => assert.equal(battleship.handleMove({ r: i, c: 0, orientation: 'h', size }, s, seat), null));
+    assert.equal(battleship.handleMove({ type: 'captain', captain }, s, seat), null);
+  }
+  assert.equal(s.phase, 'shooting');
+  return s;
+}
+
+// Tap a button of the skill panel, the way its delegated click handler sees it
+function tapSkill(env, act, val) {
+  const panel = env.container.children[1];
+  const attrs = { 'data-bss-act': act, 'data-bss-val': String(val) };
+  panel.dispatch('click', { target: { getAttribute: (k) => attrs[k], parentNode: panel } });
+}
+
+test('battleship renderer: the ultimate button casts or arms the ultimate of every captain', () => {
+  const cast = (captain) => {
+    const env = createMockEnv({ width: 900 });
+    const s = skillsBattle(captain);
+    s.energy[0] = 6;
+    env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+    tapSkill(env, 'skill', 'ult');
+    return env;
+  };
+  const sent = (env) => JSON.parse(JSON.stringify(env.moves));
+  assert.deepEqual(sent(cast('air')), [{ type: 'skill', skill: 'air' }]);
+  assert.deepEqual(sent(cast('scout')), [{ type: 'skill', skill: 'scout' }]);
+  const shield = cast('shield');
+  assert.match(shield.container.children[1].innerHTML, /data-bss-act="shieldShip"/, 'the ships to protect are offered');
+  tapSkill(shield, 'shieldShip', 2);
+  assert.deepEqual(sent(shield), [{ type: 'skill', skill: 'shield', shipId: 2 }]);
+  assert.match(cast('torpedo').container.children[1].innerHTML, /is-active" data-bss-act="skill" data-bss-val="ult"/);
+});
+
+test('battleship renderer: a sunk ship is announced once, also when a sonar follows or a bomb sank it', () => {
+  const env = createMockEnv({ width: 900 });
+  const s = skillsBattle('air');
+  const go = (move, seat) => {
+    assert.equal(battleship.handleMove(move, s, seat), null);
+    env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+  };
+  const count = (key) => env.announced.filter((t) => t.startsWith(key)).length;
+  env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+  go({ r: 9, c: 9 }, 0);
+  go({ r: 4, c: 0 }, 1);
+  go({ r: 9, c: 8 }, 0);
+  go({ r: 4, c: 1 }, 1); // my destroyer goes down
+  assert.equal(count('bs_ann_sunk_yours'), 1);
+  s.energy = [8, 8];
+  go({ type: 'skill', skill: 'sonar', r: 5, c: 5 }, 0);
+  go({ type: 'skill', skill: 'sonar', r: 5, c: 5 }, 1);
+  assert.equal(count('bs_ann_sunk_yours'), 1, 'no shot was fired, so nothing sank again');
+
+  // The bomb's first two cells sink the destroyer, its last cell is a miss
+  go({ r: 4, c: 0 }, 0);
+  go({ r: 9, c: 9 }, 1);
+  go({ type: 'skill', skill: 'bomb', r: 4, c: 1 }, 0);
+  assert.equal(s.lastShotResult.result, 'miss');
+  assert.equal(count('bs_ann_sank'), 0, 'the sinking shot is still in the air');
+  for (let i = 0; i < 40 && env.rafQueue.length; i++) env.stepRaf(100);
+  assert.equal(count('bs_ann_sank'), 1);
+});
+
+const hitMarkers = (env) => env.mainCanvas.getContext('2d').calls.filter((c) => c.startsWith('rgba(255, 110, 40')).length;
+
+test('battleship renderer: the shots of a skill land one after another, on either board', () => {
+  for (const shooter of [0, 1]) {
+    const env = createMockEnv({ width: 900 });
+    const s = skillsBattle('air');
+    s.currentPlayer = shooter;
+    s.energy = [8, 8];
+    env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+    assert.equal(battleship.handleMove({ type: 'skill', skill: 'bomb', r: 1, c: 1 }, s, shooter), null);
+    assert.deepEqual(s.lastSkill.shots.map((x) => x.result), Array(5).fill('hit'));
+    env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+    let idle = false;
+    env.renderer.whenIdle(() => { idle = true; });
+    const seen = [];
+    for (let i = 0; i < 60 && env.rafQueue.length; i++) {
+      env.stepRaf(50);
+      const n = hitMarkers(env);
+      if (n !== seen[seen.length - 1]) seen.push(n);
+      if (n < 5) assert.equal(idle, false, 'the result page waits');
+    }
+    assert.deepEqual(seen, [0, 1, 2, 3, 4, 5], 'seat ' + shooter);
+    assert.equal(idle, true);
+  }
+});
+
+test('battleship renderer: a shot that arrives during my skill waits for it and both are shown in the end', () => {
+  const env = createMockEnv({ width: 900 });
+  const s = skillsBattle('air');
+  s.energy = [8, 8];
+  const show = () => env.renderer.render(battleship.playerView(s, 0), env.container, 0, null);
+  show();
+  assert.equal(battleship.handleMove({ type: 'skill', skill: 'bomb', r: 1, c: 1 }, s, 0), null);
+  show();
+  env.stepRaf(50);
+  assert.equal(battleship.handleMove({ r: 0, c: 0 }, s, 1), null);
+  show();
+  env.stepRaf(50);
+  assert.equal(hitMarkers(env), 0, 'neither the bomb nor the answer is shown early');
+  for (let i = 0; i < 80 && env.rafQueue.length; i++) env.stepRaf(50);
+  assert.equal(hitMarkers(env), 6);
 });

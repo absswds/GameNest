@@ -1,6 +1,9 @@
 // Quick Quiz (快问快答) — Simultaneous 4-choice trivia race (1-8 players)
 
+const shuffle = require('./lib/shuffle');
+const shuffledCopy = (list) => shuffle(list.slice());
 const QUESTIONS = require('./quizrace-questions');
+const { wordLang } = require('./lib/word-langs');
 
 const CATEGORIES = ['all', 'general', 'geography', 'science', 'history', 'nature', 'sports', 'culture', 'food', 'idiom', 'life', 'cncult', 'anime', 'mental'];
 const QUESTION_DIFFS = ['mixed', 'easy', 'normal', 'hard'];
@@ -9,9 +12,38 @@ const QUESTION_COUNTS = [10, 15, 20];
 const QUESTION_TIMES = [10, 15, 20];
 const REVEAL_SECONDS = 3;
 
-const QUESTION_BY_ID = new Map();
-for (let i = 0; i < QUESTIONS.length; i++) {
-  QUESTION_BY_ID.set(QUESTIONS[i].id, QUESTIONS[i]);
+// Other languages have a part of the same questions (options in the same order) plus sayings of their own
+const MORE = {
+  ja: require('./lib/words/quiz-ja'),
+  ko: require('./lib/words/quiz-ko'),
+  es: require('./lib/words/quiz-es'),
+};
+
+const QUESTION_BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]));
+const POOLS = {};
+for (const [lang, bank] of Object.entries(MORE)) {
+  for (const [id, text] of Object.entries(bank.questions)) QUESTION_BY_ID.get(id)[lang] = text;
+  const sayings = bank.proverbs.map((p, i) => {
+    const text = { q: p.q, opts: p.opts };
+    // Nobody else has this one, so everyone in the room reads it as it is
+    return { id: `${lang}-p${i + 1}`, cat: 'idiom', diff: p.diff, zh: text, en: text, [lang]: text, answer: 0 };
+  });
+  for (const q of sayings) QUESTION_BY_ID.set(q.id, q);
+  // Sums are only digits: they need no translation
+  POOLS[lang] = QUESTIONS.filter((q) => q[lang] || q.cat === 'mental').concat(sayings);
+}
+const LANGS = ['zh', 'en', ...Object.keys(MORE)];
+const questionsIn = (lang) => POOLS[lang] || QUESTIONS;
+
+// The question in every language it has; perm = the order of the options
+function inEveryLanguage(q, perm) {
+  const out = {};
+  for (const lang of LANGS) {
+    if (!q[lang]) continue;
+    const opts = Array.isArray(q[lang].opts) ? q[lang].opts : [];
+    out[lang] = { q: q[lang].q || '', opts: perm ? perm.map((i) => opts[i]) : opts.slice() };
+  }
+  return out;
 }
 
 exports.name = 'quizrace';
@@ -22,17 +54,7 @@ exports.QUESTION_DIFFS = QUESTION_DIFFS;
 exports.QUESTION_COUNTS = QUESTION_COUNTS;
 exports.QUESTION_TIMES = QUESTION_TIMES;
 exports.REVEAL_SECONDS = REVEAL_SECONDS;
-
-function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = a[i];
-    a[i] = a[j];
-    a[j] = tmp;
-  }
-  return a;
-}
+exports.questionsIn = questionsIn;
 
 function computeRanking(state) {
   const n = state.playerCount || 0;
@@ -85,8 +107,7 @@ function startQuestion(state, index) {
     id: item.id,
     cat: item.cat,
     diff: item.diff,
-    zh: { q: item.zh.q, opts: item.zh.opts.slice() },
-    en: { q: item.en.q, opts: item.en.opts.slice() },
+    ...inEveryLanguage(item),
   };
   state.answer = item.answer;
   state.isDouble = index >= totalQ - 3;
@@ -184,34 +205,28 @@ exports.initGame = (state, playerCount) => {
   const rawQd = typeof opts.questionDiff === 'string' ? opts.questionDiff.trim().toLowerCase() : 'mixed';
   const questionDiff = QUESTION_DIFFS.includes(rawQd) ? rawQd : 'mixed';
 
-  let pool = category === 'all' ? QUESTIONS : QUESTIONS.filter((q) => q.cat === category);
-  if (pool.length < totalQuestions) pool = QUESTIONS;
+  const bank = questionsIn(wordLang(state));
+  let pool = category === 'all' ? bank : bank.filter((q) => q.cat === category);
+  if (pool.length < totalQuestions) pool = bank;
   let picked;
   if (questionDiff === 'mixed') {
-    picked = shuffle(pool).slice(0, totalQuestions);
+    picked = shuffledCopy(pool).slice(0, totalQuestions);
   } else {
     // Only the chosen level; if the pool is too small, fill with the closest levels.
     const want = DIFF_LEVEL[questionDiff];
     const near = (q) => Math.abs((q.diff || 2) - want);
-    const exact = shuffle(pool.filter((q) => near(q) === 0));
-    const rest = shuffle(pool.filter((q) => near(q) !== 0)).sort((a, b) => near(a) - near(b));
+    const exact = shuffledCopy(pool.filter((q) => near(q) === 0));
+    const rest = shuffledCopy(pool.filter((q) => near(q) !== 0)).sort((a, b) => near(a) - near(b));
     picked = exact.concat(rest).slice(0, totalQuestions);
-    picked = shuffle(picked);
+    picked = shuffledCopy(picked);
   }
   const deck = picked.map((q) => {
-    const perm = shuffle([0, 1, 2, 3]);
+    const perm = shuffledCopy([0, 1, 2, 3]);
     return {
       id: q.id,
       cat: q.cat,
       diff: q.diff,
-      zh: {
-        q: q.zh.q,
-        opts: perm.map((idx) => q.zh.opts[idx]),
-      },
-      en: {
-        q: q.en.q,
-        opts: perm.map((idx) => q.en.opts[idx]),
-      },
+      ...inEveryLanguage(q, perm),
       answer: perm.indexOf(q.answer),
     };
   });
@@ -404,14 +419,7 @@ exports.playerView = (state, playerIndex) => {
         id: state.question.id,
         cat: state.question.cat,
         diff: state.question.diff,
-        zh: {
-          q: state.question.zh ? state.question.zh.q : '',
-          opts: state.question.zh && Array.isArray(state.question.zh.opts) ? state.question.zh.opts.slice() : [],
-        },
-        en: {
-          q: state.question.en ? state.question.en.q : '',
-          opts: state.question.en && Array.isArray(state.question.en.opts) ? state.question.en.opts.slice() : [],
-        },
+        ...inEveryLanguage(state.question),
       }
     : null;
 
@@ -432,6 +440,7 @@ exports.playerView = (state, playerIndex) => {
     isDouble: Boolean(state.isDouble),
     questionStartedAt: state.questionStartedAt || 0,
     deadline: state.deadline || 0,
+    msLeft: state.deadline ? Math.max(0, state.deadline - Date.now()) : 0, // for clients: their clock may be off
     choices,
     myChoice:
       typeof playerIndex === 'number' && Array.isArray(state.choices) && playerIndex >= 0 && playerIndex < n

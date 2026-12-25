@@ -120,11 +120,7 @@
     return html + '</table>';
   }
 
-  function escapeHtml(str) {
-    return String(str).replace(/[&<>"']/g, function(ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  var escapeHtml = window.escapeHtml;
 
   // ---- Card type detection (client-side) ----
   // Mirrors detectType / canBeat in games/bigtwo.js (tests/bigtwo-renderer.test.js checks they agree).
@@ -194,13 +190,18 @@
     return (newPlay.suit || 0) > (lastPlay.suit || 0);
   }
 
-  window._btRules = { detectType: _detectType, canBeat: _canBeat };
+  window._btRules = { detectType: _detectType, canBeat: _canBeat, needsD3: _needsD3 };
 
   function _getCardById(hand, id) {
     for (var i = 0; i < hand.length; i++) {
       if (hand[i].id === id) return hand[i];
     }
     return null;
+  }
+
+  // The very first play of a game has to contain the 3 of diamonds
+  function _needsD3(state, cards) {
+    return state._opened === false && !cards.some(function(c) { return c.id === '3d'; });
   }
 
   function isSelectionPlayable(state, selfIdx) {
@@ -221,7 +222,7 @@
     var next = state.hands[(selfIdx + 1) % state.hands.length] || [];
     var mustBeHighest = state.oneCardRule && playType.type === 'single' && next.length === 1 &&
       hand.some(function(h) { return _cardVal(h) > _cardVal(cards[0]); });
-    return canBeat && !mustBeHighest;
+    return canBeat && !mustBeHighest && !_needsD3(state, cards);
   }
 
   window._btClearSel = function() {
@@ -270,8 +271,9 @@
       var next = state.hands[(selfIdx + 1) % state.hands.length] || [];
       var mustBeHighest = state.oneCardRule && playType.type === 'single' && next.length === 1 &&
         hand.some(function(h) { return _cardVal(h) > _cardVal(cards[0]); });
-      var note = mustBeHighest ? 'bt_hint_must_highest' : isFree ? 'bt_hint_free' : canBeat ? 'bt_hint_can_beat' : 'bt_hint_cannot_beat';
-      html = playType.name + ' <span class="' + (canBeat && !mustBeHighest ? 'ok' : 'bad') + '">' + _t(note) + '</span>';
+      var needsD3 = _needsD3(state, cards);
+      var note = needsD3 ? 'bt_hint_needs_d3' : mustBeHighest ? 'bt_hint_must_highest' : isFree ? 'bt_hint_free' : canBeat ? 'bt_hint_can_beat' : 'bt_hint_cannot_beat';
+      html = playType.name + ' <span class="' + (canBeat && !mustBeHighest && !needsD3 ? 'ok' : 'bad') + '">' + _t(note) + '</span>';
     }
     window.CardTable.status(table, html, mine);
   }
