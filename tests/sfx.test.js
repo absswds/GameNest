@@ -367,6 +367,7 @@ function createRendererEnv(rendererRelPath) {
   sandbox.globalThis = sandbox;
 
   const code = fs.readFileSync(path.join(ROOT, rendererRelPath), 'utf8');
+  vm.runInNewContext(require('./util-source'), sandbox);
   vm.runInNewContext(code, sandbox, { filename: rendererRelPath });
 
   return { sandbox, sfxCalls, hapticCalls, moves, container: new FakeEl('div') };

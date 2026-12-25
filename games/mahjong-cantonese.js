@@ -56,17 +56,18 @@ function findChowPairs(hand, tile) {
   return pairs;
 }
 
-// Can `player` win by claiming `tile`? (hand + tile + melds = winning hand)
-function canWinWith(state, player, tile) {
-  const test = state.hands[player].slice();
-  test.push(tile);
-  return core.huCheck(test, state.melds[player], getCfg(state)).win;
+// Can `player` win by claiming `tile`? null, or the error key. A winning shape below 起胡番数 is
+// refused here, so nobody is offered a win that cannot stand.
+function claimWinError(state, player, tile) {
+  const test = state.hands[player].concat([tile]);
+  if (!core.huCheck(test, state.melds[player], getCfg(state)).win) return 'mj_not_winning';
+  return exports.winAllowed(state, test, state.melds[player], false) ? null : 'mj_not_enough_fan';
 }
 
 // Determine which claim types `player` can perform on `tile` (discarded by `discarder`).
 function eligibleClaims(state, player, tile, discarder) {
   const claims = [];
-  if (canWinWith(state, player, tile)) claims.push('win');
+  if (!claimWinError(state, player, tile)) claims.push('win');
   if (countMatching(state.hands[player], tile.k, tile.n) >= 3) claims.push('kong');
   if (countMatching(state.hands[player], tile.k, tile.n) >= 2) claims.push('pung');
   // chow only from upstream (the player immediately after discarder)
@@ -205,9 +206,14 @@ exports.handleMove = function (data, state, playerIndex) {
         state.hands[playerIndex].push(rep);
         sortHand(state.hands[playerIndex]);
         state.drawn = rep.id;
+        state._gangShangHua = true; // 杠后补牌，若胡牌则算杠上花
+        state._afterClaim = false;
+      } else {
+        state.drawn = null;
+        state._gangShangHua = false;
+        state._afterClaim = true;
       }
       state.hasDrawn = true;
-      state._gangShangHua = true; // 杠后补牌，若胡牌则算杠上花
       state.phase = 'play';
       state.lastDiscard = null;
       return null;
@@ -225,9 +231,14 @@ exports.handleMove = function (data, state, playerIndex) {
         state.hands[playerIndex].push(rep);
         sortHand(state.hands[playerIndex]);
         state.drawn = rep.id;
+        state._gangShangHua = true;
+        state._afterClaim = false;
+      } else {
+        state.drawn = null;
+        state._gangShangHua = false;
+        state._afterClaim = true;
       }
       state.hasDrawn = true;
-      state._gangShangHua = true;
       state.phase = 'play';
       state.lastDiscard = null;
       return null;
@@ -310,7 +321,8 @@ exports.handleMove = function (data, state, playerIndex) {
       if (countMatching(state.hands[playerIndex], tile.k, tile.n) < 3) return 'mj_cannot_kong';
       claim.responses[playerIndex] = { type: 'kong' };
     } else if (d.type === 'win') {
-      if (!canWinWith(state, playerIndex, tile)) return 'mj_not_winning';
+      const winErr = claimWinError(state, playerIndex, tile);
+      if (winErr) return winErr;
       claim.responses[playerIndex] = { type: 'win' };
     } else {
       return 'mj_invalid_claim';
@@ -342,22 +354,6 @@ function resolveClaims(state) {
     }
   }
 
-  // A win below _minFan cannot stand. Demote it to a pass and re-resolve the
-  // remaining responses so the round always continues. Resolving *before* we null
-  // claim (and returning an error) kept the room in phase 'claim' with claim=null
-  // and winner unset, which made the caller dereference a null claim and crash.
-  if (best && best.type === 'win' && state._minFan && state._minFan > 0) {
-    const p = best.player;
-    const test = state.hands[p].slice();
-    test.push(tile);
-    const info = core.huCheck(test, state.melds[p], getCfg(state));
-    var scoreInfo = scoreHand(test, state.melds[p], info, false, state.wall.length, state);
-    if (scoreInfo.fan < state._minFan) {
-      claim.responses[p] = { type: 'pass' };
-      return resolveClaims(state);
-    }
-  }
-
   state.claim = null;
 
   if (!best) {
@@ -373,7 +369,6 @@ function resolveClaims(state) {
     test.push(tile);
     const info = core.huCheck(test, state.melds[p], getCfg(state));
     var scoreInfo = scoreHand(test, state.melds[p], info, false, state.wall.length, state);
-    // 起胡番数已在上方 demote 检查中保证 >= _minFan（不满足的 win 已被降级为 pass）
     state.winner = p;
     state.winInfo = { type: info.type, from: claim.discarder, fan: scoreInfo.fan, details: scoreInfo.details };
     // 买码：胡牌后从牌尾买牌加分
@@ -460,7 +455,7 @@ function resolveClaims(state) {
 //    when no pattern scores
 //  - 自摸 = +1 always stacks on top (counted here, so core is called with selfDraw:false)
 function scoreHand(hand, melds, winInfo, selfDraw, wallCount, state, gangShangHua) {
-  var result = core.countFanDetailed(hand, melds, winInfo, CANTONESE, {
+  var result = core.countFanDetailed(hand, melds, winInfo, getCfg(state), {
     selfDraw: false,
     wallCount: wallCount || 0,
   });
@@ -529,8 +524,20 @@ exports.setCurrentActor = function (state) {
   }
 };
 
+// Can this seat press 胡 right now? Counts 起胡番数, which the client cannot work out by itself.
+function canWinNow(state, seat) {
+  const hand = state.hands[seat];
+  if (!Array.isArray(hand)) return false;
+  if (state.phase === 'claim' && state.claim) {
+    return exports.getCurrentActor(state) === seat && !claimWinError(state, seat, state.claim.tile);
+  }
+  return state.phase === 'play' && state.currentPlayer === seat && !!state.hasDrawn && !state._afterClaim &&
+    exports.winAllowed(state, hand, state.melds[seat], true);
+}
+
 exports.playerView = function (state, playerIndex) {
   return {
+    canWin: canWinNow(state, playerIndex),
     phase: state.phase,
     currentPlayer: state.currentPlayer,
     dealer: state.dealer,
@@ -548,9 +555,19 @@ exports.playerView = function (state, playerIndex) {
       if (i === playerIndex || state.phase === 'over') return h.map(t => ({ k: t.k, n: t.n, id: t.id }));
       return h.length;
     }),
-    melds: state.melds.map(m => m.map(md => ({
-      type: md.type, from: md.from, tiles: md.tiles.map(t => ({ k: t.k, n: t.n, id: t.id })),
-    }))),
+    melds: state.melds.map((m, seat) => m.map(md => {
+      const concealedSelf = md.type === 'kong' && (!md.tiles || md.tiles.length === 0);
+      const out = {
+        type: md.type,
+        from: md.from,
+        tiles: (md.tiles || []).map(t => ({ k: t.k, n: t.n, id: t.id })),
+      };
+      if (concealedSelf) {
+        if (seat === playerIndex && md.tile) out.tile = { k: md.tile.k, n: md.tile.n };
+        else out.concealed = true;
+      }
+      return out;
+    })),
     // _discardSeq 必须一起下发：渲染器靠它把四家的弃牌还原成全局出牌顺序，
     // 丢掉就会退化成按玩家分组堆叠（排序全为 0，sort 成了空操作）
     discards: state.discards.map(d => d.map(t => ({ k: t.k, n: t.n, id: t.id, _discardSeq: t._discardSeq }))),
@@ -574,3 +591,5 @@ exports.playerView = function (state, playerIndex) {
     _wildcard: state._wildcard === true,
   };
 };
+
+require('./lib/mahjong-rounds').install(exports);

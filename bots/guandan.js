@@ -9,10 +9,10 @@ const { botName } = require('./lib/bot-name');
 const { isNightmare, pickFor } = require('./lib/difficulty');
 const { sampleSearch, dealInto } = require('./lib/sample-search');
 
-// Provisional
+// bot-tier-eval --dup (2026-12-22): hard vs normal 67%, normal vs easy 88%, hard vs easy 97% (n=100)
 const PICK = {
-  temp: { easy: 60, normal: 15 },
-  maxLoss: { easy: 250, normal: 40 },
+  temp: { easy: 24, normal: 9 },
+  maxLoss: { easy: 96, normal: 36 },
 };
 
 const ALL_RANKS = P.LEVELS.concat(['SJ', 'BJ']);

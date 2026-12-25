@@ -8,16 +8,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
-// What the result overlay says for one seat: runs the decision part of showResult() from room-client.js.
-function resultFor(game, state, winner, playerIndex) {
-  const src = read('public/js/room-client.js');
-  const from = src.indexOf('function showResult(winner) {') + 'function showResult(winner) {'.length;
-  const body = src.slice(from, src.indexOf('resultEl.textContent = txt;', from));
-  const run = new Function('game', 'state', 'winner', 'playerIndex', 'match', 'SIDE_LAYOUT_GAMES', 'el', '_t', 'esc',
-    'exitFullscreen', 'txResultTable', 'scoreRankTable', 'window', body + '\nreturn { txt, sub, isWin, subHtml };');
-  return run(game, state, winner, playerIndex, null, [], {}, (k) => k, String, () => {}, () => 'table',
-    (winners, a, b, c, totals) => 'table:' + winners + ':' + totals, {});
-}
+const { resultFor } = require('./result-hooks');
 
 // ---- texas ----
 function texasShowdown(hands, chips, totalBet, community) {
@@ -42,17 +33,17 @@ test('texas: unmatched chips coming back do not make the loser a winner', () => 
   assert.deepEqual(s.chips, [500, 1000]);
   assert.deepEqual(s.showdownWinners, [1]);
   assert.equal(s.winner, 1);
-  assert.equal(resultFor('texas', s, s.winner, 0).txt, 'you_lose');
-  assert.equal(resultFor('texas', s, s.winner, 1).txt, 'you_win');
+  assert.equal(resultFor('texas', s, s.winner, 0).outcome, 'lose');
+  assert.equal(resultFor('texas', s, s.winner, 1).outcome, 'win');
 });
 
 test('texas: everyone who splits the pot sees a win', () => {
   const { tx, s } = texasShowdown([['2c', '3d'], ['2d', '3h'], ['2h', '3s']], [100, 100, 100], [50, 50, 50], ['As', 'Kd', 'Qc', 'Jh', '10s']);
   for (let i = 0; i < 3; i++) assert.equal(tx.handleMove({ action: 'check' }, s, s.currentPlayer), null);
   assert.deepEqual(s.showdownWinners, [0, 1, 2]);
-  for (const seat of [0, 1, 2]) assert.equal(resultFor('texas', s, s.winner, seat).isWin, true, 'seat ' + seat);
+  for (const seat of [0, 1, 2]) assert.equal(resultFor('texas', s, s.winner, seat).outcome, 'win', 'seat ' + seat);
   // once one seat holds every chip, only that champion wins
-  assert.equal(resultFor('texas', { chips: [0, 900], sessionOver: true, showdownWinners: [0, 1] }, 1, 0).isWin, false);
+  assert.equal(resultFor('texas', { chips: [0, 900], sessionOver: true, showdownWinners: [0, 1] }, 1, 0).outcome, 'lose');
 });
 
 // ---- mahjong ----
@@ -184,8 +175,8 @@ test('doudizhu: the result line names the side that won, for winners and losers 
     const farmers = resultFor('doudizhu', { landlord: 0, totalRounds: 1 }, -3, seat);
     assert.equal(lord.sub, 'landlord_win');
     assert.equal(farmers.sub, 'farmer_win');
-    assert.equal(lord.isWin, seat === 0);
-    assert.equal(farmers.isWin, seat !== 0);
+    assert.equal(lord.outcome === 'win', seat === 0);
+    assert.equal(farmers.outcome === 'win', seat !== 0);
   }
 });
 
@@ -238,14 +229,14 @@ test('doudizhu: a match of several rounds goes to the highest total, ties share 
   assert.equal(s.phase, 'over');
   assert.equal(s.winner, 0, 'the landlord lost the last round but leads the match');
   assert.deepEqual(s.winners, [0]);
-  assert.equal(resultFor('doudizhu', s, s.winner, 0).txt, 'you_win');
-  assert.equal(resultFor('doudizhu', s, s.winner, 1).txt, 'you_lose');
+  assert.equal(resultFor('doudizhu', s, s.winner, 0).outcome, 'win');
+  assert.equal(resultFor('doudizhu', s, s.winner, 1).outcome, 'lose');
 
   const tied = ddzLastRound(3, [-200, 100, 100], true);
   assert.deepEqual(tied.winners, [1, 2]);
-  for (const seat of [1, 2]) assert.equal(resultFor('doudizhu', tied, tied.winner, seat).isWin, true);
-  assert.match(resultFor('doudizhu', tied, tied.winner, 2).subHtml, /ddz_result_tie/);
-  assert.equal(resultFor('doudizhu', tied, tied.winner, 0).isWin, false);
+  for (const seat of [1, 2]) assert.equal(resultFor('doudizhu', tied, tied.winner, seat).outcome, 'win');
+  assert.match(resultFor('doudizhu', tied, tied.winner, 2).html, /ddz_result_tie/);
+  assert.equal(resultFor('doudizhu', tied, tied.winner, 0).outcome, 'lose');
 
   const single = ddzLastRound(1, [0, 0, 0], true);
   assert.equal(single.winner, -3, 'one round keeps the team result');

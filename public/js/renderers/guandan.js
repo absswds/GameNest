@@ -102,9 +102,7 @@
     return String(t(key)).replace(/%s/g, function () { return args.length ? args.shift() : ''; });
   }
 
-  function esc(v) {
-    return window.CardTable.esc(v);
-  }
+  var esc = window.escapeHtml;
 
   function playerName(idx) {
     if (window.getPlayerName) return window.getPlayerName(idx);
@@ -588,7 +586,36 @@
     window.CardTable.refreshHand(table);
   }
 
+  function resultTable(state, r) {
+    var winTeam = r.winner === -2 ? 0 : 1;
+    var myTeam = r.me % 2;
+    var ranks = state.teamLevelRanks || ['2', '2'];
+    var rr = state.roundResult || {};
+    var order = Array.isArray(rr.finishOrder) ? rr.finishOrder : [];
+    var finishKeys = ['gd_rank_1', 'gd_rank_2', 'gd_rank_3', 'gd_rank_4'];
+    var h = '<div class="res-camp">' + r.esc(r.t(winTeam === myTeam ? 'gd_win_our_team' : 'gd_win_opp_team')) + '</div>';
+    h += '<div style="font-size:13px;margin:6px 0 8px;">' +
+      r.esc(r.t('gd_our_team')) + ': <b>' + r.esc(ranks[myTeam]) + '</b> · ' +
+      r.esc(r.t('gd_opp_team')) + ': <b>' + r.esc(ranks[1 - myTeam]) + '</b></div>';
+    if (order.length === 4) {
+      h += '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.esc(r.t('gd_tbl_finish')) + '</th><th class="pdk-name">' + r.esc(r.t('gd_tbl_player')) + '</th><th>' + r.esc(r.t('gd_tbl_team')) + '</th></tr></thead><tbody>';
+      order.forEach(function(seat, pos) {
+        var teamLbl = (seat % 2 === myTeam) ? r.t('gd_our_team') : r.t('gd_opp_team');
+        h += '<tr' + (seat === r.me ? ' class="me"' : '') + '><td>' + r.esc(r.t(finishKeys[pos])) + '</td>' + r.nameCell(seat, seat % 2 === winTeam) + '<td>' + r.esc(teamLbl) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    return h;
+  }
+
+  // -2 / -3: the team of seats 0 and 2 / of seats 1 and 3
+  function result(state, r) {
+    var won = Array.isArray(state.winners) ? state.winners.indexOf(r.me) >= 0 : r.me % 2 === (r.winner === -2 ? 0 : 1);
+    return { outcome: won ? 'win' : 'lose', html: resultTable(state, r) };
+  }
+
   window.gameRenderers.set('guandan', {
+    result: result,
     init: function (container) {
       if (window._gdTimer) { clearInterval(window._gdTimer); window._gdTimer = null; }
       window.injectStylesOnce('gd-styles', STYLES);

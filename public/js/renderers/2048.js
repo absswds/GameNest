@@ -150,7 +150,7 @@
   }
 
   function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
-  function escHtml(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var escHtml = window.escapeHtml;
 
   // One row per player (humans and bots) with their score; falls back to you + room best
   function raceRows(state, mine, best) {
@@ -269,11 +269,24 @@
   function stopAnimLoop() {
     animState.running = false;
     animState.pops = {};
+    animState.slide = null;
     if (animState.rafId) { cancelAnimationFrame(animState.rafId); animState.rafId = null; }
+  }
+
+  // On screen: false once the room went back to waiting (the listeners below stay for good)
+  function isActive() {
+    return !!(_container && _container.getClientRects().length);
+  }
+
+  // Keys and swipes are moves only for a seat that can still play; otherwise they scroll the page
+  function canPlay() {
+    var s = window._g2048State;
+    return isActive() && _playerIndex >= 0 && !!s && s.winner === null && s.alive !== false;
   }
 
   function animTick(now) {
     if (!animState.running) return;
+    if (!isActive()) { stopAnimLoop(); return; }
     now = now || performance.now();
     var POP_MS = 160;
 
@@ -467,6 +480,8 @@
     W: 'up', S: 'down', A: 'left', D: 'right',
   };
   function onKeyDown(e) {
+    if (!canPlay()) return;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || e.target.isContentEditable)) return;
     var dir = KEY_MAP[e.key];
     if (!dir) return;
     e.preventDefault();
@@ -476,11 +491,12 @@
   // ---- Input: touch swipe ----
   var touchStart = null;
   function onTouchStart(e) {
+    if (!canPlay()) { touchStart = null; return; }
     var tch = e.changedTouches[0];
     touchStart = { x: tch.clientX, y: tch.clientY };
   }
   function onTouchEnd(e) {
-    if (!touchStart) return;
+    if (!touchStart || !canPlay()) return;
     var tch = e.changedTouches[0];
     var dx = tch.clientX - touchStart.x;
     var dy = tch.clientY - touchStart.y;
@@ -491,7 +507,13 @@
     else window.makeGameMove({ dir: dy > 0 ? 'down' : 'up' });
   }
 
+  // -2: a solo run got stuck
+  function result(state, r) {
+    if (r.winner === -2) return { outcome: 'lose', sub: r.t('g2048_solo_lost'), status: r.t('g2048_solo_lost') };
+  }
+
   window.gameRenderers.set('2048', {
+    result: result,
     init: function (container) {
       injectStylesOnce('g2048Styles', STYLES);
       _container = container;
@@ -517,13 +539,14 @@
 
       _timerEnd = 0;
       if (_timerRaf) { clearInterval(_timerRaf); _timerRaf = null; }
+      stopAnimLoop();
 
       computeLayout();
 
       if (!_inited) {
         _inited = true;
-        window.addEventListener('resize', function () { computeLayout(); drawFrame(); });
-        window.addEventListener('scroll', function () { drawFrame(); }, { passive: true });
+        window.addEventListener('resize', function () { if (!isActive()) return; computeLayout(); drawFrame(); });
+        window.addEventListener('scroll', function () { if (!isActive()) return; drawFrame(); }, { passive: true });
         window.addEventListener('keydown', onKeyDown);
         document.addEventListener('touchstart', onTouchStart, { passive: true });
         document.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -539,16 +562,19 @@
       if (!ctx) ctx = canvas.getContext('2d');
       computeLayout();
       // Plan the slide first so the new board does not flash in before it; then draw at least once.
-      triggerPopAnims(prev, state.board);
+      // Someone who is only watching has no board, just the race.
+      if (state.board) {
+        triggerPopAnims(prev, state.board);
+        window._g2048Prev = state.board.map(function (r) { return r.slice(); });
+      }
       drawFrame();
-      window._g2048Prev = state.board.map(function (r) { return r.slice(); });
 
       var scoreEl = document.getElementById('g2048Score');
       var bestEl = document.getElementById('g2048Best');
       var maxEl = document.getElementById('g2048Max');
       updateSides(state);
       updateOpponents(state);
-      if (scoreEl) scoreEl.textContent = state.score;
+      if (scoreEl) scoreEl.textContent = state.score || 0;
       if (bestEl) bestEl.textContent = state.highScore;
       if (maxEl) maxEl.textContent = state.maxTile;
 
@@ -569,7 +595,9 @@
         if (winner !== null && winner !== undefined) {
           hintEl.textContent = winner === -1
             ? t('draw', '平局')
-            : (winner === _playerIndex ? t('you_win', '你赢了') : t('opponent_wins', '对手获胜'));
+            : winner === -2
+              ? t('g2048_solo_lost', '无路可走，挑战失败')
+              : (winner === _playerIndex ? t('you_win', '你赢了') : t('opponent_wins', '对手获胜'));
           hintEl.style.color = winner === _playerIndex ? '#c8a45c' : 'var(--text-muted)';
         } else if (state.alive === false) {
           hintEl.textContent = t('g2048_lock', '已锁定，等待其他玩家');

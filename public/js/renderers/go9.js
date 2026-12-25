@@ -318,6 +318,10 @@
   }
 
   window.gameRenderers.set('go9', {
+    hintSpots: function(move) {
+      if (move.row === undefined) return null;
+      return { canvas: canvas, width: W, at: [{ x: margin + move.col * cs, y: margin + move.row * cs, w: cs, h: cs }] };
+    },
     init: function(container) {
       stopAnim();
       _playerIndex = null;
@@ -331,12 +335,14 @@
       var _goLang = window.__ACTIVE_LANG === 'en' ? 'en' : 'zh';
       var _goCat = window.__LANG && window.__LANG[_goLang] && window.__LANG[_goLang].catalog && window.__LANG[_goLang].catalog.go9;
       var _goLabel = String((_goInfo && _goInfo.name) || (_goCat && _goCat.name) || (_goLang === 'en' ? 'Go 9x9' : '围棋 9路')).replace(/"/g, '&quot;');
+      // On a phone held sideways the board is narrower than the two buttons and the hint: one line, wider than the board
+      if (window.injectStylesOnce) window.injectStylesOnce('go-actions-styles', '@media (orientation: landscape) and (max-height: 540px) { .go-actions { width: max-content; gap: 8px !important; flex-wrap: nowrap !important; } .go-actions .btn { padding: 8px 16px !important; font-size: 14px !important; } #goInfo { font-size: 13px !important; } }');
       container.innerHTML = `
         <div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;">
           <canvas id="goCanvas" role="img" aria-label="` + _goLabel + `" style="width:100%;display:block;border-radius:18px;box-shadow:0 4px 24px rgba(0,0,0,.08);touch-action:manipulation;"></canvas>
-          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:center;">
+          <div class="go-actions" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:center;">
             <button id="goPassBtn" class="btn btn-outline btn-sm" style="padding:12px 32px;font-size:16px;border-radius:28px;">` + (window.GameIcons ? window.GameIcons.inHtml(_t('go_pass')) : _t('go_pass')) + `</button>
-            <button id="goAcceptBtn" class="btn btn-primary btn-sm" style="display:none;padding:12px 24px;font-size:16px;border-radius:28px;">` + _t('go_accept') + `</button>
+            <button id="goAcceptBtn" class="btn btn-primary btn-sm" style="display:none;width:auto;padding:12px 24px;font-size:16px;border-radius:28px;">` + _t('go_accept') + `</button>
             <button id="goResumeBtn" class="btn btn-outline btn-sm" style="display:none;padding:12px 24px;font-size:16px;border-radius:28px;">` + _t('go_resume') + `</button>
             <div id="goInfo" style="font-size:15px;color:var(--text);text-align:center;font-weight:600;min-width:160px;line-height:1.5;"></div>
           </div>

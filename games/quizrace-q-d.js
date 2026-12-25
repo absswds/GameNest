@@ -3,11 +3,11 @@ module.exports = [
   // 依据: 植物分类学常识
   { id: 'fun1', cat: 'nature', diff: 1, zh: { q: '从植物学分类来看，以下哪种水果属于真正的浆果？', opts: ['香蕉', '草莓', '黑莓', '苹果'] }, en: { q: 'Botanically speaking, which fruit is a true berry?', opts: ['Banana', 'Strawberry', 'Blackberry', 'Apple'] }, answer: 0 },
   // 依据: 天体物理学与行星公转自转常识
-  { id: 'fun2', cat: 'science', diff: 2, zh: { q: '太阳系中，哪颗行星上的一天比它的一年还要长？', opts: ['水星', '金星', '火星', '木星'] }, en: { q: 'On which planet is one day longer than one year?', opts: ['Mercury', 'Venus', 'Mars', 'Jupiter'] }, answer: 1 },
+  { id: 'fun2', cat: 'science', diff: 2, zh: { q: '太阳系中，哪颗行星上的一天比它的一年还要长？', opts: ['土星', '金星', '火星', '木星'] }, en: { q: 'On which planet is one day longer than one year?', opts: ['Saturn', 'Venus', 'Mars', 'Jupiter'] }, answer: 1 },
   // 依据: 海洋生物学常识
   { id: 'fun3', cat: 'nature', diff: 1, zh: { q: '章鱼体内的血液通常呈现什么颜色？', opts: ['红色', '绿色', '蓝色', '透明色'] }, en: { q: 'What color is the blood of an octopus?', opts: ['Red', 'Green', 'Blue', 'Clear'] }, answer: 2 },
   // 依据: 考古学与古生物年表
-  { id: 'fun4', cat: 'history', diff: 3, zh: { q: '古埃及建造吉萨大金字塔时，地球上还活着哪种动物？', opts: ['霸王龙', '渡渡鸟', '剑齿虎', '猛犸象'] }, en: { q: 'Which animal was still alive when Giza pyramids were built?', opts: ['T-Rex', 'Dodo', 'Sabertooth cat', 'Mammoth'] }, answer: 3 },
+  { id: 'fun4', cat: 'history', diff: 3, zh: { q: '古埃及建造吉萨大金字塔时，地球上还活着哪种动物？', opts: ['霸王龙', '巨齿鲨', '剑齿虎', '猛犸象'] }, en: { q: 'Which animal was still alive when Giza pyramids were built?', opts: ['T-Rex', 'Megalodon', 'Sabertooth cat', 'Mammoth'] }, answer: 3 },
   // 依据: 古生物学与植物进化史
   { id: 'fun5', cat: 'nature', diff: 2, zh: { q: '地球上最早出现的鲨鱼比下列哪种事物还要古老？', opts: ['树木', '海洋', '细菌', '三叶虫'] }, en: { q: 'Sharks are older than which of the following on Earth?', opts: ['Trees', 'Oceans', 'Bacteria', 'Trilobites'] }, answer: 0 },
   // 依据: 世界地理与地图测量
@@ -29,13 +29,13 @@ module.exports = [
   // 依据: 世界历史年表常识
   { id: 'fun14', cat: 'history', diff: 3, zh: { q: '英国牛津大学与美洲阿兹特克帝国相比，哪一个历史更加悠久？', opts: ['阿兹特克帝国更早', '牛津大学更早', '两者同一年建立', '两者时间无法考证'] }, en: { q: 'Which one was founded earlier in history?', opts: ['Aztec Empire', 'University of Oxford', 'Same year exactly', 'Unknown timing'] }, answer: 1 },
   // 依据: 分子生物学与哺乳动物系统发育树
-  { id: 'fun15', cat: 'nature', diff: 3, zh: { q: '从进化生物学来看，现代鲸类在陆地上现存最近的亲属动物是？', opts: ['大象', '犀牛', '河马', '海豹'] }, en: { q: 'Which land mammal is the closest living relative of whales?', opts: ['Elephant', 'Rhinoceros', 'Hippopotamus', 'Seal'] }, answer: 2 },
+  { id: 'fun15', cat: 'nature', diff: 3, zh: { q: '从进化生物学来看，现代鲸类在陆地上现存最近的亲属动物是？', opts: ['大象', '犀牛', '河马', '熊'] }, en: { q: 'Which land mammal is the closest living relative of whales?', opts: ['Elephant', 'Rhinoceros', 'Hippopotamus', 'Bear'] }, answer: 2 },
   // 依据: 人体解剖学常识
   { id: 'fun16', cat: 'science', diff: 1, zh: { q: '按表面积与总重量来计算，人体内部或表面最大的器官是？', opts: ['肝脏', '大肠', '脑', '皮肤'] }, en: { q: 'By surface area and weight, what is the largest organ of the human body?', opts: ['Liver', 'Large intestine', 'Brain', 'Skin'] }, answer: 3 },
   // 依据: 考古学与国家地理统计
   { id: 'fun17', cat: 'geography', diff: 3, zh: { q: '世界上现存古代金字塔数量最多的国家是哪一个？', opts: ['苏丹', '埃及', '墨西哥', '秘鲁'] }, en: { q: 'Which country has the most ancient pyramids in the world?', opts: ['Sudan', 'Egypt', 'Mexico', 'Peru'] }, answer: 0 },
   // 依据: 食品科学与考古发现
-  { id: 'fun18', cat: 'food', diff: 1, zh: { q: '在常温密封避光的理想条件下，哪种食物理论上几乎永不变质？', opts: ['白酒', '纯蜂蜜', '脱脂奶粉', '干茶叶'] }, en: { q: 'When sealed dry, which food can last almost forever without rotting?', opts: ['Spirits', 'Pure honey', 'Skim milk powder', 'Dry tea leaves'] }, answer: 1 },
+  { id: 'fun18', cat: 'food', diff: 1, zh: { q: '在常温密封避光的理想条件下，哪种食物理论上几乎永不变质？', opts: ['牛奶', '纯蜂蜜', '面包', '煮熟的鸡蛋'] }, en: { q: 'When sealed well, which food can last almost forever without rotting?', opts: ['Milk', 'Pure honey', 'Bread', 'Boiled eggs'] }, answer: 1 },
   // 依据: 鸟类飞行力学常识
   { id: 'fun19', cat: 'nature', diff: 2, zh: { q: '由于特殊的翅膀关节构造，世界上唯一能够倒退飞行的鸟类是？', opts: ['雨燕', '翠鸟', '蜂鸟', '海鸥'] }, en: { q: 'Which bird is the only one capable of flying backwards?', opts: ['Swift', 'Kingfisher', 'Hummingbird', 'Seagull'] }, answer: 2 },
   // 依据: 声学与材料物理常识

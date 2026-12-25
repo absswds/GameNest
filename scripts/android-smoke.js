@@ -84,6 +84,15 @@ async function start(label) {
   await sleep(2000);
   if (old) { sh('input keyevent 4'); await sleep(1500); }
 
+  // The bar above the page speaks the page's language, also when nobody has chosen one yet
+  const bar = () => { sh('uiautomator dump /sdcard/ui.xml'); return (sh('cat /sdcard/ui.xml').match(/text="([^"]*)" resource-id="[^"]*:id\/statusBar"/) || [])[1] || ''; };
+  const english = await until(45000, () => { const t = bar(); return /visit|No Wi-Fi/.test(t) && t; });
+  check('bar in the language of the phone', english, english || bar());
+  await js('setTimeout(() => _switchLang("ja"), 50); 1'); await sleep(4000);
+  const japanese = await until(45000, () => { const t = bar(); return /アクセス|ひとり/.test(t) && t; });
+  check('bar follows the language of the page', japanese, japanese || bar()); shot('1-japanese');
+  await js('setTimeout(() => _switchLang("en"), 50); 1'); await sleep(4000);
+
   // Page clear of the bars: the WebView must end above the navigation bar, and shrink for the keyboard
   const fullH = await js('innerHeight');
   await js(`(() => { const i = document.createElement('input'); i.id = 'smokeInput'; i.style.cssText = 'position:fixed;left:20px;top:40%;z-index:99999;width:200px;height:48px;background:#fff'; document.body.appendChild(i); const r = i.getBoundingClientRect(); return 1; })()`);

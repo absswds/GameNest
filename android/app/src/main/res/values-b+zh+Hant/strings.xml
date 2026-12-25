@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GameNest</string>
+    <string name="status_starting">🎲 正在啟動服務器…</string>
+    <string name="status_ready_lan">📡 其他設備訪問：%s</string>
+    <string name="status_no_wifi">📴 當前非 Wi-Fi，僅可單機或加 AI 玩</string>
+    <string name="status_timeout">⏳ 啟動比平時慢，請稍等；一直不行就重啟 App</string>
+    <string name="splash_title">聯 機 桌 遊</string>
+    <string name="splash_starting">正在啟動…</string>
+    <string name="room_channel">房間保持在線</string>
+    <string name="room_open_title">房間還開著</string>
+    <string name="room_open_text">其他玩家仍然連著這台手機，點這裡回到牌桌</string>
+    <string name="old_webview_title">手機自帶的網頁組件太舊</string>
+    <string name="old_webview">現在是版本 %d，牌桌會顯示不全。\n\n用手機裡較新的瀏覽器打開就能正常玩（App 留在後台，別劃掉）。也可以在應用商店更新 Android System WebView。</string>
+    <string name="old_webview_browser">用瀏覽器打開</string>
+    <string name="old_webview_stay">就在這裡玩</string>
+    <string name="room_open_short">房間開著，切出去也不會斷線</string>
+    <string name="turn_channel">輪到你了</string>
+    <string name="live_your_turn">輪到你了</string>
+    <string name="live_your_turn_chip">輪到你</string>
+    <string name="live_turn_of">輪到 %s</string>
+    <string name="live_waiting">%s · 等人加入</string>
+    <string name="live_seats">已坐 %1$d/%2$d</string>
+    <string name="live_room">房間 %s</string>
+    <string name="live_round">第 %1$d/%2$d 局</string>
+    <string name="live_over">%s · 本局結束</string>
+    <string name="live_over_text">回去看看結果</string>
+    <string name="live_over_chip">已結束</string>
+    <string name="live_playing">%s · 進行中</string>
+    <string name="live_playing_chip">進行中</string>
+    <string name="live_people">%d 人在玩</string>
+    <string name="live_back">回到牌桌</string>
+    <string name="keep_title">切出去也不斷線</string>
+    <string name="keep_killed_title">上次房間被手機關掉了</string>
+    <string name="keep_text">房間開在這台手機上。手機為了省電，會把後台的 App 關掉，到時候全桌都會掉線。\n\n允許 GameNest 在後台運行，回消息、鎖屏都不影響其他人玩。</string>
+    <string name="keep_allow">允許</string>
+    <string name="keep_later">以後再說</string>
+    <string name="keep_vendor_title">還差一步</string>
+    <string name="keep_vendor_text">這個牌子的手機還有一個自己的後台開關。\n\n在接下來的頁面裡：\n1. 打開「自啟動」\n2. 「省電策略」或「耗電管理」選「無限制」或「允許後台運行」</string>
+    <string name="keep_settings">去設置</string>
+    <string name="update_title">有新版本</string>
+    <string name="update_message">GameNest %s 已發佈，打開下載頁就能獲取新版。</string>
+    <string name="update_open">打開下載頁</string>
+    <string name="update_later">以後再說</string>
+</resources>

@@ -1,7 +1,11 @@
 // Mystery Soup (海龟汤) — 2-12 player lateral-thinking party game.
 // Phases: pick -> ask -> reveal -> next host's pick ... -> over.
 
+const shuffle = require('./lib/shuffle');
+const crownTop = require('./lib/top-seats');
+const shuffledCopy = (list) => shuffle(list.slice());
 const { getPuzzles, LEVELS } = require('./lib/turtlesoup-puzzles');
+const { wordLang } = require('./lib/word-langs');
 
 const TIME_OPTIONS = [300, 600, 900];
 const ROUND_OPTIONS = [1, 2];
@@ -29,17 +33,6 @@ exports.REVEAL_TIMEOUT_MS = REVEAL_TIMEOUT_MS;
 exports.MAX_FEED = MAX_FEED;
 exports.MAX_QUESTION_LEN = MAX_QUESTION_LEN;
 
-function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = a[i];
-    a[i] = a[j];
-    a[j] = tmp;
-  }
-  return a;
-}
-
 function nextDeadline(state, targetMs) {
   let dl = targetMs;
   if (dl <= 0) dl = 1;
@@ -57,7 +50,7 @@ function findPuzzle(state, id) {
 
 function refillUnplayed(state, avoidId) {
   const ids = (state._pool || []).map((p) => p.id);
-  const fresh = shuffle(ids);
+  const fresh = shuffledCopy(ids);
   if (fresh.length > 1 && avoidId && fresh[0] === avoidId) {
     const tmp = fresh[0];
     fresh[0] = fresh[1];
@@ -83,7 +76,7 @@ function dealChoices(state) {
   }
   const offerIds = state._unplayed.slice(0, 3);
   if (offerIds.length < Math.min(3, pool.length)) {
-    const poolIds = shuffle(pool.map((p) => p.id));
+    const poolIds = shuffledCopy(pool.map((p) => p.id));
     for (let i = 0; i < poolIds.length && offerIds.length < 3; i++) {
       const id = poolIds[i];
       if (!offerIds.includes(id) && id !== state._lastPuzzleId) {
@@ -137,22 +130,7 @@ function enterRevealPhase(state, reason) {
 function finishGame(state) {
   state.phase = 'over';
   state.deadline = 0;
-  const scores = Array.isArray(state.scores) ? state.scores : [];
-  if (!scores.length) {
-    state.winner = 0;
-    state.winners = [0];
-    return;
-  }
-  let maxScore = -Infinity;
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] > maxScore) maxScore = scores[i];
-  }
-  const tied = [];
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] === maxScore) tied.push(i);
-  }
-  state.winner = tied[0];
-  state.winners = tied;
+  crownTop(state, state.scores);
 }
 
 function advanceTurnOrFinish(state) {
@@ -229,7 +207,7 @@ exports.initGame = (state, playerCount) => {
 
   const talkMode = TALK_OPTIONS.includes(opts.soupTalk) ? opts.soupTalk : 'face';
   const level = LEVEL_OPTIONS.includes(opts.soupLevel) ? opts.soupLevel : 'mix';
-  const lang = state._lang === 'en' ? 'en' : 'zh';
+  const lang = wordLang(state);
 
   const pool = getPuzzles(level, lang);
 
@@ -595,6 +573,7 @@ exports.playerView = (state, idx) => {
     revealReason: state.revealReason || null,
     scores: Array.isArray(state.scores) ? state.scores.slice() : [],
     deadline: state.deadline || 0,
+    msLeft: state.deadline ? Math.max(0, state.deadline - Date.now()) : 0, // for clients: their clock may be off
     winner: state.winner ?? null,
     winners: Array.isArray(state.winners) ? state.winners.slice() : null,
     _options: state._options ? { ...state._options } : undefined,

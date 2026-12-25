@@ -568,6 +568,7 @@ function createRendererEnv() {
   win.window = win;
 
   for (const rel of ['public/js/ui/game-icons.js', 'public/js/ui/clock.js', 'public/js/renderers/charades.js']) {
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), win, { filename: rel });
   }
   return {

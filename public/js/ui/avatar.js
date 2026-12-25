@@ -27,11 +27,7 @@
     doc.head.appendChild(style);
   }
 
-  function esc(v) {
-    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
+  var esc = window.escapeHtml;
 
   function isId(v) { return typeof v === 'string' && CELLS.indexOf(v) !== -1; }
 

@@ -263,6 +263,7 @@ function createAnimEnv(opts) {
 
   function load(relPath) {
     const src = fs.readFileSync(path.join(__dirname, '..', relPath), 'utf8');
+    vm.runInNewContext(require('./util-source'), sandbox);
     vm.runInNewContext(src, sandbox);
   }
 

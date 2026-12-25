@@ -146,13 +146,7 @@
     return 'Player ' + (idx + 1);
   }
 
-  function esc(str) {
-    return window.CardTable && window.CardTable.esc
-      ? window.CardTable.esc(str)
-      : String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-      });
-  }
+  var esc = window.escapeHtml;
 
   function isReducedMotion() {
     if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
@@ -495,7 +489,7 @@
       var revMine = !!cr[selfIdx];
       var revDisabled = revMine || myCount <= 0;
       var revLabel = revDisabled
-        ? ((window.__ACTIVE_LANG === 'en' ? 'Waiting ' : '等待 ') + revReady + '/' + revTotal)
+        ? (window._pick('等待 ', 'Waiting ') + revReady + '/' + revTotal)
         : t('ld_continue');
 
       if (window.CardTable.setHtml(table.actions,
@@ -707,5 +701,18 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
-  window.gameRenderers.set('liarsdice', { init: init, render: render });
+  function resultTable(state, r) {
+    var counts = (state && state.diceCounts) || [];
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th class="pdk-name">' + r.t('ld_res_player') + '</th><th class="pdk-num">' + r.t('ld_res_dice') + '</th></tr></thead><tbody>';
+    counts.forEach(function(c, i) {
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '>' + r.nameCell(i, i === state.winner, ' 🏆') + '<td class="pdk-num' + (c > 0 ? ' pdk-total' : '') + '">' + c + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  function result(state, r) {
+    return { html: resultTable(state, r) };
+  }
+
+  window.gameRenderers.set('liarsdice', { result: result, init: init, render: render });
 })();

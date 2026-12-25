@@ -43,7 +43,7 @@ exports.createBot = (playerIndex) => {
 
       // 2. 主动发起交易提议（有真人对战或明确开启交易选项时，差 1 张凑齐垄断时主动找对手交易）
       const canPropose = state._realPlayerCount > 0 || (state._options && state._options.trading === true);
-      if (canPropose && (state.phase === 'waiting' || state.phase === 'end_turn') && !state.tradeOffer && lastProposedTurn !== state.round) {
+      if (canPropose && (state.phase === 'waiting' || state.phase === 'end_turn') && !state.tradeOffer && !state.tradeTries && lastProposedTurn !== state.round) {
         const tradeMove = considerProactiveTrade(state, board, playerIndex, diff, declined);
         if (tradeMove) {
           lastProposedTurn = state.round;

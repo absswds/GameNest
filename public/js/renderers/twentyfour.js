@@ -92,7 +92,15 @@
   var _numColors = ['tf-n0', 'tf-n1', 'tf-n2', 'tf-n3'];
 
   window.gameRenderers.set('twentyfour', {
+    result: function(state, r) { if (Array.isArray(state.roundsWon)) return r.points(state.roundsWon, 'tf_wins'); },
     init: function(container) {
+      stopCountdown();
+      if (_hintCooldownTimer) { clearInterval(_hintCooldownTimer); _hintCooldownTimer = null; }
+      _roundLocalStart = 0;
+      _lastTimedNumsKey = '';
+      _hintLevel = 0;
+      _lastState = null;
+      _oneAt = -1;
       _tokens = [];
       _expr = '';
       _usedNums = [];
@@ -147,7 +155,8 @@
 
       if (window._tfKeydown) document.removeEventListener('keydown', window._tfKeydown);
       window._tfKeydown = function(e) {
-        if (!document.getElementById('tfNums')) return;
+        var numsEl = document.getElementById('tfNums');
+        if (!numsEl || !numsEl.getClientRects().length) return; // back in the waiting room
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
         if (_lastState && _lastState.phase !== 'playing') return;
         var k = e.key;
@@ -156,14 +165,8 @@
         if (k === 'Enter') { e.preventDefault(); window._tfSubmit(); return; }
         if ('+-*/()'.indexOf(k) >= 0) { e.preventDefault(); window._tfPushOp(k); return; }
         if (/^[0-9]$/.test(k) && _lastState && Array.isArray(_lastState.numbers)) {
-          var nums = _lastState.numbers;
-          for (var i = 0; i < nums.length; i++) {
-            if (_usedNums.indexOf(i) < 0 && String(nums[i]) === k) {
-              e.preventDefault();
-              pushNumToken(i, nums[i]);
-              return;
-            }
-          }
+          e.preventDefault();
+          typeDigit(k);
         }
       };
       document.addEventListener('keydown', window._tfKeydown);
@@ -267,7 +270,7 @@
           } else if (state.roundWinner !== null) {
             var rwName = playerName(state.roundWinner);
             rwEl.style.display = '';
-            rwEl.innerHTML = tf('tf_wins_round', rwName) + answerLine +
+            rwEl.innerHTML = tf('tf_wins_round', esc(rwName)) + answerLine +
               '<br><button class="btn btn-accent btn-sm" onclick="window._tfNextRound()" style="margin-top:8px;">' +
               (state.currentRound >= state.maxRounds ? t('tf_view_final') : t('tf_next_round')) + '</button>';
           } else {
@@ -294,8 +297,9 @@
         var html = '<div style="font-size:14px;font-weight:700;margin-bottom:6px;">' + t('tf_leaderboard') + '</div>';
         for (var r = 0; r < sorted.length; r++) {
           var name = playerName(sorted[r].player);
-          var icon = medals[r] || (r + 1);
-          html += '<div class="tf-lb-row"><span><span class="tf-lb-rank">' + icon + '</span> ' + name + '</span><span class="tf-lb-wins">' + sorted[r].wins + ' ' + t('tf_wins') + '</span></div>';
+          var place = sorted.findIndex(function(x) { return x.wins === sorted[r].wins; }); // level scores share a medal
+          var icon = medals[place] || (place + 1);
+          html += '<div class="tf-lb-row"><span><span class="tf-lb-rank">' + icon + '</span> ' + esc(name) + '</span><span class="tf-lb-wins">' + sorted[r].wins + ' ' + t('tf_wins') + '</span></div>';
         }
         lbEl.innerHTML = html;
       }
@@ -305,11 +309,13 @@
       if (infoEl) {
         if (state.phase === 'over') {
           stopCountdown();
-          infoEl.innerHTML = '<span style="font-size:16px;font-weight:700;color:#c8a45c;">' + art(tf('tf_champion', playerName(state.winner))) + '</span>';
+          var champs = Array.isArray(state.winners) ? state.winners : [state.winner];
+          var level = champs.length > 1 && champs.length >= (state.roundsWon || []).length; // nobody is ahead
+          infoEl.innerHTML = '<span style="font-size:16px;font-weight:700;color:#c8a45c;">' + (level ? t('draw') : art(tf('tf_champion', champs.map(playerName).map(esc).join(t('list_sep'))))) + '</span>';
         } else if (state.phase === 'round_end') {
           stopCountdown();
-          var me = window.gamePlayers && window.gamePlayers[playerIndex];
-          infoEl.textContent = me && me.isHost ? t('tf_click_next') : t('tf_waiting_host');
+          // Any player may start the next round
+          infoEl.textContent = playerIndex >= 0 ? t('tf_click_next') : '';
         } else if (state.phase === 'playing') {
           // Timed mode: use client-local clock to avoid cross-machine clock skew
           var numKey = JSON.stringify(state.numbers);
@@ -361,7 +367,7 @@
 
   function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function art(html) { return window.GameIcons ? window.GameIcons.inHtml(html) : html; }
-  function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
 
   // Left: round, timer, this round's numbers, hint progress. Right: ranking (+ who solved) and how to play.
   function updateSides() {
@@ -386,11 +392,11 @@
     var rows = [];
     for (var p = 0; p < (st.roundsWon || []).length; p++) rows.push({ player: p, wins: st.roundsWon[p] || 0 });
     rows.sort(function(a, b) { return b.wins - a.wins; });
-    var rank = rows.map(function(r, k) {
+    var rank = rows.map(function(r) {
       var mySub = subs[r.player] && subs[r.player].correct;
       var solved = mySub || st.roundWinner === r.player || sols[r.player] !== undefined;
       var ex = sols[r.player] !== undefined ? sols[r.player] : (r.player === _playerIndex && mySub ? subs[r.player].expression : '');
-      return '<div class="tf-srow' + (r.player === _playerIndex ? ' me' : '') + '"><span class="no">' + (k + 1) + '</span>' +
+      return '<div class="tf-srow' + (r.player === _playerIndex ? ' me' : '') + '"><span class="no">' + (1 + rows.filter(function(x) { return x.wins > r.wins; }).length) + '</span>' +
         '<span class="who">' + esc(playerName(r.player)) + (ex ? '<span class="expr">' + esc(ex) + '</span>' : '') + '</span>' +
         (solved ? '<span class="ok">✓ ' + t('tf_side_solved') + '</span>' : '') +
         '<b>' + r.wins + '</b></div>';
@@ -439,6 +445,25 @@
     _tokens.push({ type: 'num', idx: idx, val: val });
     syncFromTokens();
     updateDisplay();
+  }
+
+  // 10 to 13 are typed as two keys: "1" picks a 1 if there is one, and the next key turns it into 1x.
+  // Without a 1 it waits (_oneAt = where the expression stood) for that second key.
+  var _oneAt = -1;
+  function typeDigit(k) {
+    var nums = _lastState.numbers, last = _tokens[_tokens.length - 1];
+    var free = function(v) { return nums.findIndex(function(n, i) { return n === v && _usedNums.indexOf(i) < 0; }); };
+    var waiting = _oneAt === _tokens.length;
+    _oneAt = -1;
+    var two = free(10 + Number(k));
+    if (two >= 0 && (waiting || (last && last.type === 'num' && last.val === 1))) {
+      if (!waiting) { _tokens.pop(); syncFromTokens(); }
+      pushNumToken(two, nums[two]);
+      return;
+    }
+    var one = free(Number(k));
+    if (one >= 0) pushNumToken(one, nums[one]);
+    else if (k === '1' && !(last && last.type === 'num')) _oneAt = _tokens.length;
   }
 
   function updateDisplay() {
@@ -702,7 +727,7 @@
         return tf('tf_h2_single', single);
       case 3:
         if (pat === 3) return tf('tf_h3_pairs', fmt(pairA[2]), fmt(pairB[2]), lastOp);
-        return tf('tf_h3_single', rest.join('、'), fmt(groupVal), single);
+        return tf('tf_h3_single', window.listOf(rest), fmt(groupVal), single);
       default: {
         var fs = pat === 2 || pat === 4 ? [n[1], n[2], ops[1]] : pat === 5 ? [n[2], n[3], ops[2]] : [n[0], n[1], ops[0]];
         return tf('tf_first_step', fs[0], fs[2], fs[1], fmt(calc(fs[0], fs[1], fs[2])));

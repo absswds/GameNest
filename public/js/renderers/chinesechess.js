@@ -2,9 +2,17 @@
 (function() {
   window.gameRenderers = window.gameRenderers || new Map();
   var ROWS = 10, COLS = 9;
-  var PIECE_NAMES = {
-    K:{0:'帅',1:'将'}, R:{0:'车',1:'車'}, H:{0:'马',1:'馬'},
+  // Where traditional characters are read, a set has two different ones for the two sides.
+  // The brush font does not have them: those pieces are written in the font of the pages.
+  var TRAD = window.traditionalPieces();
+  var BRUSH = (TRAD ? '"LXGW WenKai"' : '"Ma Shan Zheng"') + ',"KaiTi","楷体","STKaiti","Microsoft YaHei","PingFang SC",serif';
+  var RIVER = TRAD ? ['楚   河', '漢   界'] : ['楚   河', '汉   界'];
+  var PIECE_NAMES = TRAD ? {
+    K:{0:'帥',1:'將'}, R:{0:'俥',1:'車'}, H:{0:'傌',1:'馬'},
     C:{0:'炮',1:'砲'}, E:{0:'相',1:'象'}, A:{0:'仕',1:'士'}, P:{0:'兵',1:'卒'}
+  } : {
+    K:{0:'帅',1:'将'}, R:{0:'车',1:'车'}, H:{0:'马',1:'马'},
+    C:{0:'炮',1:'炮'}, E:{0:'相',1:'象'}, A:{0:'仕',1:'士'}, P:{0:'兵',1:'卒'}
   };
   var canvas, ctx, W, margin, cs;
   var selRow = -1, selCol = -1; // selected piece
@@ -40,12 +48,15 @@
   var MOVE_DUR = 270;
   var PICKUP_DUR = 150;
   var CAP_DUR = 180;
+  var CAP_REVEAL_DUR = 650;
   var PULSE_DUR = 200;
+  var FLIP_DUR = 320;
 
   var _rafId = null;
   var _pickupAnim = null;     // { row, col, start, dur }
-  var _activeMove = null;     // { fromRow, fromCol, toRow, toCol, piece, capture, start, dur }
+  var _activeMove = null;     // { fromRow, fromCol, toRow, toCol, piece, capture, revealPiece, start, dur }
   var _capAnims = [];         // [{ row, col, piece, start, dur }]
+  var _flipAnims = [];        // [{ row, col, fromPiece, toPiece, start, dur }]
   var _lastMovePulse = null;  // { row, col, start, dur }
   var _pendingSelfMove = null; // { fromRow, fromCol, toRow, toCol, piece, capture, expectedLen }
 
@@ -68,12 +79,10 @@
     return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
   }
 
-  function isReduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
-  }
+  var isReduced = window.reducedMotion;
 
   function hasActiveAnims() {
-    return !!(_pickupAnim || _activeMove || _capAnims.length > 0 || _lastMovePulse || checkRing);
+    return !!(_pickupAnim || _activeMove || _capAnims.length > 0 || _flipAnims.length > 0 || _lastMovePulse || checkRing);
   }
 
   function ensureTick() {
@@ -87,6 +96,7 @@
     _pickupAnim = null;
     _activeMove = null;
     _capAnims = [];
+    _flipAnims = [];
     _lastMovePulse = null;
     if (_rafId) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(_rafId);
@@ -134,33 +144,57 @@
     ctx.fillStyle = 'rgba(0,0,0,' + (0.2 + (animScale > 1 ? (animScale - 1) * 1.0 : 0)) + ')';
     ctx.beginPath(); ctx.arc(x + sdOff, y + sdOff + 1, radius, 0, Math.PI * 2); ctx.fill();
 
-    // Piece body — radial gradient for 3D effect
+    // Piece body — plain back in owner colour when face down (Jieqi), or light wood face up
     var hlX = x - radius * 0.25;
     var hlY = y - radius * 0.35; // highlight shifts up slightly during pickup
     if (animScale > 1) { hlY -= radius * 0.08; }
     var grad = ctx.createRadialGradient(hlX, hlY, radius * 0.05, x, y, radius);
-    grad.addColorStop(0, '#fffef5');
-    grad.addColorStop(0.5, '#f0e8c8');
-    grad.addColorStop(1, '#d4c8a0');
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
+    if (piece.hidden) {
+      if (isRed) {
+        grad.addColorStop(0, '#cf4d44');
+        grad.addColorStop(0.55, '#a42b26');
+        grad.addColorStop(1, '#7a1c19');
+      } else {
+        grad.addColorStop(0, '#5a524b');
+        grad.addColorStop(0.55, '#342e29');
+        grad.addColorStop(1, '#1e1a17');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
 
-    // Outer ring
-    ctx.strokeStyle = isRed ? '#c04040' : '#3a3028';
-    ctx.lineWidth = 2.8;
-    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.stroke();
+      // Outer rim
+      ctx.strokeStyle = isRed ? '#681513' : '#14110f';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.stroke();
 
-    // Inner ring
-    ctx.strokeStyle = isRed ? '#c04040' : '#3a3028';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.arc(x, y, radius * 0.78, 0, Math.PI * 2); ctx.stroke();
+      // Subtle inner ring on the plain back (no text or symbols)
+      ctx.strokeStyle = isRed ? 'rgba(255,232,190,0.48)' : 'rgba(225,215,195,0.34)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x, y, radius * 0.74, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      grad.addColorStop(0, '#fffef5');
+      grad.addColorStop(0.5, '#f0e8c8');
+      grad.addColorStop(1, '#d4c8a0');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
 
-    // Character (system fonts first for mobile readability)
-    ctx.fillStyle = isRed ? '#b02020' : '#2a2018';
-    ctx.font = 'bold ' + (radius * 1.2) + 'px "Ma Shan Zheng","KaiTi","楷体","STKaiti","Microsoft YaHei","PingFang SC",serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    var name = (PIECE_NAMES[piece.type] || {})[piece.side] || piece.type;
-    ctx.fillText(name, x, y + 1.5);
+      // Outer ring
+      ctx.strokeStyle = isRed ? '#c04040' : '#3a3028';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.stroke();
+
+      // Inner ring
+      ctx.strokeStyle = isRed ? '#c04040' : '#3a3028';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(x, y, radius * 0.78, 0, Math.PI * 2); ctx.stroke();
+
+      // Character (system fonts first for mobile readability)
+      ctx.fillStyle = isRed ? '#b02020' : '#2a2018';
+      ctx.font = 'bold ' + (radius * 1.2) + 'px ' + BRUSH;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      var name = (PIECE_NAMES[piece.type] || {})[piece.side] || piece.type;
+      ctx.fillText(name, x, y + 1.5);
+    }
 
     // Selection highlight ring
     if (isSelected) {
@@ -199,12 +233,24 @@
     if (_activeMove && ts - _activeMove.start >= _activeMove.dur) {
       var landTs = _activeMove.start + _activeMove.dur;
       if (_activeMove.capture) {
+        var capPiece = _activeMove.capture.piece;
+        var capDur = (capPiece && capPiece.wasHidden) ? CAP_REVEAL_DUR : CAP_DUR;
         _capAnims.push({
           row: _activeMove.capture.row,
           col: _activeMove.capture.col,
-          piece: _activeMove.capture.piece,
+          piece: capPiece,
           start: landTs,
-          dur: CAP_DUR,
+          dur: capDur,
+        });
+      }
+      if (_activeMove.revealPiece) {
+        _flipAnims.push({
+          row: _activeMove.toRow,
+          col: _activeMove.toCol,
+          fromPiece: { type: '?', side: _activeMove.revealPiece.side, hidden: true },
+          toPiece: _activeMove.revealPiece,
+          start: landTs,
+          dur: FLIP_DUR,
         });
       }
       _lastMovePulse = {
@@ -216,11 +262,22 @@
       _activeMove = null;
     }
     _capAnims = _capAnims.filter(function(ca) { return ts - ca.start < ca.dur; });
+    _flipAnims = _flipAnims.filter(function(fa) { return ts - fa.start < fa.dur; });
     if (_lastMovePulse && ts - _lastMovePulse.start >= _lastMovePulse.dur) {
       _lastMovePulse = null;
     }
     drawFrame(ts);
     ensureTick();
+  }
+
+  function copyPiece(cell) {
+    if (!cell) return null;
+    var p = { type: cell.type, side: cell.side };
+    if (cell.hidden) p.hidden = true;
+    if (cell.moveType) p.moveType = cell.moveType;
+    if (cell.revealed) p.revealed = true;
+    if (cell.wasHidden) p.wasHidden = true;
+    return p;
   }
 
   function boardsEqual(a, b) {
@@ -229,7 +286,7 @@
       for (var c = 0; c < COLS; c++) {
         var pa = a[r][c], pb = b[r][c];
         if (!pa && !pb) continue;
-        if (!pa || !pb || pa.type !== pb.type || pa.side !== pb.side) return false;
+        if (!pa || !pb || pa.type !== pb.type || pa.side !== pb.side || !!pa.hidden !== !!pb.hidden || pa.moveType !== pb.moveType) return false;
       }
     }
     return true;
@@ -244,8 +301,8 @@
       if (Number.isInteger(fr) && Number.isInteger(fc) && Number.isInteger(tr) && Number.isInteger(tc)) {
         var mover = prev[fr] && prev[fr][fc];
         if (mover) {
-          var cap = prev[tr] && prev[tr][tc] ? { row: tr, col: tc, piece: prev[tr][tc] } : null;
-          return { fromRow: fr, fromCol: fc, toRow: tr, toCol: tc, piece: mover, capture: cap };
+          var cap = prev[tr] && prev[tr][tc] ? { row: tr, col: tc, piece: copyPiece(prev[tr][tc]) } : null;
+          return { fromRow: fr, fromCol: fc, toRow: tr, toCol: tc, piece: copyPiece(mover), capture: cap };
         }
       }
     }
@@ -255,14 +312,14 @@
         var prevP = prev[r][c];
         var currP = curr[r][c];
         if (prevP && !currP) {
-          if (!movedFrom) movedFrom = { row: r, col: c, piece: prevP };
+          if (!movedFrom) movedFrom = { row: r, col: c, piece: copyPiece(prevP) };
         }
         if (!prevP && currP) {
           movedTo = { row: r, col: c };
         }
-        if (prevP && currP && (prevP.type !== currP.type || prevP.side !== currP.side)) {
+        if (prevP && currP && (prevP.type !== currP.type || prevP.side !== currP.side || !!prevP.hidden !== !!currP.hidden)) {
           movedTo = { row: r, col: c };
-          capturedPiece = prevP;
+          capturedPiece = copyPiece(prevP);
         }
       }
     }
@@ -279,7 +336,7 @@
 
   function cloneBoard(board) {
     return board.map(function(row) {
-      return row.map(function(cell) { return cell ? { type: cell.type, side: cell.side } : null; });
+      return row.map(function(cell) { return copyPiece(cell); });
     });
   }
 
@@ -339,12 +396,12 @@
     drawPalace(0); drawPalace(7);
 
     // River text
-    ctx.fillStyle = '#6b5040'; ctx.font = 'bold ' + (cs * 0.46) + 'px "Ma Shan Zheng","KaiTi","楷体","STKaiti","Microsoft YaHei","PingFang SC",serif';
+    ctx.fillStyle = '#6b5040'; ctx.font = 'bold ' + (cs * 0.46) + 'px ' + BRUSH;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     var riverC1 = toScreen(4.5, 1.6);
     var riverC2 = toScreen(4.5, 6.4);
-    ctx.fillText('楚   河', margin + riverC1.col * cs, margin + riverC1.row * cs);
-    ctx.fillText('汉   界', margin + riverC2.col * cs, margin + riverC2.row * cs);
+    ctx.fillText(RIVER[0], margin + riverC1.col * cs, margin + riverC1.row * cs);
+    ctx.fillText(RIVER[1], margin + riverC2.col * cs, margin + riverC2.row * cs);
 
     // === Last move highlight ===
     var mh = state.moveHistory || [];
@@ -399,7 +456,10 @@
       if (cp >= 1) continue;
       var ce = 1 - Math.pow(1 - cp, 2);
       var caSc = toScreen(ca.row, ca.col);
-      drawPiece(margin + caSc.col * cs, margin + caSc.row * cs, ca.piece, ca.piece.side === 0, false, 1 - 0.65 * ce, 2.5, 0.9 * (1 - cp));
+      var caRevealed = !!(ca.piece && ca.piece.wasHidden);
+      var caScale = caRevealed ? (1.06 - 0.55 * ce) : (1 - 0.65 * ce);
+      var caAlpha = caRevealed ? (cp < 0.55 ? 1 : 1 - (cp - 0.55) / 0.45) : (0.9 * (1 - cp));
+      drawPiece(margin + caSc.col * cs, margin + caSc.row * cs, ca.piece, ca.piece.side === 0, false, caScale, 2.5, caAlpha);
     }
 
     // === Pieces ===
@@ -411,6 +471,11 @@
         if (_pickupAnim && rr === _pickupAnim.row && cc === _pickupAnim.col) continue;
         if (activeSpec && ((rr === activeSpec.fromRow && cc === activeSpec.fromCol) ||
             (rr === activeSpec.toRow && cc === activeSpec.toCol))) continue;
+        var isFlipping = false;
+        for (var fci = 0; fci < _flipAnims.length; fci++) {
+          if (_flipAnims[fci].row === rr && _flipAnims[fci].col === cc) { isFlipping = true; break; }
+        }
+        if (isFlipping) continue;
 
         var psc = toScreen(rr, cc);
         var px = margin + psc.col * cs, py = margin + psc.row * cs;
@@ -418,6 +483,24 @@
         var isSel = selRow === rr && selCol === cc && !_activeMove;
         drawPiece(px, py, piece, isRed, isSel, isSel ? 1.08 : 1.0, isSel ? 8 : 2.5);
       }
+    }
+
+    // Reveal flip animations (face-down back turns over to real face)
+    for (var fai = 0; fai < _flipAnims.length; fai++) {
+      var fa = _flipAnims[fai];
+      var fp = Math.max(0, Math.min(1, (ts - fa.start) / fa.dur));
+      if (fp >= 1) continue;
+      var faSc = toScreen(fa.row, fa.col);
+      var fx = margin + faSc.col * cs, fy = margin + faSc.row * cs;
+      var flipCos = Math.cos(fp * Math.PI);
+      var scaleX = Math.max(0.05, Math.abs(flipCos));
+      var showPiece = fp < 0.5 ? fa.fromPiece : fa.toPiece;
+      var lift = 1.0 + 0.08 * Math.sin(fp * Math.PI);
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.scale(scaleX, 1);
+      drawPiece(0, 0, showPiece, showPiece.side === 0, false, lift, 2.5 + 4 * Math.sin(fp * Math.PI));
+      ctx.restore();
     }
 
     // Captured piece still waiting for mover to arrive
@@ -490,6 +573,10 @@
   // ---- Renderer registration ----
 
   window.gameRenderers.set('chinesechess', {
+    hintSpots: function(move) {
+      var at = [move.from, move.to].map(function(p) { var s = toScreen(p.row, p.col); return { x: margin + s.col * cs, y: margin + s.row * cs, w: cs, h: cs }; });
+      return { canvas: canvas, width: W, at: at };
+    },
     init: function(container) {
       canvas = document.createElement('canvas');
       canvas.id = 'ccCanvas';
@@ -533,6 +620,12 @@
         }
       };
       resize(); if (window._ccResize) window.removeEventListener('resize', window._ccResize); window._ccResize = resize; window.addEventListener('resize', resize);
+      // A canvas does not repaint by itself when its font arrives
+      if (document.fonts && document.fonts.load) {
+        document.fonts.load('bold 40px ' + BRUSH, TRAD ? '帥將俥車傌馬炮砲相象仕士兵卒楚河漢界' : '帅').then(function() {
+          if (window._ccState && document.body.contains(canvas)) drawFrame(nowMs());
+        }, function() {});
+      }
 
       canvas.addEventListener('click', function(e) {
         var rect = canvas.getBoundingClientRect();
@@ -588,8 +681,8 @@
           selRow = -1; selCol = -1;
           if (!isReduced() && movingPiece) {
             stopAnimLoop();
-            var mCopy = { type: movingPiece.type, side: movingPiece.side };
-            var cap = captured ? { row: row, col: col, piece: { type: captured.type, side: captured.side } } : null;
+            var mCopy = copyPiece(movingPiece);
+            var cap = captured ? { row: row, col: col, piece: copyPiece(captured) } : null;
             var tsMove = nowMs();
             _activeMove = { fromRow: fromRow, fromCol: fromCol, toRow: row, toCol: col, piece: mCopy, capture: cap, start: tsMove, dur: MOVE_DUR };
             _pendingSelfMove = { fromRow: fromRow, fromCol: fromCol, toRow: row, toCol: col, piece: mCopy, capture: cap, expectedLen: (state.moveHistory || []).length + 1 };
@@ -670,18 +763,53 @@
         _pendingSelfMove = null;
         if (reduced || isUndoOrReset || isJump) stopAllAnims();
       } else if (confirmedSelf) {
-        // Optimistic move animation is already running for this move
+        // Attach revealed piece info for the capturer and/or flip animation when server confirms our own move
+        if (lastMv && lastMv.captured && lastMv.captured.wasHidden && lastMv.captured.type !== '?') {
+          var revealedCap = copyPiece(lastMv.captured);
+          if (_activeMove && _activeMove.capture) {
+            _activeMove.capture.piece = revealedCap;
+          } else if (_capAnims.length > 0) {
+            var lastCapAnim = _capAnims[_capAnims.length - 1];
+            lastCapAnim.piece = revealedCap;
+            lastCapAnim.dur = CAP_REVEAL_DUR;
+          }
+        }
+        if (lastMv && lastMv.piece && lastMv.piece.wasHidden) {
+          var lfr2 = lastMv.toRow !== undefined ? lastMv.toRow : (lastMv.to && lastMv.to.row);
+          var lfc2 = lastMv.toCol !== undefined ? lastMv.toCol : (lastMv.to && lastMv.to.col);
+          var revealedMover = (state.board[lfr2] && state.board[lfr2][lfc2]) ? copyPiece(state.board[lfr2][lfc2]) : copyPiece(lastMv.piece);
+          if (revealedMover && !revealedMover.hidden) {
+            if (_activeMove) {
+              _activeMove.revealPiece = revealedMover;
+            } else {
+              _flipAnims.push({
+                row: lfr2,
+                col: lfc2,
+                fromPiece: { type: '?', side: revealedMover.side, hidden: true },
+                toPiece: revealedMover,
+                start: ts,
+                dur: FLIP_DUR,
+              });
+            }
+          }
+        }
       } else if (isSingleMove) {
         _pendingSelfMove = null;
         var spec = buildMoveSpec(prevBoard, state.board, lastMv);
         if (spec) {
           stopAnimLoop();
           _derivedLastMove = { fromRow: spec.fromRow, fromCol: spec.fromCol, toRow: spec.toRow, toCol: spec.toCol };
+          var oppReveal = null;
+          if (lastMv && lastMv.piece && lastMv.piece.wasHidden) {
+            var destPiece = state.board[spec.toRow] && state.board[spec.toRow][spec.toCol];
+            if (destPiece && !destPiece.hidden) oppReveal = copyPiece(destPiece);
+          }
           _activeMove = {
             fromRow: spec.fromRow, fromCol: spec.fromCol,
             toRow: spec.toRow, toCol: spec.toCol,
             piece: spec.piece,
             capture: spec.capture,
+            revealPiece: oppReveal,
             start: ts,
             dur: MOVE_DUR,
           };

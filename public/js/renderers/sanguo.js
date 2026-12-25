@@ -6,9 +6,11 @@
 (function() {
   function t(key) { return typeof _t === 'function' ? _t(key) : key; }
   function tf(key) { var args = Array.prototype.slice.call(arguments, 1); return String(t(key)).replace(/%s/g, function() { return args.shift(); }); }
-  function esc(v) { return String(v).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
 
   var ACTIVE = { liubei: 'rende', sunquan: 'zhiheng', huatuo: 'qingnang', diaochan: 'lijian' };
+  // Lord skills work (and show) only on the lord
+  var LORD_SKILL = { liubei: 'jijiang', caocao: 'hujia', sunquan: 'jiuyuan' };
   var SKILLS = {
     liubei: ['rende'], guanyu: ['wusheng'], zhangfei: ['paoxiao'], caocao: ['jianxiong'], simayi: ['fankui'], xiahoudun: ['ganglie'],
     sunquan: ['zhiheng'], ganning: ['qixi'], lvmeng: ['keji'], lvbu: ['wushuang'], huatuo: ['jijiu', 'qingnang'], diaochan: ['lijian', 'biyue'],
@@ -24,14 +26,12 @@
 
   var S = null, me = -1, watching = false, selCards = [], selTargets = [], timer = null, lastKey = '';
   var host = null, root = null, askTotal = 0, showLog = false, openSkill = '', openSeat = -1, openCard = null, cardIndex = {};
-  var prev = null, cramped = false, lastHandHtml = '', rafId = 0, lastPlayRect = null;
+  var prev = null, cramped = false, lastHandHtml = '', lastFit = '', rafId = 0, lastPlayRect = null;
+  var calling = false, picked = ''; // jijiang: choosing whom to attack; the general I am about to pick
   var eventQueue = [], activeEvent = null, eventTimer = null;
 
   function isFs() { return !!(document.body && document.body.classList.contains('gn-fs')); }
-  function isReduced() {
-    return (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) ||
-      !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
   function playerName(i) {
     var list = window._players;
     if (!Array.isArray(list)) return '';
@@ -50,6 +50,16 @@
   function kindOf(name) {
     if (name === 'sha' || name === 'shan' || name === 'tao') return 'basic';
     return EQUIPS.indexOf(name) >= 0 ? 'equip' : 'trick';
+  }
+  function skillsOf(i) {
+    var g = P(i).general, lordSkill = P(i).role === 'lord' && LORD_SKILL[g];
+    return (SKILLS[g] || []).concat(lordSkill ? [lordSkill] : []);
+  }
+  // May I, the lord, ask my kin for a Slash right now?
+  function canCall() {
+    var p = P(me), used = p.used || {};
+    return p.role === 'lord' && p.general === 'liubei' && !used.jijiang && (p.shaUsed < 1 || weaponName(me) === 'zhuge') &&
+      S.players.some(function(q, i) { return i !== me && q.alive && q.kingdom === p.kingdom; });
   }
   function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   function slotIcon(slot) { return { weapon: gIcon('sword'), armor: gIcon('shield'), plus: '+1', minus: '-1' }[slot]; }
@@ -85,7 +95,7 @@
     return 99;
   }
 
-  function send(data) { selCards = []; selTargets = []; window.makeGameMove(data); }
+  function send(data) { selCards = []; selTargets = []; calling = false; window.makeGameMove(data); }
 
   function handCard(id) {
     var h = P(me).hand;
@@ -94,14 +104,21 @@
     return null;
   }
 
+  // Fangtian: my last hand card, a Slash, may hit up to three
+  function fangtianMax(c) { return c.name === 'sha' && weaponName(me) === 'fangtian' && P(me).hand.length === 1 ? 3 : 0; }
+  function maxTargets() {
+    return playOptions().reduce(function(m, o) { return Math.max(m, o.upTo || o.need || (o.selfDefault ? 1 : 0)); }, 0);
+  }
+
   // What the current selection can do in my play phase
   function playOptions() {
     var opts = [], cards = selCards.map(handCard).filter(Boolean), g = P(me).general, used = P(me).used || {};
+    if (calling) return [{ label: t('sg_s_jijiang'), need: 1, data: { type: 'skill', skill: 'jijiang', cardIds: [] } }];
     if (!cards.length) return opts;
     var c = cards[0];
     if (cards.length === 1) {
-      if (c.name !== 'shan' && c.name !== 'wuxie') opts.push({ label: t('sg_use'), need: TARGETS_NEEDED[c.name] || 0, data: { type: 'use', cardId: c.id } });
-      if (g === 'guanyu' && isRed(c) && c.name !== 'sha') opts.push({ label: tf('sg_use_as', t('sg_c_sha')), need: 1, data: { type: 'use', cardId: c.id, as: 'sha' } });
+      if (c.name !== 'shan' && c.name !== 'wuxie') opts.push({ label: t('sg_use'), need: TARGETS_NEEDED[c.name] || 0, upTo: fangtianMax(c), data: { type: 'use', cardId: c.id } });
+      if (g === 'guanyu' && isRed(c) && c.name !== 'sha') opts.push({ label: tf('sg_use_as', t('sg_c_sha')), need: 1, upTo: fangtianMax({ name: 'sha' }), data: { type: 'use', cardId: c.id, as: 'sha' } });
       if (g === 'ganning' && !isRed(c) && c.name !== 'guohe') opts.push({ label: tf('sg_use_as', t('sg_c_guohe')), need: 1, data: { type: 'use', cardId: c.id, as: 'guohe' } });
     }
     if (cards.length === 2 && weaponName(me) === 'zhangba') opts.push({ label: tf('sg_use_as', t('sg_c_sha')), need: 1, data: { type: 'use', cardIds: selCards.slice(), as: 'sha' } });
@@ -115,7 +132,7 @@
 
   function selectableSeat(i) {
     var a = myAsk();
-    if (!a || a.type !== 'play' || !P(i).alive || !selCards.length) return false;
+    if (!a || a.type !== 'play' || !P(i).alive || !(selCards.length || calling)) return false;
     var c = selCards.length === 1 && handCard(selCards[0]);
     // Jiedao's second target (who gets attacked) may be myself.
     if (i === me) return !!c && c.name === 'jiedao' && selTargets.length === 1;
@@ -195,13 +212,13 @@
 
   function logLine(e) {
     var who = function(i) { return i >= 0 && S.players[i] ? gname(i) : '—'; };
-    var cs = function(cards) { return (cards || []).map(cname).join('、'); };
+    var cs = function(cards) { return window.listOf((cards || []).map(cname)); };
     switch (e.t) {
       case 'turn': return tf('sg_log_turn', who(e.p));
       case 'use':
         if (e.targets && e.targets.length === 1 && e.targets[0] !== e.p) return tf('sg_log_use_to', who(e.p), who(e.targets[0]), t('sg_c_' + e.name));
         return tf('sg_log_use', who(e.p), t('sg_c_' + e.name));
-      case 'respond': return tf('sg_log_respond', who(e.p), cs(e.cards));
+      case 'respond': return e.helps >= 0 ? tf('sg_log_help', who(e.p), who(e.helps), t('sg_c_' + e.name)) : tf('sg_log_respond', who(e.p), cs(e.cards));
       case 'dodged': return tf('sg_log_dodged', who(e.p));
       case 'damage': return tf('sg_log_damage', who(e.p), e.n);
       case 'dying': return tf('sg_log_dying', who(e.p));
@@ -339,16 +356,19 @@
       hint = t('sg_ask_play');
       if (c0 && TARGETS_NEEDED[c0.name] === 1) hint = selTargets.length ? tf('sg_confirm_to', esc(gname(selTargets[0]))) : tf('sg_pick_target', esc(cname(c0)));
       opts.forEach(function(o, k) {
-        var ok = !o.off && (o.selfDefault ? selTargets.length <= 1 : o.need === 0 || o.need === selTargets.length);
+        var ok = !o.off && (o.selfDefault ? selTargets.length <= 1 : o.need === 0 || o.need === selTargets.length || (o.upTo && selTargets.length > 0 && selTargets.length <= o.upTo));
         mainBtns += btn(esc(o.label) + (o.need > 1 ? ' ' + selTargets.length + '/' + o.need : ''), 'window._sgPlay(' + k + ')', 'ok', !ok);
       });
       if (c0 && c0.name === 'jiedao') hint = t('sg_hint_jiedao');
       if (opts.some(function(o) { return o.data.skill === 'lijian'; }) && n === 1) hint = t('sg_hint_lijian');
-      if (n) centerSub = btn(t('sg_cancel'), 'window._sgClear()');
+      if (calling) hint = selTargets.length ? tf('sg_confirm_call', esc(gname(selTargets[0]))) : t('sg_hint_jijiang');
+      else if (!n && canCall()) mainBtns += btn(t('sg_s_jijiang'), 'window._sgCall()', 'ok');
+      if (n || calling) centerSub = btn(t('sg_cancel'), 'window._sgClear()');
       endBtn = btn(t('sg_end_turn'), 'window._sgEnd()');
       subBtns = centerSub + endBtn;
 
-      if (!n) rightHint = t('sg_your_turn');
+      if (calling) rightHint = t('sg_s_jijiang');
+      else if (!n) rightHint = t('sg_your_turn');
       else if (c0 && c0.name === 'jiedao') rightHint = selTargets.length < 2 ? tf('sg_target_progress', selTargets.length, 2) : tf('sg_confirm_to', esc(gname(selTargets[0])));
       else if (opts.some(function(o) { return o.data.skill === 'lijian' && o.need === 2; }) && n === 1 && selTargets.length < 2) rightHint = tf('sg_target_progress', selTargets.length, 2);
       else if (c0 && TARGETS_NEEDED[c0.name] === 1) rightHint = selTargets.length ? tf('sg_confirm_to', esc(gname(selTargets[0]))) : tf('sg_pick_target', esc(cname(c0)));
@@ -358,13 +378,14 @@
       if (a.need === 'wuxie') hint = tf('sg_ask_wuxie', esc(t('sg_c_' + a.trick)), esc(a.target >= 0 ? gname(a.target) : ''));
       else if (a.need === 'tao') hint = tf('sg_ask_tao', esc(gname(a.dying)));
       else if (a.need === 'any') hint = tf('sg_ask_any', esc(gname(a.from)));
+      else if (a.reason === 'hujia' || a.reason === 'jijiang') hint = tf('sg_ask_help', esc(gname(a.from)), esc(t('sg_s_' + a.reason)), esc(t('sg_c_' + a.need)));
       else if (a.reason === 'juedou') hint = t('sg_ask_juedou');
       else if (a.reason === 'jiedao') hint = tf('sg_ask_jiedao', esc(gname(a.from)));
       else hint = a.from >= 0 && a.from !== me ? tf('sg_ask_need_from', esc(gname(a.from)), esc(t('sg_c_' + a.need))) : tf('sg_ask_need', esc(t('sg_c_' + a.need)));
       var spear = a.need === 'sha' && weaponName(me) === 'zhangba', need2 = spear && n === 2;
       var one = n === 1 && (!spear || (cardIndex[selCards[0]] && counts(cardIndex[selCards[0]], 'sha')));
       mainBtns = btn(t('sg_respond'), 'window._sgRespond()', 'ok', !(one || need2));
-      subBtns = btn(t('sg_pass'), 'window._sgPass()');
+      subBtns = (a.help ? btn(t('sg_s_' + a.help), 'window._sgHelp()', 'ok') : '') + btn(t('sg_pass'), 'window._sgPass()');
       rightHint = a.need === 'any' ? esc(t('sg_respond')) : esc(tf('sg_ask_need', t('sg_c_' + a.need)));
     } else if (a.type === 'discard') {
       hint = a.reason === 'guanshi' ? t('sg_ask_guanshi') : a.reason === 'ganglie' ? t('sg_ask_ganglie') : tf('sg_ask_limit', a.count);
@@ -406,7 +427,7 @@
   function skillsHtml() {
     if (watching) return '';
     var p = P(me);
-    return (SKILLS[p.general] || []).map(function(k) {
+    return skillsOf(me).map(function(k) {
       return '<button class="sg-skill' + (ACTIVE[p.general] === k ? '' : ' passive') + (openSkill === k ? ' open' : '') + '" onclick="window._sgSkill(\'' + k + '\')">' + esc(t('sg_s_' + k)) + '</button>';
     }).join('');
   }
@@ -428,7 +449,7 @@
     }
     if (openSeat >= 0 && S.players[openSeat]) {
       var q = P(openSeat), body = '<div class="sec">' + t('sg_info_skills') + '</div>';
-      (SKILLS[q.general] || []).forEach(function(k) { body += '<p><em>' + esc(t('sg_s_' + k)) + '</em>' + esc(t('sg_sd_' + k)) + '</p>'; });
+      skillsOf(openSeat).forEach(function(k) { body += '<p><em>' + esc(t('sg_s_' + k)) + '</em>' + esc(t('sg_sd_' + k)) + '</p>'; });
       var eq = ['weapon', 'armor', 'plus', 'minus'].filter(function(slot) { return q.equip && q.equip[slot]; });
       if (eq.length) {
         body += '<div class="sec">' + t('sg_info_equip') + '</div>';
@@ -461,29 +482,59 @@
       '<div class="sg-hand" data-r="hand"></div>' +
       '<div class="sg-right"><div class="sg-right-hint" data-r="rightHint"></div><div class="sg-btns" data-r="btns"></div></div></div>' +
       '<aside class="sg-log-drawer" data-r="logDrawer" aria-hidden="true"></aside>' +
-      '<div class="sg-events" data-r="events"></div></div>';
+      '<div class="sg-events" data-r="events"></div>' +
+      '<div class="sg-gens"><div class="in" data-r="gens"></div><span class="sg-bar"><i data-r="genBar"></i></span></div></div>';
   }
 
   function fit() {
     if (!host || !root) return;
-    if (isFs()) {
+    var fs = isFs();
+    if (fs) {
       root.style.width = window.innerWidth + 'px';
       root.style.height = window.innerHeight + 'px';
-      if (S) draw();
-      return;
+    } else {
+      var f = window.boardFit ? window.boardFit(host) : { w: window.innerWidth - 32, h: window.innerHeight - 200 };
+      root.style.width = Math.max(300, f.w) + 'px';
+      var short = f.h < 440;
+      root.style.height = (short ? window.innerHeight - 8 : Math.min(f.h, 1000)) + 'px';
+      if (short && root.getBoundingClientRect().top > 4) root.scrollIntoView({ block: 'end' });
     }
-    var f = window.boardFit ? window.boardFit(host) : { w: window.innerWidth - 32, h: window.innerHeight - 200 };
-    root.style.width = Math.max(300, f.w) + 'px';
-    var short = f.h < 440;
-    root.style.height = (short ? window.innerHeight - 8 : Math.min(f.h, 1000)) + 'px';
-    if (short && root.getBoundingClientRect().top > 4) root.scrollIntoView({ block: 'end' });
-    if (S) draw();
+    // room-client sends a resize after every state: redraw only when the real size changed (0 while the
+    // stage is hidden), or the cards and numbers in flight are rebuilt and vanish
+    var key = root.clientWidth + 'x' + root.clientHeight + ':' + fs;
+    if (S && key !== lastFit) { lastFit = key; draw(); }
+  }
+
+  // Before the cards are dealt the lord picks a general; everybody else sees who is choosing.
+  function drawGenerals() {
+    var a = S.ask, mine = myAsk(), el = $('gens'), role = P(me).role, out = '';
+    var skills = function(g) { return (SKILLS[g] || []).concat(LORD_SKILL[g] || []); };
+    if (mine && picked && a.options.indexOf(picked) < 0) picked = '';
+    if (mine) {
+      out = '<b class="hd">' + esc(t('sg_ask_general')) + '</b><div class="gs">' + a.options.map(function(g) {
+        var name = t('sg_g_' + g);
+        return '<button type="button" class="sg-gen' + (picked === g ? ' sel' : '') + '" aria-pressed="' + (picked === g) + '" onclick="window._sgGeneral(\'' + g + '\')">' +
+          '<span class="ch">' + esc(name.charAt(0)) + '</span><b>' + esc(name) + '</b><small>' + skills(g).map(function(k) { return esc(t('sg_s_' + k)); }).join(' · ') + '</small></button>';
+      }).join('') + '</div><div class="ds">' + (picked ? skills(picked).map(function(k) {
+        return '<p><em>' + esc(t('sg_s_' + k)) + '</em>' + esc(t('sg_sd_' + k)) + '</p>';
+      }).join('') : '<p>' + esc(t('sg_general_tip')) + '</p>') + '</div>' + btn(esc(t('sg_general_ok')), 'window._sgGeneralOk()', 'ok', !picked);
+    } else {
+      var nm = playerName(a.to);
+      out = '<b class="hd">' + esc(nm ? tf('sg_general_wait_name', nm) : t('sg_general_wait')) + '</b>' +
+        (watching || !role ? '' : '<p class="me">' + esc(t('sg_your_role')) + ' <span class="rl r-' + role + '">' + esc(t('sg_role_' + role)) + '</span></p>');
+    }
+    if (el.dataset.html !== out) { el.innerHTML = out; el.dataset.html = out; }
+    root.firstChild.classList.add('choosing');
+    prev = null; // the deal is the first thing worth animating from
+    tick();
   }
 
   function draw(retry) {
     if (!root || !S || !S.players || !S.players[me]) return;
     if (!retry) cramped = false;
     if (!root.firstChild) build();
+    if (S.ask && S.ask.type === 'general') return drawGenerals();
+    root.firstChild.classList.remove('choosing');
     var fs = isFs();
     var w = root.clientWidth, h = root.clientHeight, portrait = h > w, short = !portrait && h < 560;
     var pr = prompt();
@@ -900,6 +951,8 @@
       sec.textContent = left ? Math.ceil(left) + 's' : '';
       sec.classList.toggle('urgent', urgent);
     }
+    var genBar = $('genBar');
+    if (genBar) { genBar.style.width = (frac * 100) + '%'; genBar.classList.toggle('urgent', urgent); }
     var fsBar = $('fsBar'), fsSec = $('fsSec');
     if (fsBar && fsSec) {
       fsBar.style.transform = 'scaleX(' + frac.toFixed(4) + ')';
@@ -916,6 +969,7 @@
   }
   window._sgCard = function(id) {
     if (watching) return;
+    if (calling) { calling = false; selTargets = []; }
     var i = selCards.indexOf(id), max = maxSelect();
     if (i >= 0) selCards.splice(i, 1);
     else if (max === 1) selCards = [id];
@@ -927,7 +981,7 @@
     if (watching) return;
     var k = selTargets.indexOf(i);
     if (k >= 0) selTargets.splice(k, 1);
-    else { selTargets.push(i); if (selTargets.length > 2) selTargets.shift(); }
+    else { selTargets.push(i); if (selTargets.length > maxTargets()) selTargets.shift(); }
     draw();
   };
   // Tapping a seat (when it is not a target) shows that general's skills, gear and judgement zone
@@ -943,7 +997,11 @@
   };
   window._sgSkill = function(k) { openSkill = openSkill === k ? '' : k; openSeat = -1; openCard = null; showLog = false; draw(); };
   window._sgLog = function() { showLog = !showLog; openSkill = ''; openSeat = -1; openCard = null; draw(); };
-  window._sgClear = function() { if (watching) return; selCards = []; selTargets = []; draw(); };
+  window._sgClear = function() { if (watching) return; selCards = []; selTargets = []; calling = false; draw(); };
+  window._sgCall = function() { if (watching) return; calling = true; selCards = []; selTargets = []; openSeat = -1; openSkill = ''; draw(); };
+  window._sgHelp = function() { var a = myAsk(); if (a && a.help) send({ type: 'skill', skill: a.help }); };
+  window._sgGeneral = function(g) { if (!myAsk()) return; picked = g; draw(); };
+  window._sgGeneralOk = function() { if (myAsk() && picked) send({ type: 'general', general: picked }); };
   window._sgPlay = function(k) {
     if (watching) return;
     var o = playOptions()[k];
@@ -974,6 +1032,20 @@
     '.sg::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.18;' +
       'background:repeating-linear-gradient(90deg,transparent 0 3px,rgba(255,255,255,.04) 3px 4px),repeating-linear-gradient(0deg,transparent 0 7px,rgba(0,0,0,.08) 7px 8px)}' +
     '.sg-table{position:relative;min-height:0}' +
+    /* the lord picks a general */
+    '.sg-gens{display:none}' +
+    '.sg.choosing>:not(.sg-gens){visibility:hidden}.sg.choosing>.sg-gens{position:absolute;inset:0;z-index:14;display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 12px;box-sizing:border-box;overflow-y:auto}' +
+    '.sg-gens .in{margin:auto 0;display:flex;flex-direction:column;align-items:center;gap:12px;width:100%;max-width:640px}' +
+    '.sg-gens .hd{font-family:"Ma Shan Zheng","LXGW WenKai",serif;font-weight:400;font-size:24px;color:var(--gold2);text-align:center}' +
+    '.sg-gens .gs{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}' +
+    '.sg-gen{all:unset;box-sizing:border-box;width:100px;padding:10px 4px 8px;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;cursor:pointer;background:linear-gradient(160deg,#6b5236,#2c2016);border:2px solid rgba(217,180,106,.35);-webkit-tap-highlight-color:transparent;transition:transform 160ms cubic-bezier(0.23,1,0.32,1),border-color 160ms}' +
+    '.sg-gen.sel{border-color:var(--gold2);transform:translateY(-3px)}.sg-gen:active{transform:scale(.97)}.sg-gen:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}' +
+    '.sg-gen .ch{font-family:"Ma Shan Zheng","LXGW WenKai",serif;font-size:36px;line-height:1.1;color:rgba(255,248,230,.92)}' +
+    '.sg-gen b{font-size:14px}.sg-gen small{font-size:11px;line-height:1.35;color:#d9c7a0}' +
+    '.sg-gens .ds{min-height:84px;width:100%;font-size:13px;line-height:1.5}.sg-gens .ds p{margin:0 0 4px;text-align:center}.sg-gens .ds em{font-style:normal;font-weight:700;color:var(--gold2);margin-right:6px}' +
+    '.sg-gens .me{margin:0;font-size:14px}.sg-gens .me .rl{display:inline-block;padding:2px 8px;border-radius:4px;font-weight:700}.sg-gens .me .r-loyal{color:var(--ink)}' +
+    '.sg-gens .sg-bar{flex:none;width:min(320px,80%)}.sg-gens .sgb{flex:none;min-width:140px}' +
+    '@container sg (max-height:460px){.sg-gens .in{gap:6px}.sg-gens .hd{font-size:20px}.sg-gen{padding:5px 4px}.sg-gen .ch{font-size:26px}.sg-gens .ds{min-height:58px;font-size:12px}}' +
     /* seats */
     '.sg-seat{all:unset;box-sizing:border-box;position:relative;display:block;width:var(--sw);border-radius:10px;padding:3px;cursor:pointer;-webkit-tap-highlight-color:transparent;' +
       'background:linear-gradient(160deg,#6b5236,#2c2016);box-shadow:0 6px 16px rgba(0,0,0,.45);transition:transform 200ms cubic-bezier(0.23,1,0.32,1),box-shadow 200ms cubic-bezier(0.23,1,0.32,1),filter 250ms cubic-bezier(0.23,1,0.32,1)}' +
@@ -1227,7 +1299,17 @@
     'body.gn-fs .sg-log-list li.empty{color:#a8977a;border:0;text-align:center;padding:24px 0}' +
     '@media(pointer:coarse){body.gn-fs .sg-me-eq button::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}}' +
     'body.gn-fs .sg-chip.rd{display:inline-block}' +
-    '@container sg (orientation:portrait){body.gn-fs .sg{--ch:min(28cqh,38cqw)}body.gn-fs .sg-hand{right:calc(max(var(--rw),var(--mew,0px) + 16px))}}' +
+    '@container sg (orientation:portrait){body.gn-fs .sg{--ch:min(28cqh,38cqw)}body.gn-fs .sg-hand{right:calc(max(var(--rw),var(--mew,0px) + 16px))}' +
+      /* held upright there is no room beside the portraits: health and hand count go below, four seats to a row, under the round buttons */
+      'body.gn-fs .sg-seats{flex-wrap:wrap;margin:52px 8px 0}' +
+      'body.gn-fs .sg-seats .sg-seat{flex:0 0 calc(25% - 5px);max-width:104px;grid-template-columns:minmax(0,1fr)}' +
+      'body.gn-fs .sg-seats .sg-seat .sg-port{width:100%}' +
+      'body.gn-fs .sg-seats .sg-seat .sg-meta{grid-row:2;grid-column:1}' +
+      'body.gn-fs .sg-seats .sg-seat .sg-eq{grid-row:3}' +
+      'body.gn-fs .sg-table>.sg-center{padding-left:4px;padding-right:4px;margin-left:0;margin-right:0;width:auto;max-width:100%}' +
+      'body.gn-fs .sg-fs-meta{flex-wrap:nowrap;gap:4px;margin:0;max-width:none}' +
+      'body.gn-fs .sg-fs-meta .sg-chip{font-size:11px;line-height:20px;padding:0 7px;white-space:nowrap}' +
+    '}' +
     '@media (hover:hover){body.gn-fs .sg-seats .sg-seat.pickable:hover{transform:translateY(-3px)}}' +
     '@container sg (max-height:500px){' +
       'body.gn-fs .sg{--ch:30cqh}' +
@@ -1241,20 +1323,26 @@
     '}' +
     '@media (prefers-reduced-motion:reduce){' +
       '.sg-seat.turn,.sg-hp.low i.on,.sg-lines path,.sg-seat.die .sg-port::before,.sg-float,.sg-choice,.sg-pop{animation:none!important}' +
-      '.sg-seat,.sg-card,.sgb,.sg-skill,.sg-me-eq button,.sg-log-fab,.sg-log-drawer,.sg-log-close{transition:opacity 120ms linear!important}' +
+      '.sg-gen.sel{transform:none}.sg-gen,.sg-seat,.sg-card,.sgb,.sg-skill,.sg-me-eq button,.sg-log-fab,.sg-log-drawer,.sg-log-close{transition:opacity 120ms linear!important}' +
     '}';
 
   window.gameRenderers = window.gameRenderers || new Map();
+  // -2 lord side, -3 rebels, -4 spy; state.winners lists the winning seats
+  function result(state, r) {
+    if (state.winners) return { outcome: r.outcome(), sub: r.t(r.winner === -2 ? 'sg_win_lord' : r.winner === -3 ? 'sg_win_rebel' : 'sg_win_spy') };
+  }
+
   window.gameRenderers.set('sanguo', {
+    result: result,
     init: function(container) {
       container.innerHTML = '<div class="sg-root" id="sgRoot"></div>';
       host = container;
       root = document.getElementById('sgRoot');
-      S = null; me = -1; watching = false; selCards = []; selTargets = []; lastKey = ''; showLog = false; openSkill = ''; openSeat = -1; openCard = null; cardIndex = {};
-      prev = null; lastHandHtml = ''; lastPlayRect = null; cancelAnimationFrame(rafId); clearEventCards();
+      S = null; me = -1; watching = false; selCards = []; selTargets = []; calling = false; picked = ''; lastKey = ''; showLog = false; openSkill = ''; openSeat = -1; openCard = null; cardIndex = {};
+      prev = null; lastHandHtml = ''; lastFit = ''; lastPlayRect = null; cancelAnimationFrame(rafId); clearEventCards();
       clearInterval(timer);
       timer = setInterval(tick, 250);
-      injectStylesOnce('sg-styles-v4', CSS);
+      injectStylesOnce('sg-styles-v5', CSS);
       if (!window._sgResize) {
         window._sgResize = true;
         window.addEventListener('resize', function() { if (root && document.body.contains(root)) fit(); });
@@ -1268,14 +1356,14 @@
       if (!S || !S.players || !S.players.length || !S.players[me]) return;
       var key = (S.ask ? S.ask.seq : 'x') + ':' + S.winner;
       if (key !== lastKey) {
-        selCards = []; selTargets = []; lastKey = key;
+        selCards = []; selTargets = []; calling = false; lastKey = key;
         var remMs = askLeftMs(S);
         askTotal = remMs > 0 ? Math.max(1, remMs / 1000) : 0;
       }
       var myHand = S.players[me].hand;
       var ids = watching || !Array.isArray(myHand) ? [] : myHand.map(function(c) { return c.id; });
       selCards = watching ? [] : selCards.filter(function(id) { return ids.indexOf(id) >= 0 || (S.players[me].equip && Object.keys(S.players[me].equip).some(function(s) { return S.players[me].equip[s] && S.players[me].equip[s].id === id; })); });
-      if (!root.style.height) { fit(); return; }
+      if (!root.style.height || !lastFit) { fit(); return; }
       draw();
     },
   });

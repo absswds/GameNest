@@ -116,10 +116,7 @@
     return fallback || key;
   }
 
-  function reduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function') return window.Motion.reduced();
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var reduced = window.reducedMotion;
 
   function isDark() {
     return document.documentElement && document.documentElement.getAttribute('data-theme') === 'dark';
@@ -646,7 +643,7 @@
       var nextPops = [];
       for (var pi = 0; pi < eatPops.length; pi++) {
         var pop = eatPops[pi];
-        var pt = (now - pop.start) / POP_MS;
+        var pt = Math.max(0, (now - pop.start) / POP_MS);
         if (pt >= 1) continue;
         nextPops.push(pop);
         ctx.save();
@@ -810,11 +807,17 @@
 
     ctx.font = '800 15px Nunito, system-ui, -apple-system, "PingFang SC", sans-serif';
     var myP = me !== null ? curSnap.players[me] : null;
-    var statText = myP
-      ? '  ·  ' + tr('bg_mass', 'Mass') + ' ' + Math.round(myP.mass) + '  ·  ' + tr('bg_eats', 'Eats') + ' ' + myP.eats
-      : '';
-    var pillW = Math.min(cssW - leftMargin - 160, ctx.measureText(timerText + statText).width + 24);
-    pillW = Math.max(74, pillW);
+    // Two fonts in one line. What does not fit beside the leaderboard is left out, the eaten count first
+    var STAT_FONT = '700 12px Nunito, system-ui, -apple-system, "PingFang SC", sans-serif';
+    var timerW = ctx.measureText(timerText).width;
+    var massText = myP ? '  ·  ' + tr('bg_mass', 'Mass') + ' ' + Math.round(myP.mass) : '';
+    var eatsText = myP ? '  ·  ' + tr('bg_eats', 'Eats') + ' ' + myP.eats : '';
+    var room = cssW - leftMargin - 160 - 24 - timerW;
+    ctx.save();
+    ctx.font = STAT_FONT;
+    var statText = [massText + eatsText, massText, ''].filter(function (t) { return ctx.measureText(t).width <= room; })[0] || '';
+    var pillW = Math.max(74, timerW + ctx.measureText(statText).width + 24);
+    ctx.restore();
 
     ctx.fillStyle = panelBg;
     ctx.strokeStyle = panelBorder;
@@ -827,11 +830,10 @@
     ctx.textBaseline = 'middle';
     ctx.fillStyle = urgent ? '#e74c3c' : ink;
     ctx.fillText(timerText, leftMargin + 12, topMargin + 16);
-    if (myP && pillW > 110) {
-      var tw = ctx.measureText(timerText).width;
-      ctx.font = '700 12px Nunito, system-ui, -apple-system, "PingFang SC", sans-serif';
+    if (statText) {
+      ctx.font = STAT_FONT;
       ctx.fillStyle = soft;
-      ctx.fillText(statText, leftMargin + 12 + tw, topMargin + 16);
+      ctx.fillText(statText, leftMargin + 12 + timerW, topMargin + 16);
     }
 
     // Mini leaderboard top-right
@@ -1136,7 +1138,28 @@
   };
 
   window.gameRenderers = window.gameRenderers || new Map();
+  // 泡泡吞吞结算：名次 | 玩家 | 当前体积 | 最高体积 | 吞噬数
+  function resultTable(state, r) {
+    var playersList = Array.isArray(state.players) ? state.players : [];
+    var order = playersList.map(function(_, i) { return i; }).sort(function(a, b) {
+      var pa = playersList[a] || {}, pb = playersList[b] || {};
+      return (pb.mass || 0) - (pa.mass || 0) || (pb.best || 0) - (pa.best || 0) || (pb.eats || 0) - (pa.eats || 0) || a - b;
+    });
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('bg_tbl_rank') + '</th><th class="pdk-name">' + r.t('bg_tbl_player') + '</th><th class="pdk-num">' + r.t('bg_tbl_mass') + '</th><th class="pdk-num">' + r.t('bg_tbl_best') + '</th><th class="pdk-num">' + r.t('bg_tbl_eats') + '</th></tr></thead><tbody>';
+    order.forEach(function(i, rank) {
+      var p = playersList[i] || {};
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (r.winners.indexOf(i) >= 0 ? '🏆' : rank + 1) + '</td>' + r.nameCell(i, r.winners.indexOf(i) >= 0) + '<td class="pdk-num pdk-total">' + Math.round(p.mass || 0) + '</td><td class="pdk-num">' + Math.round(p.best || 0) + '</td><td class="pdk-num">' + (p.eats || 0) + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  // Ties share the win; when everyone ties it is a draw
+  function result(state, r) {
+    if (Array.isArray(state.players)) return { outcome: r.outcome(state.players.length), html: r.tieLine('bg_result_tie', state.players.length) + resultTable(state, r) };
+  }
+
   window.gameRenderers.set('bubblegulp', {
+    result: result,
     init: function (container) {
       containerEl = container;
       installStyles();

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { toBotState } = require('../mcp/bot-state');
+const { toBotState } = require('../bots/lib/bot-state');
 
 const opts = (s, extra) => Object.assign(s, { _options: Object.assign({}, s._options, { difficulty: 'nightmare', botMs: 60 }, extra) });
 

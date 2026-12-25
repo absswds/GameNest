@@ -571,6 +571,58 @@
     supportsAI: true,
     maxPlayers: 6,
   };
+  zhCatalog.jungle = {
+    name: '斗兽棋',
+    icon: '🦁',
+    subtitle: '象狮虎豹，老鼠也能吃大象',
+    description: '小时候的动物棋：大的吃小的，老鼠偏偏能吃大象；狮虎跳河、踩陷阱、闯兽穴，先进对方兽穴的人获胜。',
+    players: '2人',
+    duration: '约10分钟',
+    category: '棋盘对弈',
+    tags: ['童年', '简单', '对弈'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 2,
+  };
+  zhCatalog.wallrace = {
+    name: '墙棋',
+    icon: '🧱',
+    subtitle: '走一步，或者给对手砌堵墙',
+    description: '2～4 人比谁先走到对面：每回合走一格，或者放一堵墙逼对手绕远路。规则一分钟学会，越下越烧脑。',
+    players: '2-4人',
+    duration: '约10分钟',
+    category: '棋盘对弈',
+    tags: ['策略', '抢路', '多人'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 4,
+  };
+  zhCatalog.mole = {
+    name: '内鬼疑云',
+    icon: '🕶️',
+    subtitle: '五次任务，谁在搞破坏？',
+    description: '一群人出任务，里面混着内鬼。队长挑人、大家投票，靠聊天和投票记录把内鬼找出来；就算输了，内鬼还能靠认出线人翻盘。',
+    players: '5-10人',
+    duration: '约30分钟',
+    category: '派对同乐',
+    tags: ['身份', '推理', '聚会'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 10,
+  };
+  zhCatalog.codewords = {
+    name: '接头暗号',
+    icon: '🎧',
+    subtitle: '一个词，让队友秒懂',
+    description: '两队抢着找齐自己的词：只有情报员看得到颜色，他用一个词加一个数字提示，队友商量着翻牌。小心别翻到陷阱！',
+    players: '4-10人',
+    duration: '约15分钟',
+    category: '派对同乐',
+    tags: ['组队', '词汇', '默契'],
+    featured: false,
+    supportsAI: true,
+    maxPlayers: 10,
+  };
   zhCatalog.reflexparty = {
     name: '手速大比拼',
     icon: '⚡',
@@ -580,6 +632,7 @@
     duration: '约3分钟',
     category: '派对同乐',
     tags: ['手速', '反应', '派对'],
+    maxPlayers: 8,
   };
   zhCatalog.bubblegulp = {
     name: '泡泡吞吞',
@@ -653,6 +706,8 @@
     'connect4',
     'reversi',
     'go9',
+    'jungle',
+    'wallrace',
     'twentyfour',
     'sudoku',
     '2048',
@@ -665,8 +720,70 @@
     'sanguo',
     'snakebattle',
     'battleship',
-    'undercover', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool', 'airhockey', 'guandan', 'minigolf', 'reflexparty', 'bubblegulp', 'charades', 'turtlesoup'
+    'undercover', 'mole', 'codewords', 'paodekuai', 'quizrace', 'blackjack', 'liarsdice', 'pool', 'airhockey', 'guandan', 'minigolf', 'reflexparty', 'bubblegulp', 'charades', 'turtlesoup'
   ];
+
+  // How the lobby and the room page treat each game. One row per game; leave out what does not apply.
+  //   solo           can be started and played alone (the game module has minPlayers 1)
+  //   levels         its bot reads the difficulty option
+  //   fullscreen     'card': played only in fullscreen landscape, the stage shows a "tap to play fullscreen"
+  //                  card until then; 'button': realtime, would run on behind the card, so only a top-bar button
+  //   autoLandscape  the Android app turns fullscreen landscape as the game starts
+  //   stage          'side': square board, wide screens put players left and buttons right of it;
+  //                  'match': the same plus best-of-N score, captures and move list (module exports match)
+  //   foldInvite     mostly played alone: the invite bar starts folded
+  var TRAITS = {
+    monopoly: { levels: true },
+    flightchess: { levels: true },
+    sheeptile: { solo: true, levels: true, foldInvite: true },
+    suikabattle: { solo: true },
+    drawguess: { solo: true },
+    texas: { levels: true, fullscreen: 'card' },
+    uno: { levels: true, hint: true },
+    doudizhu: { levels: true, fullscreen: 'card' },
+    davinci: { levels: true },
+    rummikub: { levels: true },
+    liarsbar: { levels: true },
+    bigtwo: { levels: true, hint: true },
+    'mahjong-sichuan': { levels: true, hint: true, fullscreen: 'card' },
+    hearts: { levels: true, hint: true },
+    tictactoe: { levels: true, stage: 'side' },
+    gomoku: { levels: true, hint: true, stage: 'match' },
+    chinesechess: { levels: true, hint: true, stage: 'match' },
+    chess: { levels: true, hint: true, stage: 'match' },
+    checkers: { levels: true, hint: true, stage: 'match' },
+    connect4: { levels: true, hint: true, stage: 'side' },
+    reversi: { levels: true, hint: true, stage: 'match' },
+    go9: { levels: true, hint: true, stage: 'match' },
+    twentyfour: { solo: true, levels: true, foldInvite: true },
+    sudoku: { solo: true, levels: true, foldInvite: true },
+    '2048': { solo: true, levels: true, foldInvite: true },
+    minesweeper: { solo: true, foldInvite: true },
+    numberbomb: { solo: true, levels: true },
+    'exploding-kittens': { levels: true },
+    werewolf: { levels: true },
+    sanguo: { levels: true, fullscreen: 'card' },
+    snakebattle: { levels: true, fullscreen: 'button' },
+    battleship: { levels: true },
+    undercover: { levels: true },
+    paodekuai: { levels: true },
+    quizrace: { solo: true, levels: true },
+    blackjack: { solo: true, levels: true },
+    liarsdice: { levels: true },
+    pool: { levels: true, fullscreen: 'card' },
+    airhockey: { levels: true },
+    guandan: { levels: true },
+    minigolf: { solo: true, levels: true },
+    reflexparty: { levels: true },
+    bubblegulp: { levels: true, fullscreen: 'button', autoLandscape: true },
+    'mahjong-cantonese': { levels: true, hint: true, fullscreen: 'card' },
+    jungle: { levels: true, hint: true, stage: 'match' },
+    wallrace: { levels: true, hint: true, stage: 'side' },
+    mole: { levels: true },
+    codewords: { levels: true },
+  };
+  // Shown in the lobby's "new" row, newest first
+  var NEW_GAMES = ['codewords', 'mole', 'jungle', 'wallrace', 'minigolf', 'airhockey', 'bubblegulp', 'charades', 'reflexparty', 'turtlesoup'];
 
   function getLangPack() {
     var lang = (window.__ACTIVE_LANG === 'en' && window.__LANG && window.__LANG.en && window.__LANG.en.catalog) ? 'en' : 'zh';
@@ -684,10 +801,39 @@
     return Object.assign({ id }, entry);
   }
 
-  // Games that can be started and played solo (no AI / opponent needed). Read by the lobby player filter and room-client.js.
-  window.SOLO_GAMES = ['2048', 'sudoku', 'minesweeper', 'sheeptile', 'numberbomb', 'twentyfour', 'suikabattle', 'drawguess', 'quizrace', 'blackjack', 'minigolf'];
+  // Read by the lobby's player filter
+  window.SOLO_GAMES = Object.keys(TRAITS).filter(function(id) { return TRAITS[id].solo; });
+
+  // Pinyin for game names, so typing "ddz" or "doudizhu" finds 斗地主
+  var NAME_PINYIN = {
+    '接头暗号': 'jie tou an hao',
+    '内鬼疑云': 'nei gui yi yun',
+    '井字棋': 'jing zi qi', '五子棋': 'wu zi qi', '达芬奇密码': 'da fen qi mi ma', '斗地主': 'dou di zhu',
+    '爆炸猫': 'bao zha mao', '魔力桥': 'mo li qiao', '数独': 'shu du', '24点': 'er shi si dian',
+    '扫雷竞速': 'sao lei jing su', '数字炸弹': 'shu zi zha dan', '抽鬼牌': 'chou gui pai', '骗子酒馆': 'pian zi jiu guan',
+    '大老二': 'da lao er', '麻将': 'ma jiang', '德州扑克': 'de zhou pu ke', '飞行棋': 'fei xing qi',
+    '贪吃蛇大乱斗': 'tan chi she da luan dou', '中国象棋': 'zhong guo xiang qi', '国际象棋': 'guo ji xiang qi',
+    '西洋跳棋': 'xi yang tiao qi', '四子棋': 'si zi qi', '黑白棋': 'hei bai qi', '围棋 9路': 'wei qi jiu lu',
+    '大富翁': 'da fu weng', '合成大西瓜': 'he cheng da xi gua', '羊了个羊': 'yang le ge yang', '你画我猜': 'ni hua wo cai',
+    '战舰': 'zhan jian', '红心大战': 'hong xin da zhan', '真心话大冒险': 'zhen xin hua da mao xian',
+    '你比我猜': 'ni bi wo cai', '海龟汤': 'hai gui tang',
+    '四川麻将': 'si chuan ma jiang', '狼人杀': 'lang ren sha', '三国身份局': 'san guo shen fen ju', '快问快答': 'kuai wen kuai da',
+    '二十一点': 'er shi yi dian', '大话骰': 'da hua tou', '谁是卧底': 'shui shi wo di',
+    '跑得快': 'pao de kuai', '掼蛋': 'guan dan', '台球': 'tai qiu', '桌上冰球': 'zhuo shang bing qiu',
+    '迷你高尔夫': 'mi ni gao er fu', '手速大比拼': 'shou su da bi pin', '泡泡吞吞': 'pao pao tun tun',
+    '斗兽棋': 'dou shou qi', '墙棋': 'qiang qi'
+  };
 
   window.gameCatalog = {
+    traits: function(id) { return Object.prototype.hasOwnProperty.call(TRAITS, id) ? TRAITS[id] : {}; },
+    newGames: function() { return NEW_GAMES.map(withId).filter(Boolean); },
+    // Search keys of a Chinese name or game id: the whole pinyin and its first letters ('' when unknown)
+    pinyin: function(name) {
+      var key = Object.prototype.hasOwnProperty.call(NAME_PINYIN, name) ? name
+        : (Object.prototype.hasOwnProperty.call(catalog, name) ? catalog[name].name : '');
+      var syl = key && Object.prototype.hasOwnProperty.call(NAME_PINYIN, key) ? NAME_PINYIN[key].split(' ') : [];
+      return syl.length ? syl.join('') + ' ' + syl.map(function(x) { return x[0]; }).join('') : '';
+    },
     byId: function(id) {
       return withId(id);
     },

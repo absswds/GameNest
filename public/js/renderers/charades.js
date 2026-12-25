@@ -38,6 +38,7 @@
   window._charadesTilt = evaluateTiltSequence;
 
   const CSS = `
+    #boardArea:has(.chd-wrap) { width: 100%; } /* or the card is as wide as what it says */
     .chd-wrap {
       position: relative;
       width: 100%;
@@ -1074,6 +1075,18 @@
       gap: 8px;
       max-height: var(--chd-max-h, 310px);
     }
+    /* The final standings of a big group are taller than the screen: scroll from the top */
+    .chd-wrap.sideways .chd-card:not(.chd-forehead-card) {
+      overflow-y: auto;
+      justify-content: flex-start;
+    }
+    /* and the Start button has to fit under the three steps */
+    .chd-wrap.sideways .chd-lead-avatar { display: none; }
+    .chd-wrap.sideways .chd-ready-box { gap: 8px; }
+    .chd-wrap.sideways .chd-steps { gap: 5px; }
+    .chd-wrap.sideways .chd-step-item { padding: 5px 12px; }
+    .chd-wrap.sideways .chd-prep-screen { min-height: 0; gap: 6px; padding: 4px; }
+    .chd-wrap.sideways .chd-prep-num { font-size: 60px; }
     .chd-wrap.sideways .chd-avatar-btn { min-height: 58px; padding: 4px; }
     .chd-wrap.sideways .chd-av-circle { width: 30px; height: 30px; }
     .chd-wrap.sideways .chd-forehead-card {
@@ -1191,11 +1204,7 @@
     document.head.appendChild(s);
   }
 
-  function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, function (ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escapeHtml = window.escapeHtml;
 
   function currentLang() {
     if (window.__ACTIVE_LANG === 'en') return 'en';
@@ -1230,7 +1239,7 @@
       const nm = window.getPlayerName(p);
       if (nm) return String(nm);
     }
-    return (currentLang() === 'en' ? 'Player ' : '玩家') + (p + 1);
+    return window._pick('玩家', 'Player ') + (p + 1);
   }
 
   function getPlayerAvatar(p) {
@@ -1247,13 +1256,7 @@
     return window.AvatarUI ? window.AvatarUI.html(av, cls, { index: p, name: getPlayerLabel(p) }) : escapeHtml(av);
   }
 
-  function prefersReducedMotion() {
-    try {
-      return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    } catch (e) {
-      return false;
-    }
-  }
+  var prefersReducedMotion = window.reducedMotion;
 
   function playSfx(name) {
     if (window.GNSfx && typeof window.GNSfx.play === 'function') {
@@ -2614,7 +2617,12 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
+  function result(state, r) {
+    if (Array.isArray(state.scores)) return r.points(state.scores);
+  }
+
   window.gameRenderers.set('charades', {
+    result: result,
     init: function (container) {
       clearTimer();
       stopTiltListener();

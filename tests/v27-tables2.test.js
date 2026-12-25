@@ -362,6 +362,7 @@ function createEnv({ lang = 'zh', width = 375, height = 812, reduced = true } = 
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 

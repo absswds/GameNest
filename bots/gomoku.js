@@ -1,9 +1,10 @@
 // bots/gomoku.js — Gomoku AI with pattern scoring and VCF threat search
 const { botName } = require('./lib/bot-name');
-const { getDepth, isNightmare, pickFor } = require('./lib/difficulty');
-const { forbiddenReason } = require('../games/gomoku');
+const { getDepth, getDifficulty, isNightmare, pickFor } = require('./lib/difficulty');
+const { forbiddenReason, isSkills, isSealed, skillsUnlocked, hasFiveAt } = require('../games/gomoku');
 
 function isRenjuBlack(state, player) {
+  if (isSkills(state)) return false;
   return player === 0 && !!(state && state._options && (state._options.renju === true || state._options.renju === 'true'));
 }
 
@@ -48,6 +49,9 @@ exports.createBot = (playerIndex) => ({
   name: botName(playerIndex, 'zh'),
   playerIndex,
   getMove(state) {
+    if (isSkills(state)) {
+      return getSkillModeMove(state, playerIndex);
+    }
     const board = state.board.map((row) => row.slice());
     const me = playerIndex;
     const opp = 1 - me;
@@ -1900,4 +1904,535 @@ function getNightmareMove(state, me) {
 
   // 5. Iterative-deepening alpha-beta until deadline
   return nmAB.choose(board, me, activeCands, renju, deadline);
+}
+
+// ==================== Skill Mode Bot (`gkSkills`) ====================
+
+function buildSealedMask(state) {
+  const mask = new Uint8Array(225);
+  if (state && Array.isArray(state.seals)) {
+    for (let i = 0; i < state.seals.length; i++) {
+      const s = state.seals[i];
+      if (s && s.turnsLeft > 0 && s.row >= 0 && s.row < SIZE && s.col >= 0 && s.col < SIZE) {
+        mask[s.row * SIZE + s.col] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+function getAvailableSkills(state, me) {
+  if (!skillsUnlocked(state)) return [];
+  const hand = state.skills && state.skills[me];
+  if (!Array.isArray(hand)) return [];
+  const used = (state.skillsUsed && Array.isArray(state.skillsUsed[me])) ? state.skillsUsed[me] : [];
+  return hand.filter((sk) => !used.includes(sk));
+}
+
+function evalSkillCell(board, sealed, r, c, player) {
+  board[r][c] = player;
+  let score = 0;
+  let threats = 0;
+
+  for (let d = 0; d < 4; d++) {
+    const dr = DIRS[d][0], dc = DIRS[d][1];
+    let count = 1, open = 0;
+    for (let i = 1; i < 5; i++) {
+      const nr = r + dr * i, nc = c + dc * i;
+      if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === player) count++;
+      else {
+        if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === null && !sealed[nr * SIZE + nc]) open++;
+        break;
+      }
+    }
+    for (let i = 1; i < 5; i++) {
+      const nr = r - dr * i, nc = c - dc * i;
+      if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === player) count++;
+      else {
+        if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === null && !sealed[nr * SIZE + nc]) open++;
+        break;
+      }
+    }
+    if (count >= 5) {
+      score += 100000;
+    } else if (count === 4 && open >= 2) {
+      score += 20000;
+      threats += 2;
+    } else if (count === 4 && open >= 1) {
+      score += 10000;
+      threats++;
+    } else if (count === 3 && open >= 2) {
+      score += 2000;
+      threats++;
+    } else if (count === 3 && open >= 1) {
+      score += 200;
+    } else if (count === 2 && open >= 2) {
+      score += 15;
+    } else if (count === 2 && open >= 1) {
+      score += 4;
+    } else {
+      score += 1;
+    }
+  }
+
+  if (threats >= 2) score += 35000;
+  board[r][c] = null;
+  return score;
+}
+
+function findImmediateWins(board, sealed, side) {
+  const wins = [];
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (board[r][c] !== null || sealed[r * SIZE + c]) continue;
+      if (!hasNeighbor(board, r, c)) continue;
+      board[r][c] = side;
+      const win = hasFiveAt(board, r, c, side);
+      board[r][c] = null;
+      if (win) wins.push({ row: r, col: c });
+    }
+  }
+  return wins;
+}
+
+function maxThreatNear(board, sealed, cr, cc, player, radius) {
+  let best = 0;
+  const r0 = Math.max(0, cr - radius), r1 = Math.min(SIZE - 1, cr + radius);
+  const c0 = Math.max(0, cc - radius), c1 = Math.min(SIZE - 1, cc + radius);
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (board[r][c] !== null || sealed[r * SIZE + c]) continue;
+      const sc = evalSkillCell(board, sealed, r, c, player);
+      if (sc > best) best = sc;
+    }
+  }
+  return best;
+}
+
+function findWinningShift(board, sealed, me) {
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (board[r][c] !== me) continue;
+      board[r][c] = null;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr, nc = c + dc;
+          if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) continue;
+          if (board[nr][nc] !== null || sealed[nr * SIZE + nc]) continue;
+          board[nr][nc] = me;
+          const win = hasFiveAt(board, nr, nc, me);
+          board[nr][nc] = null;
+          if (win) {
+            board[r][c] = me;
+            return { skill: 'shift', from: { row: r, col: c }, to: { row: nr, col: nc } };
+          }
+        }
+      }
+      board[r][c] = me;
+    }
+  }
+  return null;
+}
+
+function findBestBlowForWins(board, sealed, me, opp, oppWinSpots) {
+  const seen = new Uint8Array(225);
+  const targets = [];
+  for (let i = 0; i < oppWinSpots.length; i++) {
+    const wp = oppWinSpots[i];
+    for (let d = 0; d < 4; d++) {
+      const dr = DIRS[d][0], dc = DIRS[d][1];
+      for (let s = -4; s <= 4; s++) {
+        if (s === 0) continue;
+        const nr = wp.row + dr * s, nc = wp.col + dc * s;
+        if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) continue;
+        if (board[nr][nc] !== opp) continue;
+        const idx = nr * SIZE + nc;
+        if (!seen[idx]) {
+          seen[idx] = 1;
+          targets.push({ row: nr, col: nc });
+        }
+      }
+    }
+  }
+
+  let best = null;
+  let bestScore = -Infinity;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    board[t.row][t.col] = null;
+    const remWins = findImmediateWins(board, sealed, opp).length;
+    const oppThreat = maxThreatNear(board, sealed, t.row, t.col, opp, 4);
+    const myThreat = maxThreatNear(board, sealed, t.row, t.col, me, 4);
+    board[t.row][t.col] = opp;
+
+    const sc = -remWins * 1000000 - oppThreat + myThreat * 0.4;
+    if (remWins < oppWinSpots.length && sc > bestScore) {
+      bestScore = sc;
+      best = { row: t.row, col: t.col, remWins };
+    }
+  }
+  return best;
+}
+
+function findBestOffensiveBlow(board, sealed, me, opp) {
+  const stones = [];
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (board[r][c] !== opp) continue;
+      let conn = 0;
+      for (let d = 0; d < 4; d++) {
+        const dr = DIRS[d][0], dc = DIRS[d][1];
+        for (let s = -2; s <= 2; s++) {
+          if (s === 0) continue;
+          const nr = r + dr * s, nc = c + dc * s;
+          if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && board[nr][nc] === opp) conn++;
+        }
+      }
+      stones.push({ row: r, col: c, conn });
+    }
+  }
+  stones.sort((a, b) => b.conn - a.conn);
+  const pool = stones.slice(0, 24);
+
+  let best = null;
+  let bestGain = 0;
+  for (let i = 0; i < pool.length; i++) {
+    const s = pool[i];
+    const beforeOpp = maxThreatNear(board, sealed, s.row, s.col, opp, 4);
+    const beforeMe = maxThreatNear(board, sealed, s.row, s.col, me, 4);
+    if (beforeOpp < 2000 && beforeMe < 2000) continue;
+
+    board[s.row][s.col] = null;
+    const afterOpp = maxThreatNear(board, sealed, s.row, s.col, opp, 4);
+    const afterMe = maxThreatNear(board, sealed, s.row, s.col, me, 4);
+    const myWinsAfter = findImmediateWins(board, sealed, me).length;
+    board[s.row][s.col] = opp;
+
+    const oppDrop = beforeOpp - afterOpp;
+    const meBoost = afterMe - beforeMe;
+    let gain = oppDrop + meBoost * 1.1;
+    if (myWinsAfter >= 2) gain += 100000;
+    else if (myWinsAfter === 1 && beforeMe < 100000) gain += 18000;
+    if (beforeOpp >= 20000 && afterOpp < 10000) gain += 25000;
+
+    if (gain > bestGain) {
+      bestGain = gain;
+      best = { row: s.row, col: s.col, gain, beforeOpp, afterOpp, myWinsAfter };
+    }
+  }
+  return best;
+}
+
+function findBestDoubleMove(board, sealed, me, opp, topCands, oppWinSpots) {
+  // Defensive double: block 2 simultaneous opponent winning points
+  if (oppWinSpots.length === 2) {
+    const p1 = oppWinSpots[0], p2 = oppWinSpots[1];
+    if (!sealed[p1.row * SIZE + p1.col] && !sealed[p2.row * SIZE + p2.col]) {
+      const pairs = [[p1, p2], [p2, p1]];
+      for (const [a, b] of pairs) {
+        board[a.row][a.col] = me;
+        const firstWin = hasFiveAt(board, a.row, a.col, me);
+        board[b.row][b.col] = me;
+        const secondWin = hasFiveAt(board, b.row, b.col, me);
+        board[b.row][b.col] = null;
+        board[a.row][a.col] = null;
+        if (firstWin || !secondWin) {
+          return {
+            skill: 'double',
+            stones: [{ row: a.row, col: a.col }, { row: b.row, col: b.col }],
+            value: 1000000,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // Offensive double: pair top attack/candidate cells to create open-four or double threat
+  const pool = topCands.slice(0, 8);
+  let best = null;
+  let bestVal = 0;
+
+  for (let i = 0; i < pool.length; i++) {
+    for (let j = i + 1; j < pool.length; j++) {
+      const a = pool[i], b = pool[j];
+      if (a.row === b.row && a.col === b.col) continue;
+      const orders = [[a, b], [b, a]];
+      for (const [s1, s2] of orders) {
+        board[s1.row][s1.col] = me;
+        const firstWin = hasFiveAt(board, s1.row, s1.col, me);
+        board[s2.row][s2.col] = me;
+        const secondWin = hasFiveAt(board, s2.row, s2.col, me);
+        if (!firstWin && secondWin) {
+          board[s2.row][s2.col] = null;
+          board[s1.row][s1.col] = null;
+          continue;
+        }
+        const oppWins = findImmediateWins(board, sealed, opp).length;
+        let val = 0;
+        if (oppWins === 0) {
+          const myWins = findImmediateWins(board, sealed, me).length;
+          if (myWins >= 2) {
+            val = 500000 + myWins * 10000 + s1.atk + s2.atk;
+          } else {
+            const tA = maxThreatNear(board, sealed, s1.row, s1.col, me, 4);
+            const tB = maxThreatNear(board, sealed, s2.row, s2.col, me, 4);
+            const peak = Math.max(tA, tB);
+            if (myWins === 1 && peak >= 100000) {
+              val = 12000 + s1.atk + s2.atk;
+            } else if (peak >= 35000) {
+              val = 45000 + peak;
+            } else if (peak >= 20000) {
+              val = 30000 + peak;
+            }
+          }
+        }
+        board[s2.row][s2.col] = null;
+        board[s1.row][s1.col] = null;
+        if (val > bestVal) {
+          bestVal = val;
+          best = {
+            skill: 'double',
+            stones: [{ row: s1.row, col: s1.col }, { row: s2.row, col: s2.col }],
+            value: val,
+          };
+        }
+        break; // only need second order if the first order violated gk_double_no_five
+      }
+    }
+  }
+  return best;
+}
+
+function findBestOffensiveShift(board, sealed, me, opp, topCands) {
+  const seen = new Uint8Array(225);
+  const myStones = [];
+  for (let i = 0; i < Math.min(topCands.length, 6); i++) {
+    const cd = topCands[i];
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const nr = cd.row + dr, nc = cd.col + dc;
+        if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) continue;
+        if (board[nr][nc] !== me) continue;
+        const idx = nr * SIZE + nc;
+        if (!seen[idx]) {
+          seen[idx] = 1;
+          myStones.push({ row: nr, col: nc });
+        }
+      }
+    }
+  }
+
+  let best = null;
+  let bestVal = 0;
+  for (let i = 0; i < Math.min(myStones.length, 18); i++) {
+    const s = myStones[i];
+    board[s.row][s.col] = null;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = s.row + dr, nc = s.col + dc;
+        if (nr < 0 || nr >= SIZE || nc < 0 || nc >= SIZE) continue;
+        if (board[nr][nc] !== null || sealed[nr * SIZE + nc]) continue;
+        board[nr][nc] = me;
+        const oppWins = findImmediateWins(board, sealed, opp).length;
+        if (oppWins === 0) {
+          const myWins = findImmediateWins(board, sealed, me).length;
+          if (myWins >= 2) {
+            const val = 400000 + myWins * 10000;
+            if (val > bestVal) {
+              bestVal = val;
+              best = {
+                skill: 'shift',
+                from: { row: s.row, col: s.col },
+                to: { row: nr, col: nc },
+                value: val,
+              };
+            }
+          }
+        }
+        board[nr][nc] = null;
+      }
+    }
+    board[s.row][s.col] = me;
+  }
+  return best;
+}
+
+function refineSkill(board, sealed, cands, me, opp) {
+  const out = [];
+  for (const cd of cands.slice(0, 10)) {
+    board[cd.row][cd.col] = me;
+    let reply = 0;
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (board[r][c] !== null || sealed[r * SIZE + c] || !hasNeighbor(board, r, c)) continue;
+        const v = evalSkillCell(board, sealed, r, c, opp);
+        if (v > reply) reply = v;
+      }
+    }
+    board[cd.row][cd.col] = null;
+    out.push({ move: { row: cd.row, col: cd.col }, score: cd.score - 0.5 * reply });
+  }
+  return out;
+}
+
+function getSkillModeMove(state, me) {
+  const board = state.board.map((row) => row.slice());
+  const sealed = buildSealedMask(state);
+  const opp = 1 - me;
+  const diff = getDifficulty(state);
+  const depth = getDepth(state, DEPTHS);
+  const avail = getAvailableSkills(state, me);
+  const has = (sk) => avail.includes(sk);
+
+  // 1. Immediate winning stone placement
+  const myWins = findImmediateWins(board, sealed, me);
+  if (myWins.length > 0) return { row: myWins[0].row, col: myWins[0].col };
+
+  // 2. Immediate winning shift
+  if (has('shift')) {
+    const winShift = findWinningShift(board, sealed, me);
+    if (winShift) return winShift;
+  }
+
+  // 3. Defend opponent's immediate winning spots
+  const oppWinSpots = findImmediateWins(board, sealed, opp);
+  if (oppWinSpots.length >= 2) {
+    if (has('blow')) {
+      const blowDef = findBestBlowForWins(board, sealed, me, opp, oppWinSpots);
+      if (blowDef && blowDef.remWins === 0) {
+        return { skill: 'blow', row: blowDef.row, col: blowDef.col };
+      }
+    }
+    if (has('double')) {
+      const dblDef = findBestDoubleMove(board, sealed, me, opp, [], oppWinSpots);
+      if (dblDef) return { skill: 'double', stones: dblDef.stones };
+    }
+    if (has('blow')) {
+      const blowAny = findBestBlowForWins(board, sealed, me, opp, oppWinSpots);
+      if (blowAny) return { skill: 'blow', row: blowAny.row, col: blowAny.col };
+    }
+  }
+
+  // 4. Score all empty unsealed candidate points near stones
+  const cands = [];
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (board[r][c] !== null || sealed[r * SIZE + c]) continue;
+      if (!hasNeighbor(board, r, c)) continue;
+      const atk = evalSkillCell(board, sealed, r, c, me);
+      const def = evalSkillCell(board, sealed, r, c, opp);
+      let score;
+      if (atk >= 100000) score = atk * 3;
+      else if (def >= 100000) score = def * 2.5;
+      else score = Math.max(atk * 1.15, def * 1.35) + Math.min(atk, def) * 0.2;
+      cands.push({ row: r, col: c, score, atk, def });
+    }
+  }
+  cands.sort((a, b) => b.score - a.score);
+
+  // If opponent has exactly 1 unsealed winning spot, block it (or blow if it leaves a double threat)
+  if (oppWinSpots.length === 1) {
+    const bp = oppWinSpots[0];
+    if (has('blow') && diff !== 'easy') {
+      board[bp.row][bp.col] = me;
+      const oppAfterBlock = maxThreatNear(board, sealed, bp.row, bp.col, opp, 4);
+      board[bp.row][bp.col] = null;
+      if (oppAfterBlock >= 20000) {
+        const blowDef = findBestBlowForWins(board, sealed, me, opp, oppWinSpots);
+        if (blowDef && blowDef.remWins === 0) {
+          return { skill: 'blow', row: blowDef.row, col: blowDef.col };
+        }
+      }
+    }
+    return { row: bp.row, col: bp.col };
+  }
+
+  // 5. Offensive / tactical skill decisions
+  if (avail.length > 0 && cands.length > 0) {
+    const allowSkill = diff !== 'easy' || Math.random() < 0.45;
+    if (allowSkill) {
+      let bestDouble = null;
+      if (has('double')) {
+        bestDouble = findBestDoubleMove(board, sealed, me, opp, cands, oppWinSpots);
+        if (bestDouble && bestDouble.value >= 500000) {
+          return { skill: 'double', stones: bestDouble.stones };
+        }
+      }
+
+      if (has('shift')) {
+        const bestShift = findBestOffensiveShift(board, sealed, me, opp, cands);
+        if (bestShift) {
+          return { skill: 'shift', from: bestShift.from, to: bestShift.to };
+        }
+      }
+
+      if (has('blow')) {
+        const blow = findBestOffensiveBlow(board, sealed, me, opp);
+        const blowThresh = diff === 'easy' ? 2000 : 12000;
+        if (blow && (blow.beforeOpp >= 20000 || blow.myWinsAfter >= 2 || blow.gain >= blowThresh)) {
+          return { skill: 'blow', row: blow.row, col: blow.col };
+        }
+      }
+
+      if (bestDouble && bestDouble.value >= 30000) {
+        return { skill: 'double', stones: bestDouble.stones };
+      }
+
+      if (has('seal') && cands[0] && oppWinSpots.length === 0) {
+        let bestDef = cands[0];
+        for (let i = 1; i < Math.min(cands.length, 6); i++) {
+          if (cands[i].def > bestDef.def) bestDef = cands[i];
+        }
+        const sealReady = diff === 'easy'
+          ? bestDef.def >= 2000
+          : (diff === 'normal' ? bestDef.def >= 2000 && cands[0].atk < 10000 : bestDef.def >= 20000 && cands[0].atk < 10000);
+        if (sealReady && bestDef.def < 100000) {
+          return { skill: 'seal', row: bestDef.row, col: bestDef.col };
+        }
+      }
+    }
+  }
+
+  // 6. Standard candidate selection (respecting seals)
+  if (cands.length > 0) {
+    if (depth >= 3) {
+      const vcfBoard = board.map((row, r) => row.map((v, c) => (v === null && sealed[r * SIZE + c]) ? 2 : v));
+      const vcfMove = findVCF(vcfBoard, me, 10, 12000, false);
+      if (vcfMove && board[vcfMove.row][vcfMove.col] === null && !sealed[vcfMove.row * SIZE + vcfMove.col]) {
+        return vcfMove;
+      }
+      const scored = refineSkill(board, sealed, cands, me, opp);
+      scored.sort((a, b) => b.score - a.score);
+      return pickFor(state, scored, PICK);
+    }
+    const scored = depth >= 2
+      ? refineSkill(board, sealed, cands, me, opp)
+      : cands.slice(0, 10).map((cd) => ({ move: { row: cd.row, col: cd.col }, score: cd.score }));
+    return pickFor(state, scored, PICK);
+  }
+
+  // 7. Fallback when no neighboured unsealed empty cell exists
+  const mid = (SIZE - 1) / 2 | 0;
+  if (board[mid][mid] === null && !sealed[mid * SIZE + mid]) {
+    return { row: mid, col: mid };
+  }
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (board[r][c] === null && !sealed[r * SIZE + c]) {
+        return { row: r, col: c };
+      }
+    }
+  }
+  // Completely sealed empty cells left: try blow or shift
+  if (has('blow')) {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (board[r][c] === opp) return { skill: 'blow', row: r, col: c };
+      }
+    }
+  }
+  return { pass: true };
 }

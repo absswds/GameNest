@@ -6,8 +6,9 @@
   window.gameRenderers = window.gameRenderers || new Map();
 
   // 字牌（广东）显示名：feng=风牌 东南西北, jian=箭牌 中发白
-  var HONOUR = { 'feng': ['', '东', '南', '西', '北'], 'jian': ['', '中', '发', '白'] };
-  var SUIT_GLYPH = { wan: '万', tong: '筒', tiao: '条' };
+  var TRAD = window.traditionalPieces();
+  var HONOUR = { 'feng': ['', TRAD ? '東' : '东', '南', '西', '北'], 'jian': ['', '中', TRAD ? '發' : '发', '白'] };
+  var SUIT_GLYPH = TRAD ? { wan: '萬', tong: '筒', tiao: '條' } : { wan: '万', tong: '筒', tiao: '条' };
   var SUIT_COLOR = {
     wan: '#c0392b', tong: '#2c3e50', tiao: '#1e8449',
     feng: '#2c3e50', jian: '#8e44ad',
@@ -376,15 +377,9 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     return String(t(key, fallback)).replace('%s', arg === undefined || arg === null ? '' : String(arg));
   }
 
-  function prefersReducedMotion() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var prefersReducedMotion = window.reducedMotion;
 
-  function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, function(ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escapeHtml = window.escapeHtml;
 
   function getSeatPlayer(idx) {
     if (!window.gamePlayers) return null;
@@ -627,6 +622,16 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     '@media(prefers-reduced-motion:reduce){body.gn-fs .mj-fs-wild-card,body.gn-fs .mj-bar .mj-btn.win.mj-claim-btn{animation:none!important;transition:none!important;}}';
 
   var mahjongRenderer = {
+    hintSpots: function(move) {
+      var ids = move.tileIds || move.tiles || (move.tileId ? [move.tileId] : []);
+      if (is3DActive()) {
+        return { boxes: _state.hands[_playerIndex].map(function(tile, i) { return ids.indexOf(tile.id) >= 0 ? _mj3d.tileBox(i) : null; }).filter(Boolean) };
+      }
+      return { canvas: canvas, width: W, at: ids.map(function(id) { return _lastHandTileRects[id]; }).filter(Boolean).map(function(r) {
+        return { x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w + 4, h: r.h + 4 };
+      }) };
+    },
+    ownResult: true,
     init: function(container) {
       try {
         // 注入样式（仅一次）
@@ -781,7 +786,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       } catch (e) {
         console.error('[mahjong] init error:', e);
         // 兜底：至少显示一个提示
-        container.innerHTML = '<div style="padding:20px;text-align:center;color:#fff;">' + (typeof getLang === 'function' && getLang() === 'en' ? 'Renderer failed to start: ' : '渲染器初始化失败: ') + e.message + '</div>';
+        container.innerHTML = '<div style="padding:20px;text-align:center;color:#fff;">' + (window._pick('渲染器初始化失败: ', 'Renderer failed to start: ')) + e.message + '</div>';
       }
     },
 
@@ -3134,7 +3139,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
 
     var dealerIdx = getDealerIndex();
     var myWind = ((_playerIndex - dealerIdx) % 4 + 4) % 4;
-    var WINDS = ['东', '南', '西', '北'];
+    var WINDS = HONOUR.feng.slice(1);
     var sideWinds = {
       bottom: WINDS[myWind],
       right: WINDS[(myWind + 1) % 4],
@@ -4014,7 +4019,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     if (!isCantonese()) {
     var vs = _state.voidSuit && _state.voidSuit[_playerIndex];
     if (vs) {
-      var vsLabel = vs === 'wan' ? '万' : vs === 'tong' ? '筒' : '条';
+      var vsLabel = SUIT_GLYPH[vs];
       var vsColor = vs === 'wan' ? '#ff6b6b' : vs === 'tong' ? '#4dabf7' : '#51cf66';
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,.6)';
@@ -4565,7 +4570,12 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     if (_state._noDraw || _state._afterClaim) return false;
     var hand = _state.hands && _state.hands[_playerIndex];
     if (!Array.isArray(hand)) return false;
-    return huCheckSimple(hand, _state.melds && _state.melds[_playerIndex]) && voidSatisfied(hand);
+    return winByRules(huCheckAccurate(hand, _state.melds && _state.melds[_playerIndex]) && voidSatisfied(hand));
+  }
+
+  // 广东有「起胡番数」，番数只有服务端会算：服务端下发 canWin 时以它为准，前端只看牌型
+  function winByRules(shapeOk) {
+    return typeof _state.canWin === 'boolean' ? _state.canWin : shapeOk;
   }
 
   function getWinPanelState() {
@@ -4893,6 +4903,11 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
         } else if (status) {
           status.textContent = '';
         }
+        // 牌型已经能胡、只是番数不到起胡：说清楚为什么没有「胡」按钮
+        if (status && _state.canWin === false && !_state._afterClaim && Array.isArray(_state.hands[me]) &&
+            huCheckAccurate(_state.hands[me], _state.melds && _state.melds[me])) {
+          status.textContent = tf('mj_below_min_fan', '不到 %s 番，还不能胡', _state._minFan);
+        }
       } else if (status) {
         status.textContent = fs
           ? tf('mj_wait_player_play', '等待 %s 出牌', getSeatName(_state.currentPlayer))
@@ -4908,7 +4923,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
           bar.appendChild(btn(winLbl, 'win' + fsClaimCls + (fs && winLbl.length > 1 ? ' mj-claim-sm' : ''), 'window._mjWin()'));
         }
         // 暗杠：手中有 4 张相同牌时可杠（四川 selfkong / 广东 selfkong）
-        if (Array.isArray(selfHand)) {
+        if (Array.isArray(selfHand) && !_state._noDraw && !_state._afterClaim) {
           var quad = findQuadTile(selfHand);
           if (quad) {
             var kongLbl = t('mj_kong', '杠');
@@ -5120,7 +5135,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
       return waits.length ? { mode: 'wait', waits: waits } : { mode: 'none' };
     }
     if (hand.length % 3 === 2) {
-      var canWinNow = (!vs || hand.every(function(tl) { return tl.k !== vs; })) && huCheckAccurate(hand, melds);
+      var canWinNow = canSelfDrawWin();
       var tried = {};
       var options = [];
       for (var i = 0; i < hand.length; i++) {
@@ -5438,102 +5453,6 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     return null;
   }
 
-  // 简化的胡牌判断（标准型 + 七对），与 games/lib/mahjong-core 一致
-  // 红中百搭感知的胡牌判断（用于前端显示"胡"按钮）
-  function huCheckSimple(tiles, melds) {
-    // 分离百搭牌
-    var isWild = _state && _state._wildcard;
-    var wildcards = 0;
-    var counts = {};
-    for (var i = 0; i < tiles.length; i++) {
-      if (isWild && tiles[i].k === 'jian' && tiles[i].n === 1) { wildcards++; }
-      else {
-        var key = tiles[i].k + ':' + tiles[i].n;
-        counts[key] = (counts[key] || 0) + 1;
-      }
-    }
-    var exposedMelds = melds ? melds.length : 0;
-    var keys = Object.keys(counts);
-    // 对子 + 面子（含百搭辅助）
-    for (var pi = 0; pi < keys.length; pi++) {
-      if (counts[keys[pi]] >= 2) {
-        var tc = Object.assign({}, counts);
-        tc[keys[pi]] -= 2;
-        if (tc[keys[pi]] === 0) delete tc[keys[pi]];
-        if (canFormMeldsWild(tc, wildcards)) return true;
-      }
-    }
-    // 百搭做雀头：1张普通牌 + 1百搭，或2百搭
-    if (wildcards >= 1) {
-      for (var pw = 0; pw < keys.length; pw++) {
-        if (counts[keys[pw]] >= 1) {
-          var tc2 = Object.assign({}, counts);
-          tc2[keys[pw]] -= 1;
-          if (tc2[keys[pw]] === 0) delete tc2[keys[pw]];
-          if (canFormMeldsWild(tc2, wildcards - 1)) return true;
-        }
-      }
-    }
-    if (wildcards >= 2) {
-      if (canFormMeldsWild(counts, wildcards - 2)) return true;
-    }
-    // 七对（无副露时）
-    if (exposedMelds === 0 && tiles.length === 14) {
-      // 与服务端一致：4 张相同算两对（龙七对），单张可用百搭补成对子
-      var pairs = 0, singles = 0;
-      for (var j = 0; j < keys.length; j++) {
-        pairs += Math.floor(counts[keys[j]] / 2);
-        singles += counts[keys[j]] % 2;
-      }
-      if (singles <= wildcards && pairs + singles + Math.floor((wildcards - singles) / 2) >= 7) return true;
-    }
-    return false;
-  }
-
-  // 百搭面子递归（与 games/lib/mahjong-core 的 canFormMeldsWild 一致）
-  function canFormMeldsWild(counts, wildcards) {
-    var keys = Object.keys(counts).filter(function(k){return counts[k]>0;});
-    if (keys.length === 0) return true;
-    var key = keys[0];
-    var parts = key.split(':');
-    var k = parts[0], n = parseInt(parts[1]);
-    var cnt = counts[key];
-    // 刻子
-    if (cnt >= 3) {
-      var next = Object.assign({}, counts);
-      next[key] -= 3;
-      if (next[key] === 0) delete next[key];
-      if (canFormMeldsWild(next, wildcards)) return true;
-    }
-    var wildForPung = Math.max(0, 3 - cnt);
-    if (wildForPung > 0 && wildForPung <= wildcards) {
-      var next2 = Object.assign({}, counts);
-      delete next2[key];
-      if (canFormMeldsWild(next2, wildcards - wildForPung)) return true;
-    }
-    // 顺子（仅数牌）
-    if (k !== 'feng' && k !== 'jian' && n <= 7) {
-      var k2 = k + ':' + (n+1), k3 = k + ':' + (n+2);
-      var has2 = counts[k2] || 0, has3 = counts[k3] || 0;
-      if (has2 > 0 && has3 > 0) {
-        var next3 = Object.assign({}, counts);
-        next3[key]--; if (next3[key] === 0) delete next3[key];
-        next3[k2]--; if (next3[k2] === 0) delete next3[k2];
-        next3[k3]--; if (next3[k3] === 0) delete next3[k3];
-        if (canFormMeldsWild(next3, wildcards)) return true;
-      }
-      var need = (has2 > 0 ? 0 : 1) + (has3 > 0 ? 0 : 1);
-      if (need > 0 && need <= wildcards) {
-        var next4 = Object.assign({}, counts);
-        next4[key]--; if (next4[key] === 0) delete next4[key];
-        if (has2 > 0) { next4[k2]--; if (next4[k2] === 0) delete next4[k2]; }
-        if (has3 > 0) { next4[k3]--; if (next4[k3] === 0) delete next4[k3]; }
-        if (canFormMeldsWild(next4, wildcards - need)) return true;
-      }
-    }
-    return false;
-  }
-
   // 定缺是否已满足（手里没有缺门花色）
   function isVoidSuit(suit) {
     var vs = !isCantonese() && _state.voidSuit && _state.voidSuit[_playerIndex];
@@ -5568,7 +5487,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     var mc = countMatching(hand, ld.k, ld.n);
     // 胡（需满足定缺：手里不能有缺门花色）
     var testHand = hand.concat([ld]);
-    if (huCheckSimple(testHand, _state.melds[_playerIndex]) && voidSatisfied(hand)) claims.push('win');
+    if (winByRules(huCheckAccurate(testHand, _state.melds[_playerIndex]) && voidSatisfied(hand))) claims.push('win');
     // 杠（手中有 3 张）、碰（手中有 2 张）；缺门花色不能碰杠
     if (mc >= 3 && !isVoidSuit(ld.k)) claims.push('kong');
     if (mc >= 2 && !isVoidSuit(ld.k)) claims.push('pung');
@@ -5687,8 +5606,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
   function localizeFanName(name) {
     if (name === 'mj_buytile_wind') return t('mj_buytile_wind', isZh() ? '风花' : 'Wind');
     if (name === 'mj_buytile_jian') return t('mj_buytile_jian', isZh() ? '箭花' : 'Dragon');
-    if (isZh()) return name;
-    return FAN_EN[name] || name;
+    return window._pick(name, FAN_EN[name]);
   }
 
   function buildAllPlayerBreakdowns(state) {
@@ -5758,7 +5676,7 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       var nm = localizeFanName(it.name);
-      if (it.name === '封顶') {
+      if (it.name === '封顶' || it.name === '封頂') {
         parts.push(nm + ' ' + it.value + t('mj_fan_unit', '番'));
       } else if (it.unit === 'fan') {
         parts.push(nm + ' +' + it.value + t('mj_fan_unit', '番'));
@@ -5768,12 +5686,12 @@ var _resizeBound = false;  // 渲染器是单例，init 会跨局重复调用，
     }
     var totLabel = '';
     if (bd.isWinner) {
-      totLabel = (isZh() ? '共 ' : 'Total ') + bd.fan + t('mj_fan_unit', '番');
+      totLabel = window._pick('共 ', 'Total ') + bd.fan + t('mj_fan_unit', '番');
       if (typeof bd.total === 'number' && bd.total !== 0) {
         totLabel += ' (' + (bd.total > 0 ? '+' : '') + bd.total + (isZh() ? '分' : '') + ')';
       }
     } else if (typeof bd.total === 'number') {
-      totLabel = (isZh() ? '共 ' : 'Total ') + (bd.total > 0 ? '+' : '') + bd.total + (isZh() ? '分' : '');
+      totLabel = window._pick('共 ', 'Total ') + (bd.total > 0 ? '+' : '') + bd.total + (isZh() ? '分' : '');
     }
     if (totLabel) parts.push(totLabel);
     if (!parts.length) return [];

@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const chess = require('../games/chess');
 const chessBot = require('../bots/chess');
 
-// The limit only catches a runaway search: hard spends about 1s a move, and
-// GitHub CI runners took 31-36s for these 20 plies.
+// The limit only catches a runaway search: hard spends ~30 ms a move (it was 1 s before v3.1, when
+// GitHub CI runners took 31-36s for these 20 plies).
 test('hard bot plays 20 plies from start position under 60s without error', () => {
   const state = chess.createState();
   state._options = { difficulty: 'hard' };

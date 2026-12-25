@@ -309,3 +309,10 @@ test('client: the host flag and the resume token follow what the server says', (
     for (const key of ['seat_taken_over', 'seat_returned']) assert.match(text, new RegExp(`'${key}': '[^']*%s`));
   }
 });
+
+test('client: someone closing the page after the last move leaves the result up for the others', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'public/js/room-client.js'), 'utf8');
+  const change = src.slice(src.indexOf('function handlePlayerChange('), src.indexOf('// Server message type -> handler'));
+  const kept = change.indexOf('if (isGameFinished()) return;');
+  assert.ok(kept > 0 && kept < change.indexOf('hideResultOverlay()'));
+});

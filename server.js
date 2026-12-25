@@ -7,20 +7,39 @@ const fs = require('fs');
 const crypto = require('crypto');
 const matchLib = require('./games/lib/match');
 const { applyBotFallback } = require('./games/lib/bot-fallback');
+const nightLib = require('./games/lib/night');
+const planLib = require('./games/lib/night-plan');
+const { hintLimit, suggest } = require('./games/lib/hint');
 // Two-player board games that support a best-of-N match (room option `bestOf`)
-const MATCH_GAMES = ['chess', 'checkers', 'reversi', 'go9', 'gomoku', 'chinesechess'];
 const startupLogPath = path.join(__dirname, 'android-startup.log');
 
 // Language packs
 const SERVER_LANGS = {
   zh: require('./lang/server-zh'),
   en: require('./lang/server-en'),
+  ja: require('./lang/server-ja'),
+  ko: require('./lang/server-ko'),
+  es: require('./lang/server-es'),
 };
-function serverT(room, key) {
-  const lang = (room && room._lang) || 'zh';
-  const pack = SERVER_LANGS[lang] || SERVER_LANGS.zh;
-  return pack[key] || key;
+// The language a client asks for -> the pack for messages (`_msgLang`) and the language of words, questions
+// and logs (`_lang`), which exist in Chinese and English only. Browsers turn Chinese into Traditional themselves.
+function langOf(asked) {
+  const id = typeof asked === 'string' && asked ? asked : 'zh';
+  const msg = /^zh/i.test(id) ? 'zh' : Object.prototype.hasOwnProperty.call(SERVER_LANGS, id) ? id : 'en';
+  return { _msgLang: msg, _lang: msg === 'zh' ? 'zh' : 'en', _hant: /^zh-hant$/i.test(id) };
 }
+// who: a room, or anything else that langOf() was spread into
+function serverT(who, key) {
+  const pack = SERVER_LANGS[(who && who._msgLang) || 'zh'];
+  return pack[key] || SERVER_LANGS.en[key] || key;
+}
+// Names nobody chose: seat_player, seat_bot and seat_standin in the packs, with %s for the seat number or the name.
+// Browsers show names as they are, so a Traditional Chinese room gets its own form here.
+function seatName(who, key, what) {
+  const text = serverT(who, key);
+  return (who && who._hant ? text.replace('电脑', '電腦') : text).replace('%s', () => what);
+}
+const BOT_NAME = new RegExp('^(' + ['電腦%s'].concat(Object.values(SERVER_LANGS).map((l) => l.seat_bot)).join('|').replace(/%s/g, '\\d+') + ')$');
 // Startup trace is only for Android crash triage (nodejs-mobile reports platform 'android');
 // elsewhere it would append ~70 sync writes per start. GAMENEST_STARTUP_LOG=1 forces it on.
 const STARTUP_LOG = process.platform === 'android' || process.env.GAMENEST_STARTUP_LOG === '1';
@@ -36,6 +55,7 @@ logStep('[android-node] server.js require: ws');
 logStep('[android-node] server.js require: os/path/fs/crypto');
 logStep('[android-node] server.js require: startup-port');
 const { getNextPort, isRecoverablePortError } = require('./startup-port');
+const { createFinder } = require('./lan-peers');
 
 const PORT = parseInt(process.env.PORT) || 3000;
 const MAX_PORT_RETRIES = 5;
@@ -55,8 +75,6 @@ const HOST_GRACE_MS = 30000 * GRACE_SCALE;
 const AWAY_ASK_MS = 8000 * GRACE_SCALE;
 const IDLE_ASK_MS = 20000 * GRACE_SCALE;
 const IDLE_ASK_SLOW_MS = 60000 * GRACE_SCALE;
-const SLOW_GAMES = new Set(['chess', 'chinesechess', 'go9', 'gomoku', 'checkers', 'reversi', 'connect4', 'battleship',
-  'rummikub', 'davinci', 'pool', 'minigolf', 'sheeptile']); // a long think is normal here
 const BETWEEN_HANDS = /^(round_?end|matchEnd|settle|showdown|reveal|ended|continue_vote)$/i;
 let activePort = PORT;
 
@@ -173,8 +191,38 @@ app.get('/api/room-exists/:roomId', (req, res) => {
   res.json({ exists: !!room });
 });
 
+// The lobby of the person at this device also lists rooms on other devices of the same Wi-Fi.
+// Off on Linux (web hosts), which must never probe the network they sit in; GAMENEST_LAN_SCAN=1 turns
+// it on there, 0 turns it off anywhere, and a list of host:port asks only those (tests).
+const LAN_SCAN = process.env.GAMENEST_LAN_SCAN || (process.platform === 'linux' ? '0' : '1');
+const lanFinder = LAN_SCAN === '0' ? null : createFinder({
+  own: getShareableLanIPs, fixed: LAN_SCAN === '1' ? null : LAN_SCAN.split(','),
+});
+const LOOPBACK = /^(::1|(::ffff:)?127\.)/;
+function atThisDevice(req) {
+  return LOOPBACK.test(req.socket.remoteAddress || '') && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get('Host') || '');
+}
+
+app.get('/api/nearby-rooms', async (req, res) => {
+  const mine = openRooms();
+  const others = lanFinder && atThisDevice(req) ? await lanFinder.rooms(req.query.now === '1').catch(() => []) : [];
+  res.json({ rooms: mine.concat(others) });
+});
+
+// Which device has the room with this code? '' = this one (or nobody: joining then says so)
+app.get('/api/find-room/:roomId', async (req, res) => {
+  const id = req.params.roomId;
+  const away = lanFinder && !rooms.has(id) && /^[A-Za-z0-9]{1,8}$/.test(id) && atThisDevice(req);
+  res.json({ host: (away && await lanFinder.find(id).catch(() => null)) || '' });
+});
+
 // LAN room list: public waiting rooms with available slots
 app.get('/api/rooms', (req, res) => {
+  if (lanFinder) lanFinder.seen((req.socket.remoteAddress || '').replace(/^::ffff:/, ''));
+  res.json({ rooms: openRooms() });
+});
+
+function openRooms() {
   const list = [];
   const now = Date.now();
   for (const [roomId, room] of rooms) {
@@ -199,9 +247,8 @@ app.get('/api/rooms', (req, res) => {
       createdAt: room.createdAt || now,
     });
   }
-  list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  res.json({ rooms: list });
-});
+  return list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
 
 // One seat's situation in a few words, for the Android app's notification while the host is in another
 // app (RoomService.kt). Only this device may ask, with that seat's own token.
@@ -228,14 +275,14 @@ function roundOf(state) {
 app.get('/api/seat-status', (req, res) => {
   const ip = req.socket.remoteAddress || '';
   const token = req.get('x-seat-token');
-  if (!/^(::1|(::ffff:)?127\.)/.test(ip) || !token) return res.status(404).json({ error: 'not found' });
+  if (!LOOPBACK.test(ip) || !token) return res.status(404).json({ error: 'not found' });
   for (const [roomId, room] of rooms) {
     const info = [...room.players.values()].find((p) => p.resumeToken === token);
     const standIn = info ? null : [...room.bots.entries()].find(([, b]) => b.standIn && b.standIn.resumeToken === token);
     if (!info && !standIn) continue;
     const seat = info ? (info.spectator ? -1 : info.index) : standIn[0];
     const gameMod = gameRegistry[room.game];
-    const over = room.phase === 'playing' && room.state && room.state.winner !== null && room.state.winner !== undefined;
+    const over = room.phase === 'playing' && room.state && !isGameRunning(room);
     const phase = room.phase !== 'playing' ? 'waiting' : over ? 'over' : 'playing';
     const seats = [...room.players.values()].filter((p) => !p.spectator).map((p) => ({ index: p.index, name: p.name, avatar: p.avatar }))
       .concat([...room.bots.entries()].map(([index, b]) => ({ index, name: b.name, avatar: b.avatar, bot: true })))
@@ -363,7 +410,7 @@ app.post('/api/debug/room/:roomId/forceWin', express.json(), (req, res) => {
       const mod=require('./games/mahjong-sichuan');
       const err=mod.handleMove({type:'win'}, state, 0);
       if(err) return res.json({ error: err, state });
-      checkMahjongRoundEnd(room);
+      checkRoundEnd(room);
       broadcastGameView(room);
       return res.json({ ok:true, winners: state.winners, winner: state.winner, winInfo: state.winInfo, cumulativeScore: state.cumulativeScore, phase: state.phase, roundScores: state._lastRoundScores });
     } else {
@@ -383,7 +430,7 @@ app.post('/api/debug/room/:roomId/forceWin', express.json(), (req, res) => {
       const mod=require('./games/mahjong-cantonese');
       const err=mod.handleMove({type:'win'}, state, 0);
       if(err) return res.json({ error: err, state });
-      checkMahjongRoundEnd(room);
+      checkRoundEnd(room);
       broadcastGameView(room);
       return res.json({ ok:true, winner: state.winner, winInfo: state.winInfo, cumulativeScore: state.cumulativeScore, phase: state.phase });
     }
@@ -467,7 +514,7 @@ function createRoom(ws, gameType, lang) {
   const room = {
     game: gameType,
     maxPlayers: gameMod.maxPlayers,
-    _lang: lang || 'zh',
+    ...langOf(lang),
     players: new Map(),
     bots: new Map(),
     state: initialState,
@@ -483,9 +530,20 @@ function createRoom(ws, gameType, lang) {
     isPrivate: false,
     createdAt: Date.now(),
   };
-  room.players.set(ws, { name: 'Player 1', index: 0, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null });
+  room.players.set(ws, { name: seatName(room, 'seat_player', 1), index: 0, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null });
   rooms.set(roomId, room);
   return { roomId, room };
+}
+
+// An AI client opens its rooms in English. The first person to come in brings the language of the words,
+// questions and messages; bots that still have their first name get it in that language too.
+function speakLike(room, lang) {
+  if (!room._openedByAgent) return;
+  room._openedByAgent = false;
+  for (const [idx, bot] of room.bots) {
+    if (bot.name === seatName(room, 'seat_bot', idx + 1)) bot.name = seatName(lang, 'seat_bot', idx + 1);
+  }
+  Object.assign(room, lang);
 }
 
 function sendToRoom(room, data, excludeWs) {
@@ -660,7 +718,7 @@ function checkWaiting(room) {
       const factor = room._patient.has(i) || w.ws._agent ? 3 : 1; // the host chose to wait for them, or an AI that thinks slowly
       const gone = w.info.disconnectedAt || w.info.hiddenAt;
       const ms = now - since.get(i);
-      const idleMs = (SLOW_GAMES.has(room.game) ? IDLE_ASK_SLOW_MS : IDLE_ASK_MS) * factor;
+      const idleMs = (gameMod && gameMod.slow ? IDLE_ASK_SLOW_MS : IDLE_ASK_MS) * factor;
       if (gone && Math.min(ms, now - gone) >= AWAY_ASK_MS * factor) found = { ...w, ms, idleMs, reason: 'away' };
       else if (!timed && !gameMod.realtime && waited.length === 1 && ms >= idleMs) found = { ...w, ms, idleMs, reason: 'idle' };
       if (found) break;
@@ -813,9 +871,114 @@ function tallyMatch(room) {
   matchLib.recordResult(room.match, s.winner);
 }
 
+// People and bots of the running game, with their seats (spectators do not play).
+function seatedList(room) {
+  const list = [];
+  for (const info of room.players.values()) if (!info.spectator) list.push({ seat: info.index, who: info, bot: false });
+  for (const [seat, bot] of room.bots) list.push({ seat, who: bot, bot: true });
+  return list;
+}
+
+function nightViewOf(room) {
+  return nightLib.nightView(room.night, seatedList(room));
+}
+
+// Write a finished game on the room's score sheet, exactly once. A best-of-N match counts as one game.
+function tallyNight(room) {
+  const s = room.state;
+  if (!s || s._nightCounted || room.phase !== 'playing') return false;
+  const seats = seatedList(room);
+  if (seats.length < 2) return false; // playing alone is no contest
+  const seatCount = Number.isInteger(s._playerCount) && s._playerCount > 0 ? s._playerCount : seats.length;
+  let winners = nightLib.winnerSeats(room.game, s, seatCount);
+  if (!winners) return false;
+  if (room.match && room.match.bestOf > 1) {
+    if (!room.match.over) return false;
+    winners = room.match.winner >= 0 ? [room.match.winner] : [];
+  }
+  s._nightCounted = true;
+  room.night = room.night || nightLib.createNight();
+  nightLib.record(room.night, room.game, winners, seats);
+  planLib.finishStep(room.plan, room.game, room.night.log[0].winners, room.night);
+  return true;
+}
+
+// Everybody's wish for the next game: { gameId: [names] }
+function votesOf(room) {
+  const votes = {};
+  for (const info of room.players.values()) if (info.vote) (votes[info.vote] = votes[info.vote] || []).push(info.name);
+  return votes;
+}
+
+function clearVotes(room) {
+  for (const info of room.players.values()) info.vote = null;
+}
+
+// Drop the running game and put everybody back in the waiting room.
+function backToWaitingRoom(room) {
+  room.phase = 'lobby';
+  room.readyPlayers = new Set();
+  room.state = null;
+  clearAllRoomTimers(room);
+  seatSpectators(room);
+  // Back in the waiting room a stand-in has nothing to keep: free the seat for a person
+  for (const [index, bot] of room.bots) if (bot.standIn) room.bots.delete(index);
+}
+
+// Same people, same room number, another game. Returns null or an error key.
+function peopleHere(room) {
+  return Array.from(room.players).filter(([client, info]) => client.readyState === 1 && !info._left).length;
+}
+
+function clearNight(room) {
+  room.night = null;
+  for (const s of seatedList(room)) s.who.nightId = null;
+}
+
+// Tell everybody, seat by seat, that the room plays something else now.
+function announceGame(room) {
+  const game = room.game;
+  for (const [client, info] of room.players) {
+    if (client.readyState !== 1) continue;
+    client.send(JSON.stringify({ type: 'game_changed', roomId: room._roomId, game, maxPlayers: room.maxPlayers,
+      minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room), playerIndex: info.index,
+      players: roomPlayersList(room), spectator: false, spectators: [], state: viewFor(room, info.index), match: null,
+      phase: room.phase, options: room.options, isPrivate: !!room.isPrivate, night: nightViewOf(room), plan: room.plan || null }));
+  }
+}
+
+function changeGame(room, game) {
+  const mod = gameRegistry[game];
+  const state = mod.createState(); // a broken game module must fail before anything is touched
+  if (peopleHere(room) > mod.maxPlayers) return 'too_many_for_game';
+  backToWaitingRoom(room);
+  // People who are away keep their seat only as long as there is one
+  for (const [client, info] of Array.from(room.players)) {
+    if (room.players.size <= mod.maxPlayers) break;
+    if (client.readyState === 1 && !info._left) continue;
+    if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+    room.players.delete(client);
+  }
+  const botSeats = Array.from(room.bots.keys()).sort((a, b) => b - a);
+  while (botSeats.length && (!botRegistry[game] || botRegistry[game].simOnly || room.players.size + room.bots.size > mod.maxPlayers)) room.bots.delete(botSeats.shift());
+  room.game = game;
+  room.maxPlayers = mod.maxPlayers;
+  room.state = state;
+  room.match = null;
+  room.options = room.isPrivate ? { isPrivate: true } : {}; // the host's page sends their saved options again
+  clearVotes(room);
+  compactSeats(room);
+  for (const [index, bot] of room.bots) {
+    const nb = moveBot(room, bot, index); // the new game's bot under the old name
+    if (nb.botDifficulty === 'nightmare' && !hasNightmareBot(room)) nb.botDifficulty = 'hard';
+    room.bots.set(index, nb);
+  }
+  return null;
+}
+
 // Start a new match on game start, or when the previous match has finished.
 function ensureMatch(room, fresh) {
-  if (MATCH_GAMES.indexOf(room.game) === -1) { room.match = null; return; }
+  if (!gameRegistry[room.game].match) { room.match = null; return; }
   if (fresh || !room.match || room.match.over) room.match = matchLib.createMatch(room.options.bestOf);
 }
 
@@ -828,6 +991,7 @@ function moveBot(room, bot, seat) {
   nb.avatar = bot.avatar;
   nb.botDifficulty = bot.botDifficulty || null;
   nb.standIn = bot.standIn;
+  nb.nightId = bot.nightId;
   return nb;
 }
 
@@ -852,6 +1016,7 @@ function broadcastGameView(room, msgType) {
   const players = roomPlayersList(room);
   const spectators = roomSpectatorsList(room);
   tallyMatch(room);
+  if (tallyNight(room)) broadcastRoom(room, { type: 'night_update', night: nightViewOf(room), plan: room.plan || null });
   const match = room.match || null;
   if (!gameMod) return;
   for (const [client, info] of room.players) {
@@ -867,7 +1032,7 @@ function broadcastGameView(room, msgType) {
 function isYourTurn(room, gameMod, index) {
   try {
     const state = room.state;
-    if (!state || room.phase !== 'playing' || (state.winner !== null && state.winner !== undefined)) return false;
+    if (!isGameRunning(room)) return false;
     if (getCurrentActor(state, gameMod) === index) return true;
     if (typeof gameMod.getPendingActors === 'function') return (gameMod.getPendingActors(state) || []).includes(index);
   } catch (e) { /* hidden or half-built state: no cue */ }
@@ -881,12 +1046,7 @@ function applyRuntimeState(room, totalPlayers) {
   s._hasBots = room.bots && room.bots.size > 0;
   s._options = { ...room.options };
   s._lang = room._lang || 'zh';
-  // Mahjong multi-round: ensure tracking fields exist (first game / fresh state)
-  if (room.game === 'mahjong-sichuan' || room.game === 'mahjong-cantonese') {
-    if (!s.cumulativeScore) s.cumulativeScore = new Array(totalPlayers).fill(0);
-    if (s.dealerIndex === undefined) s.dealerIndex = 0;
-    if (!s.roundNumber) s.roundNumber = 1;
-  }
+  s._wordLang = room._msgLang || s._lang; // games/lib/word-langs.js
 }
 
 // Per-bot difficulty override: never mutate room.state._options, which stays the room default.
@@ -916,125 +1076,14 @@ function clearAllRoomTimers(room) {
   }
 }
 
-// Mahjong: resolve a winner index to a fan total. Cantonese stores the resolved fan
-// (incl. buy-tile bonus) on state.winInfo; Sichuan computes it via calculateScore.
-function calculateMahjongScore(state, winnerIndex, gameMod) {
-  // 粤麻（含走川麻入口的 cantonese 变体）：直接用 handleMove 里算好的 winInfo.fan。
-  // 四川规则会访问 state.deck，而粤麻 state 只有 wall，绝不能用四川的 calculateScore。
-  if (state._variants === 'cantonese') {
-    if (state.winInfo && typeof state.winInfo.fan === 'number') {
-      return { fan: state.winInfo.fan, details: [{ name: state.winInfo.type || '胡', fan: state.winInfo.fan }] };
-    }
-    return { fan: 1, details: [{ name: '平胡', fan: 1 }] };
-  }
-  // 四川：优先用游戏模块的 calculateScore
-  if (gameMod && gameMod.calculateScore) {
-    try { return gameMod.calculateScore(state, winnerIndex); } catch (e) {
-      console.error('[mahjong] calculateScore error:', e.message);
-    }
-  }
-  if (state.winInfo && typeof state.winInfo.fan === 'number') {
-    return { fan: state.winInfo.fan, details: [{ name: state.winInfo.type || '胡', fan: state.winInfo.fan }] };
-  }
-  return { fan: 1, details: [{ name: '平胡', fan: 1 }] };
-}
-
-// Mahjong multi-round: when a round ends (phase === 'over'), convert each winner's
-// fan to points, add to cumulative totals, and broadcast a round_end summary.
-// Guarded by state._roundEndBroadcast so it fires once per round.
-function endOfRound(room) {
-  var state = room.state;
-  if (!state || state._roundEndBroadcast) return;
-  if (state.phase !== 'over') return;
-  state._roundEndBroadcast = true;
-
-  var gameMod = gameRegistry[room.game];
-  var playerCount = state.hands.length;
-  var roundScores = new Array(playerCount).fill(0);
-
-  // Collect winners. Sichuan uses state.winners[] (may be empty on 荒庄),
-  // Cantonese uses state.winner (single index, -1 = 荒庄).
-  var winners = [];
-  if (state.winners && state.winners.length > 0) {
-    for (var wi = 0; wi < state.winners.length; wi++) {
-      if (state.winners[wi] >= 0) winners.push(state.winners[wi]);
-    }
-  } else if (state.winner != null && state.winner >= 0) {
-    winners.push(state.winner);
-  }
-
-  // Zero-sum settlement: a self-drawn win is paid by every player still in the hand, a win
-  // off a discard by the discarder alone. In 血战 players who already won (earlier in
-  // winners[]) have left the table and pay nothing for later wins.
-  for (var w = 0; w < winners.length; w++) {
-    var win = winners[w];
-    var fan = calculateMahjongScore(state, win, gameMod).fan;
-    var selfDraw = state._variants === 'cantonese'
-      ? !(state.winInfo && state.winInfo.from >= 0)
-      : !!(state._winSelfDraw && state._winSelfDraw[win]);
-    var from = state._variants === 'cantonese'
-      ? (state.winInfo ? state.winInfo.from : -1)
-      : (state._winFrom && state._winFrom[win] !== undefined ? state._winFrom[win] : state._lastDiscardFrom);
-    var payers = [];
-    if (!selfDraw && Number.isInteger(from) && from >= 0 && from !== win) payers.push(from);
-    else for (var q = 0; q < playerCount; q++) if (q !== win && (winners.indexOf(q) < 0 || winners.indexOf(q) > w)) payers.push(q);
-    for (var pi = 0; pi < payers.length; pi++) {
-      roundScores[payers[pi]] -= fan;
-      roundScores[win] += fan;
-    }
-  }
-
-  // 流局查花猪/查大叫罚分
-  var penaltyResult = null;
-  if (gameMod.calculatePenalties) {
-    penaltyResult = gameMod.calculatePenalties(state);
-    for (var p = 0; p < playerCount; p++) {
-      if (penaltyResult.penalties[p]) {
-        state._penalties[p] = (state._penalties[p] || 0) + penaltyResult.penalties[p];
-      }
-    }
-  }
-
-  if (!state.cumulativeScore) state.cumulativeScore = new Array(playerCount).fill(0);
-  for (var i = 0; i < playerCount; i++) {
-    state.cumulativeScore[i] = (state.cumulativeScore[i] || 0) + roundScores[i];
-  }
-  // 刮风下雨：杠收入累加到累计分 + 本局变动
-  if (state._rain && state._gangScore) {
-    for (var i2 = 0; i2 < playerCount; i2++) {
-      if (state._gangScore[i2]) {
-        state.cumulativeScore[i2] += state._gangScore[i2];
-        roundScores[i2] += state._gangScore[i2];
-      }
-    }
-  }
-  // 流局罚分累加 + 本局变动
-  if (state._penalties) {
-    for (var i3 = 0; i3 < playerCount; i3++) {
-      if (state._penalties[i3]) {
-        state.cumulativeScore[i3] += state._penalties[i3];
-        roundScores[i3] += state._penalties[i3];
-      }
-    }
-  }
-
-  broadcastRoom(room, {
-    type: 'round_end',
-    roundScores: roundScores,
-    cumulativeScore: state.cumulativeScore.slice(),
-    dealerIndex: state.dealerIndex,
-    roundNumber: state.roundNumber,
-    winners: winners,
-    gangScore: state._gangScore ? state._gangScore.slice() : new Array(playerCount).fill(0),
-    penalties: penaltyResult ? penaltyResult.details : [],
-  });
-}
-
-// Detect a finished mahjong round and trigger the one-time settlement broadcast.
-function checkMahjongRoundEnd(room) {
-  if (!room || !room.state) return;
-  if (room.game !== 'mahjong-sichuan' && room.game !== 'mahjong-cantonese') return;
-  if (room.state.phase === 'over') endOfRound(room);
+// A round is over but the match goes on (mahjong): the module adds up the points, everyone gets a summary.
+// Returns true while the table waits for the next round.
+function checkRoundEnd(room) {
+  const gameMod = room && room.state && gameRegistry[room.game];
+  if (!gameMod || !gameMod.roundEnd || room.state.phase !== 'over') return false;
+  const summary = gameMod.roundEnd(room.state);
+  if (summary) broadcastRoom(room, Object.assign({ type: 'round_end' }, summary));
+  return true;
 }
 
 function scheduleTwentyFourBots(room) {
@@ -1180,6 +1229,7 @@ function schedulePhaseTimer(room, gameMod) {
 
 function schedulePhaseGame(room, gameMod) {
   const state = room.state;
+  if (gameMod.tracksBots) state._bots = Array.from(room.bots.keys());
   const deadline = schedulePhaseTimer(room, gameMod);
   if (typeof gameMod.getPendingActors !== 'function') return;
   room._phaseBotPending = room._phaseBotPending || new Set();
@@ -1231,11 +1281,8 @@ function scheduleBotMove(room) {
   const state = room.state;
   // Mahjong: settle when round is over. Must run BEFORE the winner check below —
   // Cantonese sets state.winner to an index on 胡, so `winner !== null` would
-  // return early and skip endOfRound (bot wins would never add points).
-  if ((room.game === 'mahjong-sichuan' || room.game === 'mahjong-cantonese') && state.phase === 'over') {
-    endOfRound(room);
-    return;
-  }
+  // return early and skip the settlement (bot wins would never add points).
+  if (checkRoundEnd(room)) return;
   if (state.winner !== null && state.winner !== undefined) return;
 
   const gameMod = gameRegistry[room.game];
@@ -1307,7 +1354,7 @@ function scheduleBotMove(room) {
       room._botStuck = err ? { cp, state } : null;
       skipDisconnectedTurn(room);
       // 麻将：bot 胡牌也先结算再广播，客户端才不会先看到 0 分再被 round_end 修正
-      checkMahjongRoundEnd(room);
+      checkRoundEnd(room);
       broadcastGameView(room);
       scheduleBotMove(room);
     } catch (e) {
@@ -1324,10 +1371,13 @@ function scheduleBattleshipPlacements(room) {
   const gameMod = gameRegistry[room.game];
   if (!gameMod) return;
 
-  // Find a bot that still needs to place ships
+  // Find a bot that still needs to place ships (or pick a captain when bsSkills is on)
   var nextBotIdx = null, nextBot = null;
   for (const [idx, bot] of room.bots) {
-    if (state.placedCount[idx] < state.shipSizes.length) {
+    const needPlace = gameMod.needsPlacementAction
+      ? gameMod.needsPlacementAction(state, idx)
+      : state.placedCount[idx] < state.shipSizes.length;
+    if (needPlace) {
       nextBotIdx = idx;
       nextBot = bot;
       break;
@@ -1396,7 +1446,7 @@ function compactSeats(room) {
       e.info.index = i;
     } else {
       const nb = moveBot(room, e.bot, i);
-      if (/^(电脑|Bot )\d+$/.test(nb.name || '')) nb.name = (room._lang === 'zh' ? '电脑' : 'Bot ') + (i + 1);
+      if (BOT_NAME.test(nb.name || '')) nb.name = seatName(room, 'seat_bot', i + 1);
       bots.set(i, nb);
     }
   });
@@ -1420,6 +1470,7 @@ function removeSeat(room, roomId, ws, info) {
     if (rooms.get(roomId) === room) rooms.delete(roomId);
     return false;
   }
+  if (info.vote) broadcastRoom(room, { type: 'votes', votes: votesOf(room) });
   return true;
 }
 
@@ -1453,6 +1504,8 @@ function rearmOfflineSeats(room) {
 function syncSeatCounts(room) {
   room.state._realPlayerCount = Array.from(room.players.values()).filter(info => !info.spectator).length;
   room.state._hasBots = room.bots.size > 0;
+  // Before the next broadcast: the seat that changed hands must not be treated as a bot (or a person) any more
+  if (gameRegistry[room.game].tracksBots) room.state._bots = Array.from(room.bots.keys());
 }
 
 // The bot module that can play for someone who left, if this game has a real one.
@@ -1467,10 +1520,11 @@ function seatStandIn(room, info, resumeToken) {
   const botMod = standInModule(room);
   if (!botMod || info.spectator || !isGameRunning(room)) return false;
   const bot = botMod.createBot(info.index);
-  bot.name = info.name + (room._lang === 'zh' ? '(电脑)' : ' (AI)');
+  bot.name = seatName(room, 'seat_standin', info.name);
   bot.avatar = info.avatar;
   bot.botDifficulty = null;
   bot.standIn = { name: info.name, resumeToken };
+  bot.nightId = info.nightId;
   room.bots.set(info.index, bot);
   syncSeatCounts(room);
   restartTwentyFourBots(room);
@@ -1485,7 +1539,7 @@ function reclaimSeat(room, ws, resumeToken) {
     if (!bot.standIn || bot.standIn.resumeToken !== resumeToken) continue;
     if (Array.from(room.players.values()).some(info => info.index === index)) return null;
     room.bots.delete(index);
-    const info = { name: uniqueRoomName(room, ws, bot.standIn.name), index, avatar: bot.avatar, resumeToken, disconnectedAt: null };
+    const info = { name: uniqueRoomName(room, ws, bot.standIn.name), index, avatar: bot.avatar, resumeToken, disconnectedAt: null, nightId: bot.nightId };
     room.players.set(ws, info);
     if (room.state) syncSeatCounts(room);
     return info;
@@ -1519,29 +1573,956 @@ function expireSeat(room, roomId, ws, info, gaveUp) {
   }
 }
 
+// ---- What a client can send ----
+
+// One function per message type. `conn` is the connection: its socket `ws`, the `room` it sits in (null in the
+// lobby) with `roomId`, and conn.fail(key, { code, n }) to answer with an error in the language of this player (conn.lang).
+const HANDLERS = {
+  create_room(conn, data) {
+    const { ws } = conn;
+    const { game, lang } = data || {};
+    conn.lang = langOf(lang);
+    ws._agent = !!(data && data.agent); // an AI client (mcp/): thinks slowly, cannot answer seat_waiting
+    if (typeof game !== 'string' || !gameRegistry[game]) {
+      conn.fail('invalid_game_type');
+      return;
+    }
+    if (conn.room) conn.leaveRoom();
+    const result = createRoom(ws, game, typeof lang === 'string' && lang ? lang : 'zh');
+    if (!result) {
+      conn.fail('create_room_failed');
+      return;
+    }
+    conn.roomId = result.roomId;
+    conn.room = rooms.get(result.roomId);
+    conn.room._openedByAgent = ws._agent;
+    ws.send(JSON.stringify({
+      type: 'room_created',
+      roomId: result.roomId,
+      game,
+      maxPlayers: conn.room.maxPlayers, minPlayers: minPlayersOf(conn.room), botNightmare: hasNightmareBot(conn.room),
+      playerIndex: 0,
+      players: roomPlayersList(conn.room),
+      phase: conn.room.phase,
+      options: conn.room.options,
+      isPrivate: !!conn.room.isPrivate,
+      resumeToken: conn.room.players.get(ws).resumeToken,
+    }));
+  },
+
+  add_bot(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_add_bot');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started_add_bot');
+      return;
+    }
+    const botMod = botRegistry[room.game];
+    if (!botMod) {
+      conn.fail('game_no_ai');
+      return;
+    }
+    // Find next available slot
+    const occupied = new Set();
+    for (const [, info] of room.players) occupied.add(info.index);
+    for (const [idx] of room.bots) occupied.add(idx);
+    let botIndex = -1;
+    for (let i = 0; i < room.maxPlayers; i++) {
+      if (!occupied.has(i)) { botIndex = i; break; }
+    }
+    if (botIndex === -1) {
+      conn.fail('room_full');
+      return;
+    }
+    const bot = botMod.createBot(botIndex);
+    bot.name = seatName(room, 'seat_bot', botIndex + 1);
+    bot.botDifficulty = null;
+    if (!room.bots) room.bots = new Map();
+    room.bots.set(botIndex, bot);
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+  },
+
+  remove_bot(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_remove_bot');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started_remove_bot');
+      return;
+    }
+    const { botIndex } = data || {};
+    if (typeof botIndex === 'number' && room.bots.has(botIndex)) {
+      // 只删除,不重排:Map key 就是座位号(真人也占着这些号码),
+      // 重排到 0..n-1 会与真人座位编号相撞,导致客户端按索引显示时"电脑消失"。
+      room.bots.delete(botIndex);
+    }
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+  },
+
+  set_bot_difficulty(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_settings');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started_no_settings');
+      return;
+    }
+    const { playerIndex, difficulty } = data || {};
+    if (!Number.isInteger(playerIndex) || !room.bots || !room.bots.has(playerIndex)) {
+      conn.fail('invalid_bot_target');
+      return;
+    }
+    if (difficulty !== null && !['easy', 'normal', 'hard', 'nightmare'].includes(difficulty)) {
+      conn.fail('invalid_bot_difficulty');
+      return;
+    }
+    room.bots.get(playerIndex).botDifficulty = difficulty;
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+  },
+
+  // Host removes a human player from the room
+  kick_player(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_kick');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('kick_disallowed_playing');
+      return;
+    }
+    const { playerIndex } = data || {};
+    if (typeof playerIndex !== 'number') return;
+    let targetWS = null, targetInfo = null;
+    for (const [w, info] of room.players) {
+      if (info.index === playerIndex) { targetWS = w; targetInfo = info; break; }
+    }
+    if (!targetInfo) return; // 不是真人（bot 由 remove_bot 处理）
+    // 房主不能踢自己
+    let hostIndex = -1;
+    for (const [w, info] of room.players) {
+      if (w === room.hostWS) { hostIndex = info.index; break; }
+    }
+    if (targetInfo.index === hostIndex) return;
+    // Their page may be asleep right now: when it wakes up it must hear about this, not sit down again
+    (room._removed = room._removed || new Set()).add(targetInfo.resumeToken);
+    room.players.delete(targetWS);
+    room.readyPlayers.delete(playerIndex);
+    if (targetInfo.vote) broadcastRoom(room, { type: 'votes', votes: votesOf(room) });
+    if (targetWS.readyState === 1) {
+      targetWS.send(JSON.stringify({ type: 'kicked', reason: serverT(room, 'kicked_by_host') }));
+      setTimeout(() => { try { targetWS.close(); } catch (e) {} }, 120);
+    }
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+  },
+
+  // The host's answer to seat_waiting
+  seat_decision(conn, data) {
+    const { ws, room } = conn;
+    const { index, action } = data || {};
+    if (!room || ws !== room.hostWS || !room._ask || room._ask.index !== index) return;
+    const target = Array.from(room.players).find(([w, info]) => w !== ws && !info.spectator && info.index === index);
+    if (!target || !isGameRunning(room)) return;
+    if (action === 'wait') {
+      room._patient.add(index);
+      room._waitSince.set(index, Date.now());
+      closeSeatAsk(room);
+    } else if (action === 'remove' || (action === 'bot' && standInModule(room))) {
+      closeSeatAsk(room);
+      giveSeatAway(room, target[0], target[1], action === 'remove');
+    }
+  },
+
+  // The player looks at another app / tab, or is back
+  page_hidden(conn, data) {
+    const { ws, room } = conn;
+    const info = room && room.players.get(ws);
+    if (info) info.hiddenAt = data && data.hidden ? info.hiddenAt || Date.now() : null;
+  },
+
+  join_room(conn, data) {
+    const { ws } = conn;
+    const { roomId, resumeToken, lang } = data || {};
+    if (lang) conn.lang = langOf(lang);
+    ws._agent = !!(data && data.agent);
+    const room = typeof roomId === 'string' ? rooms.get(roomId) : null;
+    if (!room) {
+      conn.fail('room_not_found', { code: 'ROOM_NOT_FOUND' });
+      return;
+    }
+    if (conn.room && conn.room !== room) conn.leaveRoom();
+    // Resume an existing seat after returning to the lobby / temporary disconnect.
+    const hasToken = typeof resumeToken === 'string' && !!resumeToken;
+    if (hasToken && room._removed && room._removed.has(resumeToken)) {
+      ws.send(JSON.stringify({ type: 'kicked', reason: serverT(room, 'kicked_by_host') }));
+      return;
+    }
+    const seated = hasToken && Array.from(room.players.entries())
+      .find(([, info]) => info.resumeToken === resumeToken);
+    const reclaimed = hasToken && !seated ? reclaimSeat(room, ws, resumeToken) : null;
+    const resumable = seated || (reclaimed && [ws, reclaimed]);
+    if (resumable) {
+      const oldWs = resumable[0];
+      const info = resumable[1];
+      if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+      info._disconnectTimer = null;
+      info.disconnectedAt = null;
+      info.hiddenAt = null;
+      info._left = false;
+      room.players.delete(oldWs);
+      room.players.set(ws, info);
+      // The host's seat may have run out (or been given up) while nobody else was connected to take the role,
+      // or only a spectator was, who has no host controls.
+      const hostInfo = room.hostWS === oldWs ? info : room.players.get(room.hostWS);
+      const newHost = !hostInfo || !!hostInfo._left || (!!hostInfo.spectator && !info.spectator);
+      if (room.hostWS === oldWs || newHost) room.hostWS = ws;
+      conn.roomId = roomId;
+      conn.room = room;
+      const seat = gameSeat(info);
+      ws.send(JSON.stringify({ type: 'room_joined', roomId, game: room.game, maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+        playerIndex: seat, players: roomPlayersList(room), state: viewFor(room, seat), match: room.match || null, phase: room.phase,
+        spectator: !!info.spectator, spectators: roomSpectatorsList(room), yourTurn: seat >= 0 && isYourTurn(room, gameRegistry[room.game], seat),
+        options: room.options, isPrivate: !!room.isPrivate, resumeToken: info.resumeToken, night: nightViewOf(room), plan: room.plan || null, votes: votesOf(room) }));
+      sendToRoom(room, {
+        type: 'room_update',
+        phase: room.phase,
+        players: roomPlayersList(room),
+        options: room.options,
+        isPrivate: !!room.isPrivate,
+      }, ws);
+      announceAbsentSeats(room);
+      if (newHost) broadcastHostChanged(room);
+      if (isGameRunning(room)) rearmOfflineSeats(room); // someone is waiting again for those who left
+      if (reclaimed) {
+        sendToRoom(room, { type: 'seat_returned', index: info.index, name: info.name, players: roomPlayersList(room), phase: room.phase }, ws);
+        broadcastGameView(room);
+      }
+      return;
+    }
+    // Check if already in this room (reconnect)
+    const existing = Array.from(room.players.entries()).find(([w]) => w === ws);
+    if (existing) {
+      // Came back on the same socket after leave_room: the seat must not expire under them
+      const info = existing[1];
+      if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+      info._disconnectTimer = null;
+      info.disconnectedAt = null;
+      info._left = false;
+      conn.roomId = roomId;
+      conn.room = room;
+      const seat = gameSeat(existing[1]);
+      ws.send(JSON.stringify({
+        type: 'room_joined',
+        roomId,
+        game: room.game,
+        maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+        playerIndex: seat,
+        players: roomPlayersList(room),
+        spectator: !!existing[1].spectator, spectators: roomSpectatorsList(room),
+        state: viewFor(room, seat), match: room.match || null,
+        yourTurn: seat >= 0 && isYourTurn(room, gameRegistry[room.game], seat),
+        phase: room.phase,
+        options: room.options,
+        isPrivate: !!room.isPrivate,
+        resumeToken: info.resumeToken, night: nightViewOf(room), plan: room.plan || null, votes: votesOf(room),
+      }));
+      return;
+    }
+    // Clean up stale connections (WS closed but close event hasn't fired yet)
+    for (const [w, info] of room.players) {
+      if (w.readyState !== 1 && (!info.disconnectedAt || Date.now() - info.disconnectedAt > LOBBY_GRACE_MS)) {
+        room.players.delete(w);
+        room.readyPlayers.delete(info.index);
+      }
+    }
+    // Transfer host if the host is gone, not just away for a moment
+    const hostInfo = room.players.get(room.hostWS);
+    const hostLeft = !hostInfo || !!hostInfo._left;
+    const hostGone = hostLeft || (hostInfo.disconnectedAt && Date.now() - hostInfo.disconnectedAt > HOST_GRACE_MS);
+    // Count current human players
+    if (room.players.size >= room.maxPlayers) {
+      conn.fail('room_full');
+      return;
+    }
+    // Find next available slot
+    const occupied = new Set();
+    for (const [, info] of room.players) occupied.add(info.index);
+    for (const [idx] of room.bots) occupied.add(idx);
+    let idx = -1;
+    for (let i = 0; i < room.maxPlayers; i++) {
+      if (!occupied.has(i)) { idx = i; break; }
+    }
+    const spectator = room.phase === 'playing';
+    if (idx === -1 && spectator) {
+      // Only stand-ins left to replace: watch now, take over that seat in the next game (seatSpectators)
+      const humans = new Set(Array.from(room.players.values(), info => info.index));
+      for (const [i, bot] of room.bots) if (bot.standIn && !humans.has(i)) { idx = i; break; }
+    }
+    if (idx === -1) {
+      conn.fail('room_full');
+      return;
+    }
+    if (lang && !ws._agent && !spectator) speakLike(room, conn.lang);
+    room.players.set(ws, { name: seatName(conn.lang || room, 'seat_player', idx + 1), index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
+    // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
+    const newHost = hostGone ? pickNewHost(room) : null;
+    const hostMoved = !!newHost && (newHost !== ws || hostLeft);
+    if (hostMoved) room.hostWS = newHost;
+    conn.roomId = roomId;
+    conn.room = room;
+    // Cancel pending cleanup
+    if (room._cleanupTimer) { clearTimeout(room._cleanupTimer); room._cleanupTimer = null; }
+
+    ws.send(JSON.stringify({
+      type: 'room_joined',
+      roomId,
+      game: room.game,
+      maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
+      playerIndex: spectator ? -1 : idx,
+      players: roomPlayersList(room),
+      spectator, spectators: roomSpectatorsList(room),
+      state: viewFor(room, spectator ? -1 : idx), match: room.match || null,
+      phase: room.phase,
+      options: room.options,
+      isPrivate: !!room.isPrivate,
+      resumeToken: room.players.get(ws).resumeToken, night: nightViewOf(room), plan: room.plan || null, votes: votesOf(room),
+    }));
+    sendToRoom(room, {
+      type: 'player_joined',
+      players: roomPlayersList(room),
+      spectators: roomSpectatorsList(room),
+      phase: room.phase,
+    }, ws);
+    if (hostMoved) broadcastHostChanged(room);
+  },
+
+  player_ready(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (room.phase === 'playing') {
+      conn.fail('game_started');
+      return;
+    }
+    const info = room.players.get(ws);
+    if (!info) return;
+
+    if (room.readyPlayers.has(info.index)) {
+      room.readyPlayers.delete(info.index);
+    } else {
+      room.readyPlayers.add(info.index);
+    }
+    if (room.readyPlayers.size > 0) {
+      room.phase = 'ready';
+    } else {
+      room.phase = 'lobby';
+    }
+
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+  },
+
+  // Host taps "remind them": everyone not ready yet gets a prompt; 10 s cooldown
+  ready_nudge(conn) {
+    const { ws, room } = conn;
+    if (!room || ws !== room.hostWS || room.phase === 'playing') return;
+    const now = Date.now();
+    if (room._readyNudgeAt && now - room._readyNudgeAt < 10000) return;
+    room._readyNudgeAt = now;
+    const host = room.players.get(ws);
+    for (const [client, info] of room.players) {
+      if (client !== ws && !room.readyPlayers.has(info.index) && client.readyState === 1) {
+        client.send(JSON.stringify({ type: 'ready_nudge', by: host ? host.name : '' }));
+      }
+    }
+  },
+
+  start_game(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_start');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started');
+      return;
+    }
+    const gameMod = gameRegistry[room.game];
+    const totalPlayers = room.players.size + (room.bots ? room.bots.size : 0);
+    const minPlayers = (gameMod && gameMod.minPlayers) || 2;
+    if (totalPlayers > (room.maxPlayers || totalPlayers)) return;
+    if (totalPlayers < minPlayers) {
+      conn.fail('min_players', { n: minPlayers });
+      return;
+    }
+    // Pressing Start is the host saying they are ready; only the others must tap Ready.
+    const hostInfo = room.players.get(ws);
+    const allReady = Array.from(room.players.values())
+      .every(p => p === hostInfo || room.readyPlayers.has(p.index));
+    if (allReady && hostInfo) room.readyPlayers.add(hostInfo.index);
+    if (!allReady) {
+      conn.fail('all_ready_required');
+      return;
+    }
+
+    seatSpectators(room);
+    compactSeats(room); // seats must be 0..n-1 for initGame
+    // return_to_room clears the state; a start from the waiting room needs a fresh one
+    if (!room.state) room.state = gameMod.createState();
+    room.phase = 'playing';
+    clearVotes(room);
+    rearmOfflineSeats(room);
+    applyRuntimeState(room, totalPlayers);
+    if (gameMod.firstRound) gameMod.firstRound(room.state, totalPlayers);
+    if (gameMod.initGame) gameMod.initGame(room.state, totalPlayers); // tictactoe and a few others have none
+
+    ensureMatch(room, true);
+    broadcastGameView(room, 'game_started');
+    scheduleRealtimeGame(room);
+    scheduleBotMove(room);
+  },
+
+  swap_seat(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (room.phase === 'playing') {
+      conn.fail('game_started_no_swap');
+      return;
+    }
+    const { fromIndex, toIndex } = data || {};
+    const validSeat = (n) => Number.isInteger(n) && n >= 0 && n < room.maxPlayers;
+    if (!validSeat(fromIndex) || !validSeat(toIndex)) return;
+    if (fromIndex === toIndex) return;
+    // Only the host may rearrange other people's seats; everyone may move their own.
+    const swapper = room.players.get(ws);
+    if (ws !== room.hostWS && !(swapper && (swapper.index === fromIndex || swapper.index === toIndex))) {
+      conn.fail('swap_own_seat_only');
+      return;
+    }
+
+    const fromPlayer = Array.from(room.players.entries())
+      .find(([, info]) => info.index === fromIndex);
+    const toPlayer = Array.from(room.players.entries())
+      .find(([, info]) => info.index === toIndex);
+
+    if (fromPlayer) room.players.get(fromPlayer[0]).index = toIndex;
+    if (toPlayer) room.players.get(toPlayer[0]).index = fromIndex;
+
+    // Swap bots (rebuilt for their new seat)
+    if (room.bots) {
+      const fromBot = room.bots.get(fromIndex);
+      const toBot = room.bots.get(toIndex);
+      room.bots.delete(fromIndex);
+      room.bots.delete(toIndex);
+      if (fromBot) room.bots.set(toIndex, moveBot(room, fromBot, toIndex));
+      if (toBot) room.bots.set(fromIndex, moveBot(room, toBot, fromIndex));
+    }
+
+    // Swap ready states
+    const fromReady = room.readyPlayers.has(fromIndex);
+    const toReady = room.readyPlayers.has(toIndex);
+    room.readyPlayers.delete(fromIndex);
+    room.readyPlayers.delete(toIndex);
+    if (fromReady) room.readyPlayers.add(toIndex);
+    if (toReady) room.readyPlayers.add(fromIndex);
+
+    // Transfer host: not needed - hostWS is a socket, not a seat index, so the host follows its player.
+
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+    });
+
+    // Tell each swapped player their new index so the client can update sessionStorage
+    if (fromPlayer) {
+      const fromWs = fromPlayer[0];
+      if (fromWs.readyState === 1) {
+        fromWs.send(JSON.stringify({ type: 'player_index_updated', playerIndex: toIndex }));
+      }
+    }
+    if (toPlayer) {
+      const toWs = toPlayer[0];
+      if (toWs.readyState === 1) {
+        toWs.send(JSON.stringify({ type: 'player_index_updated', playerIndex: fromIndex }));
+      }
+    }
+  },
+
+  set_option(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_settings');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started_no_settings');
+      return;
+    }
+    const { key, value } = data || {};
+    if (typeof key !== 'string' || !key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    room.options[key] = value;
+    if (key === 'isPrivate') room.isPrivate = !!value;
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+      options: room.options,
+      isPrivate: !!room.isPrivate,
+    });
+  },
+
+  set_private(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_settings');
+      return;
+    }
+    if (room.phase === 'playing') {
+      conn.fail('game_started_no_settings');
+      return;
+    }
+    const priv = !!(data && data.isPrivate);
+    room.isPrivate = priv;
+    room.options.isPrivate = priv;
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: room.phase,
+      players: roomPlayersList(room),
+      options: room.options,
+      isPrivate: !!room.isPrivate,
+    });
+  },
+
+  set_name(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const info = room.players.get(ws);
+    if (!info) return;
+    const { name } = data || {};
+    const clean = sanitizeText(name);
+    if (clean.length > 0 && clean.length <= 8) {
+      info.name = uniqueRoomName(room, ws, clean);
+      broadcastRoom(room, { type: 'room_update', phase: room.phase, players: roomPlayersList(room) });
+      if (info.vote) broadcastRoom(room, { type: 'votes', votes: votesOf(room) });
+    }
+  },
+
+  set_avatar(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const info = room.players.get(ws);
+    if (!info) return;
+    const { avatar } = data || {};
+    const cleanAv = sanitizeText(avatar);
+    if (cleanAv && cleanAv.length <= 4) {
+      info.avatar = cleanAv;
+      broadcastRoom(room, { type: 'room_update', phase: room.phase, players: roomPlayersList(room) });
+    }
+  },
+
+  // Someone watching tells the table they are waiting; 30 s cooldown
+  spectator_nudge(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const info = room.players.get(ws);
+    if (!info || !info.spectator) return;
+    const now = Date.now();
+    if (info._nudgeAt && now - info._nudgeAt < 30000) return;
+    info._nudgeAt = now;
+    for (const [client, other] of room.players) {
+      if (client !== ws && !other.spectator && client.readyState === 1) {
+        client.send(JSON.stringify({ type: 'spectator_nudge', name: info.name }));
+      }
+    }
+  },
+
+  // Quick emoji / short phrase in waiting room or playing; 1 per 1.5 s per connection
+  emote(conn, data, msg) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const info = room.players.get(ws);
+    if (!info) return;
+    const id = typeof msg.id === 'string' ? msg.id : (data && typeof data.id === 'string' ? data.id : '');
+    if (!EMOTE_IDS.has(id)) return;
+    const now = Date.now();
+    if (conn.lastEmoteAt && now - conn.lastEmoteAt < EMOTE_COOLDOWN_MS) return;
+    conn.lastEmoteAt = now;
+    broadcastRoom(room, {
+      type: 'emote',
+      seat: gameSeat(info),
+      name: info.name,
+      id,
+    });
+  },
+
+  // "Show me a move": the bot answers from this seat's own view. Asking again on the same turn is free.
+  hint(conn) {
+    const { ws, room } = conn;
+    const info = room && room.players.get(ws);
+    const gameMod = room && gameRegistry[room.game];
+    const botMod = room && botRegistry[room.game];
+    if (!info || info.spectator || !botMod || gameMod.realtime) return;
+    const seat = info.index;
+    if (!isYourTurn(room, gameMod, seat)) { conn.fail('g_not_your_turn', { code: 'g_not_your_turn' }); return; }
+    if (!room._hints || room._hints.state !== room.state) room._hints = { state: room.state, seats: new Map() };
+    const mine = room._hints.seats.get(seat) || { used: 0, key: '', move: null };
+    const limit = hintLimit(room.options, [...room.players.values()].filter((p) => !p.spectator).length);
+    const left = () => (limit < 0 ? -1 : Math.max(0, limit - mine.used));
+    const view = viewFor(room, seat);
+    const key = JSON.stringify(view);
+    if (mine.key !== key) {
+      if (left() === 0) { conn.fail(limit ? 'hint_used_up' : 'hint_off', { code: 'hint_refused' }); return; }
+      let move = null;
+      try { move = suggest(gameMod, botMod, room.game, room.state, view, seat); }
+      catch (e) { console.error('[hint]', room.game, e.message); }
+      Object.assign(mine, { used: mine.used + (move ? 1 : 0), key, move });
+      room._hints.seats.set(seat, mine);
+    }
+    if (!mine.move) { conn.fail('hint_none', { code: 'hint_refused' }); return; }
+    ws.send(JSON.stringify({ type: 'hint', move: mine.move, left: left() }));
+  },
+
+  game_move(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const gameMod = gameRegistry[room.game];
+    if (!gameMod) return;
+    const playerInfo = room.players.get(ws);
+    if (!playerInfo) return;
+    if (playerInfo.spectator) {
+      conn.fail('spectator_wait', { code: 'spectator_wait' });
+      return;
+    }
+    // After return_to_room / before start there is no state to move on.
+    if (room.phase !== 'playing' || !room.state) {
+      conn.fail('game_not_playing', { code: 'game_not_playing' });
+      return;
+    }
+
+    syncAbsentSeats(room);
+    let err;
+    try {
+      err = gameMod.handleMove(data, room.state, playerInfo.index);
+    } catch (e) {
+      console.error(`[${room.game}] handleMove threw:`, e);
+      err = 'g_invalid_action';
+    }
+    if (err) {
+      conn.fail(err, { code: err });
+      // A non-fatal wrong sudoku entry costs a life: let everyone see it now, not on the next tick.
+      if (room.game === 'sudoku' && err === 'su_wrong') broadcastGameView(room, 'game_state');
+      return;
+    }
+    if (room._waitSince) room._waitSince.delete(playerInfo.index); // they are playing: the wait starts over
+
+    // High-frequency moves (drawguess strokes) broadcast a small delta instead of the full state.
+    const delta = gameMod.moveDelta ? gameMod.moveDelta(data, room.state, playerInfo.index) : null;
+    if (delta) {
+      broadcastRoom(room, { type: 'game_delta', delta });
+      return;
+    }
+
+    skipDisconnectedTurn(room);
+
+    // Mahjong: settle the round before broadcasting the 'over' game_state so the
+    // settlement panel draws with the already-updated cumulativeScore (no stale flash).
+    checkRoundEnd(room);
+    broadcastGameView(room, 'game_state');
+    scheduleBotMove(room);
+  },
+
+  // Non-host asks the host to start a new game
+  request_restart(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws === room.hostWS) return; // host uses game_restart directly
+    const requester = room.players.get(ws);
+    // Tell the host someone wants to restart.
+    if (room.hostWS && room.hostWS.readyState === 1) {
+      room.hostWS.send(JSON.stringify({
+        type: 'restart_requested',
+        by: requester ? requester.name : 'Player',
+      }));
+    }
+  },
+
+  game_restart(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_restart');
+      return;
+    }
+    const gameMod = gameRegistry[room.game];
+    if (!gameMod) return;
+    // Restart is for a game that is (or just was) running; from the lobby the host must use
+    // start_game, which enforces ready/min-player checks.
+    if (room.phase !== 'playing' || !room.state) {
+      conn.fail('game_not_playing', { code: 'game_not_playing' });
+      return;
+    }
+    clearAllRoomTimers(room); // old bot / phase / 24-point timers must not leak into the new game
+    const totalPlayers = countSeats(room);
+    const minPlayersR = gameMod.minPlayers || 2;
+    if (totalPlayers < minPlayersR) {
+      scheduleBotMove(room);
+      conn.fail('min_players', { n: minPlayersR });
+      return;
+    }
+
+    const hadSpectator = Array.from(room.players.values()).some(info => info.spectator);
+    // Who sat where, before spectators take the seats of people who left: they must not inherit those chips.
+    const prev = room.state;
+    const seats = Array.from(room.players.values(), info => info.index).concat(Array.from(room.bots.keys())).sort((a, b) => a - b);
+    seatSpectators(room); // people who watched this game play the next one
+    // 多局比赛：上一局已分出结果、比赛还没结束时交换座位，轮流先手
+    if (room.match && !room.match.over && room.state && room.state.winner != null) {
+      swapMatchSeats(room);
+    }
+    compactSeats(room);
+    rearmOfflineSeats(room);
+    room.state = gameMod.createState();
+    applyRuntimeState(room, totalPlayers);
+    // Points, chips and the dealer from the last round. Before initGame, which deals by them.
+    if (gameMod.carryOver) gameMod.carryOver(prev, room.state, totalPlayers, { seats, newFaces: hadSpectator });
+    if (gameMod.initGame) gameMod.initGame(room.state, totalPlayers); // tictactoe and a few others have none
+
+    room.phase = 'playing';
+    ensureMatch(room, false);
+
+    broadcastGameView(room, 'game_state');
+    scheduleRealtimeGame(room);
+    scheduleBotMove(room);
+  },
+
+  // Lobby is creating/joining another room: free the seat this browser left behind.
+  // Without this the old seat (and host role) stays for the whole grace period, but its resume
+  // token is about to be overwritten, so nobody could ever come back to it.
+  release_seat(conn, data) {
+    const { roomId, resumeToken } = data || {};
+    const room = typeof roomId === 'string' && rooms.get(roomId);
+    if (!room || typeof resumeToken !== 'string' || !resumeToken) return;
+    const seat = Array.from(room.players.entries()).find(([, i]) => i.resumeToken === resumeToken);
+    if (!seat || !seat[1].disconnectedAt) return; // still connected somewhere: leave it alone
+    if (seat[1]._disconnectTimer) clearTimeout(seat[1]._disconnectTimer);
+    expireSeat(room, roomId, seat[0], seat[1], true);
+  },
+
+  // Go back to lobby, with grace period for resume
+  leave_room(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    const info = room.players.get(ws);
+    if (!info) return;
+    // Don't delete immediately: short grace while others wait for this player's move, long one otherwise
+    const inGame = isGameRunning(room) && !info.spectator;
+    info.disconnectedAt = Date.now();
+    info._left = true; // the socket close that follows must not re-arm this timer
+    armSeatTimer(room, ws, info, inGame && pickNewHost(room) ? LEAVE_GRACE_MS : LOBBY_GRACE_MS);
+    ws.send(JSON.stringify({ type: 'left_room' }));
+    announceAbsentSeats(room);
+    // Nothing is running: the others need a host who is there
+    if (!inGame && ws === room.hostWS) {
+      const next = pickNewHost(room);
+      if (next) {
+        room.hostWS = next;
+        broadcastHostChanged(room);
+        sendToRoom(room, { type: 'room_update', phase: room.phase, players: roomPlayersList(room) }, ws);
+      }
+    }
+  },
+
+  return_to_room(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    // Mid-game only the host may abort the table; anyone may leave once the game is over.
+    if (room.phase === 'playing' && ws !== room.hostWS && !isGameOver(room.state)) {
+      conn.fail('host_only_return_midgame');
+      return;
+    }
+    backToWaitingRoom(room);
+    broadcastRoom(room, {
+      type: 'room_update',
+      phase: 'lobby',
+      players: roomPlayersList(room),
+      options: room.options,
+    });
+  },
+
+  // Host: everybody stays, the room plays something else
+  change_game(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_change_game');
+      return;
+    }
+    const game = data && data.game;
+    if (typeof game !== 'string' || !gameRegistry[game]) {
+      conn.fail('invalid_game_type');
+      return;
+    }
+    const err = changeGame(room, game);
+    if (err) {
+      conn.fail(err, { code: err, n: gameRegistry[game].maxPlayers });
+      return;
+    }
+    const next = room.plan && !room.plan.over && room.plan.steps[room.plan.at + 1];
+    if (next && next.game === game) room.plan.at++; // picked the planned game by hand
+    announceGame(room);
+  },
+
+  // Host: a games night, `games` one after the other. The score sheet starts afresh.
+  plan_night(conn, data) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_change_game');
+      return;
+    }
+    const games = data && data.games;
+    if (!Array.isArray(games) || !games.length || games.length > planLib.MAX_STEPS || !games.every(g => typeof g === 'string' && gameRegistry[g])) {
+      conn.fail('invalid_game_type');
+      return;
+    }
+    const people = peopleHere(room);
+    const small = games.find(g => gameRegistry[g].maxPlayers < people);
+    if (small) {
+      conn.fail('too_many_for_game', { code: 'too_many_for_game', n: gameRegistry[small].maxPlayers });
+      return;
+    }
+    clearNight(room);
+    const err = changeGame(room, games[0]);
+    if (err) {
+      conn.fail(err, { code: err, n: gameRegistry[games[0]].maxPlayers });
+      return;
+    }
+    room.plan = planLib.createPlan(games);
+    announceGame(room);
+  },
+
+  // Host: on to the next game of the plan. `at` is the step the host was looking at, so a double tap skips nothing.
+  plan_next(conn, data) {
+    const { ws, room } = conn;
+    if (!room || !room.plan || room.plan.over) return;
+    if (ws !== room.hostWS) {
+      conn.fail('host_only_change_game');
+      return;
+    }
+    if (!data || data.at !== room.plan.at) return;
+    const people = peopleHere(room);
+    const game = planLib.advance(room.plan, g => gameRegistry[g].maxPlayers >= people, room.night);
+    if (game && !changeGame(room, game)) announceGame(room);
+    else broadcastRoom(room, { type: 'night_update', night: nightViewOf(room), plan: room.plan });
+  },
+
+  // Host: call the plan off; the score sheet stays
+  plan_stop(conn) {
+    const { ws, room } = conn;
+    if (!room || !room.plan || ws !== room.hostWS) return;
+    room.plan = null;
+    broadcastRoom(room, { type: 'night_update', night: nightViewOf(room), plan: null });
+  },
+
+  // Anyone: "I would like to play this next"; the same game again takes the vote back
+  vote_game(conn, data) {
+    const { ws, room } = conn;
+    const info = room && room.players.get(ws);
+    const game = data && data.game;
+    if (!info || typeof game !== 'string' || !gameRegistry[game]) return;
+    info.vote = info.vote === game ? null : game;
+    broadcastRoom(room, { type: 'votes', votes: votesOf(room), by: info.name, game: info.vote });
+  },
+
+  // Host: start the score sheet afresh
+  night_reset(conn) {
+    const { ws, room } = conn;
+    if (!room || ws !== room.hostWS) return;
+    clearNight(room);
+    broadcastRoom(room, { type: 'night_update', night: null, plan: room.plan || null });
+  },
+
+  // 24 game multi-round
+  next_round(conn) {
+    const { ws, room } = conn;
+    if (!room) return;
+    if (!gameRegistry[room.game].nextRound) return;
+    const state = room.state;
+    const playerInfo = room.players.get(ws);
+    if (room.phase !== 'playing' || !state || !playerInfo) return;
+    if (playerInfo.spectator) {
+      conn.fail('spectator_wait', { code: 'spectator_wait' });
+      return;
+    }
+    // Only once the round is really over: stops a click on a running round (or two players
+    // clicking together) from skipping rounds.
+    if (state.phase !== 'round_end') return;
+    const seated = Array.from(room.players.values()).filter(info => !info.spectator).length;
+    applyRuntimeState(room, seated + room.bots.size);
+    gameRegistry[room.game].nextRound(state, state._playerCount);
+    broadcastGameView(room, 'game_state');
+    scheduleBotMove(room);
+  },
+};
+
 // ---- WebSocket Handler ----
 
 wss.on('connection', (ws) => {
   ws._isAlive = true;
   ws.on('pong', () => { ws._isAlive = true; });
   ws.on('error', () => {});
-  let currentRoomId = null;
-  let currentRoom = null;
-  let lastEmoteAt = 0;
   const takeToken = createRateLimiter(Date.now());
-
-  // This socket is about to enter another room: free its seat in the old one first.
-  const leaveCurrentRoom = () => {
-    const room = currentRoom, roomId = currentRoomId;
-    currentRoom = null;
-    currentRoomId = null;
-    if (!room) return;
-    const info = room.players.get(ws);
-    if (!info) return;
-    if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
-    info._disconnectTimer = null;
-    info.disconnectedAt = Date.now();
-    expireSeat(room, roomId, ws, info, true);
+  const conn = {
+    ws, room: null, roomId: null, lang: null, lastEmoteAt: 0,
+    fail(key, { code, n } = {}) {
+      ws.send(JSON.stringify({ type: 'error', message: serverT(conn.lang || conn.room, key).replace('%s', () => (n === undefined ? '%s' : n)), code }));
+    },
+    // This socket is about to enter another room: free its seat in the old one first.
+    leaveRoom() {
+      const { room, roomId } = conn;
+      conn.room = null;
+      conn.roomId = null;
+      if (!room) return;
+      const info = room.players.get(ws);
+      if (!info) return;
+      if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
+      info._disconnectTimer = null;
+      info.disconnectedAt = Date.now();
+      expireSeat(room, roomId, ws, info, true);
+    },
   };
 
   const onMessage = (raw) => {
@@ -1551,896 +2532,7 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch (e) { return; }
     if (!msg || typeof msg !== 'object') return;
-    const { type, data } = msg;
-
-    // --- create_room ---
-    if (type === 'create_room') {
-      const { game, lang } = data || {};
-      ws._agent = !!(data && data.agent); // an AI client (mcp/): thinks slowly, cannot answer seat_waiting
-      if (typeof game !== 'string' || !gameRegistry[game]) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_game_type') }));
-        return;
-      }
-      if (currentRoom) leaveCurrentRoom();
-      const result = createRoom(ws, game, typeof lang === 'string' && lang ? lang : 'zh');
-      if (!result) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'create_room_failed') }));
-        return;
-      }
-      currentRoomId = result.roomId;
-      currentRoom = rooms.get(result.roomId);
-      ws.send(JSON.stringify({
-        type: 'room_created',
-        roomId: result.roomId,
-        game,
-        maxPlayers: currentRoom.maxPlayers, minPlayers: minPlayersOf(currentRoom), botNightmare: hasNightmareBot(currentRoom),
-        playerIndex: 0,
-        players: roomPlayersList(currentRoom),
-        phase: currentRoom.phase,
-        options: currentRoom.options,
-        isPrivate: !!currentRoom.isPrivate,
-        resumeToken: currentRoom.players.get(ws).resumeToken,
-      }));
-      return;
-    }
-
-    // --- add_bot ---
-    if (type === 'add_bot') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_add_bot') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_add_bot') }));
-        return;
-      }
-      const botMod = botRegistry[currentRoom.game];
-      if (!botMod) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_no_ai') }));
-        return;
-      }
-      // Find next available slot
-      const occupied = new Set();
-      for (const [, info] of currentRoom.players) occupied.add(info.index);
-      for (const [idx] of currentRoom.bots) occupied.add(idx);
-      let botIndex = -1;
-      for (let i = 0; i < currentRoom.maxPlayers; i++) {
-        if (!occupied.has(i)) { botIndex = i; break; }
-      }
-      if (botIndex === -1) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
-        return;
-      }
-      const bot = botMod.createBot(botIndex);
-      bot.name = currentRoom._lang === 'zh' ? '电脑' + (botIndex + 1) : 'Bot ' + (botIndex + 1);
-      bot.botDifficulty = null;
-      if (!currentRoom.bots) currentRoom.bots = new Map();
-      currentRoom.bots.set(botIndex, bot);
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-      return;
-    }
-
-    // --- remove_bot ---
-    if (type === 'remove_bot') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_remove_bot') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_remove_bot') }));
-        return;
-      }
-      const { botIndex } = data || {};
-      if (typeof botIndex === 'number' && currentRoom.bots.has(botIndex)) {
-        // 只删除,不重排:Map key 就是座位号(真人也占着这些号码),
-        // 重排到 0..n-1 会与真人座位编号相撞,导致客户端按索引显示时"电脑消失"。
-        currentRoom.bots.delete(botIndex);
-      }
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-      return;
-    }
-
-    // --- set_bot_difficulty ---
-    if (type === 'set_bot_difficulty') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_settings') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_no_settings') }));
-        return;
-      }
-      const { playerIndex, difficulty } = data || {};
-      if (!Number.isInteger(playerIndex) || !currentRoom.bots || !currentRoom.bots.has(playerIndex)) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_bot_target') }));
-        return;
-      }
-      if (difficulty !== null && !['easy', 'normal', 'hard', 'nightmare'].includes(difficulty)) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'invalid_bot_difficulty') }));
-        return;
-      }
-      currentRoom.bots.get(playerIndex).botDifficulty = difficulty;
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-      return;
-    }
-
-    // --- kick_player (host removes a human player from the room) ---
-    if (type === 'kick_player') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_kick') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'kick_disallowed_playing') }));
-        return;
-      }
-      const { playerIndex } = data || {};
-      if (typeof playerIndex !== 'number') return;
-      let targetWS = null, targetInfo = null;
-      for (const [w, info] of currentRoom.players) {
-        if (info.index === playerIndex) { targetWS = w; targetInfo = info; break; }
-      }
-      if (!targetInfo) return; // 不是真人（bot 由 remove_bot 处理）
-      // 房主不能踢自己
-      let hostIndex = -1;
-      for (const [w, info] of currentRoom.players) {
-        if (w === currentRoom.hostWS) { hostIndex = info.index; break; }
-      }
-      if (targetInfo.index === hostIndex) return;
-      currentRoom.players.delete(targetWS);
-      currentRoom.readyPlayers.delete(playerIndex);
-      if (targetWS.readyState === 1) {
-        targetWS.send(JSON.stringify({ type: 'kicked', reason: serverT(currentRoom, 'kicked_by_host') }));
-        setTimeout(() => { try { targetWS.close(); } catch (e) {} }, 120);
-      }
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-      return;
-    }
-
-    // --- seat_decision (the host's answer to seat_waiting) ---
-    if (type === 'seat_decision') {
-      const { index, action } = data || {};
-      const room = currentRoom;
-      if (!room || ws !== room.hostWS || !room._ask || room._ask.index !== index) return;
-      const target = Array.from(room.players).find(([w, info]) => w !== ws && !info.spectator && info.index === index);
-      if (!target || !isGameRunning(room)) return;
-      if (action === 'wait') {
-        room._patient.add(index);
-        room._waitSince.set(index, Date.now());
-        closeSeatAsk(room);
-      } else if (action === 'remove' || (action === 'bot' && standInModule(room))) {
-        closeSeatAsk(room);
-        giveSeatAway(room, target[0], target[1], action === 'remove');
-      }
-      return;
-    }
-
-    // --- page_hidden (the player looks at another app / tab, or is back) ---
-    if (type === 'page_hidden') {
-      const info = currentRoom && currentRoom.players.get(ws);
-      if (info) info.hiddenAt = data && data.hidden ? info.hiddenAt || Date.now() : null;
-      return;
-    }
-
-    // --- join_room ---
-    if (type === 'join_room') {
-      const { roomId, resumeToken, lang } = data || {};
-      ws._agent = !!(data && data.agent);
-      const room = typeof roomId === 'string' ? rooms.get(roomId) : null;
-      if (!room) {
-        ws.send(JSON.stringify({ type: 'error', code: 'ROOM_NOT_FOUND', message: serverT(currentRoom, 'room_not_found') }));
-        return;
-      }
-      if (currentRoom && currentRoom !== room) leaveCurrentRoom();
-      // Resume an existing seat after returning to the lobby / temporary disconnect.
-      const hasToken = typeof resumeToken === 'string' && !!resumeToken;
-      if (hasToken && room._removed && room._removed.has(resumeToken)) {
-        ws.send(JSON.stringify({ type: 'kicked', reason: serverT(room, 'kicked_by_host') }));
-        return;
-      }
-      const seated = hasToken && Array.from(room.players.entries())
-        .find(([, info]) => info.resumeToken === resumeToken);
-      const reclaimed = hasToken && !seated ? reclaimSeat(room, ws, resumeToken) : null;
-      const resumable = seated || (reclaimed && [ws, reclaimed]);
-      if (resumable) {
-        const oldWs = resumable[0];
-        const info = resumable[1];
-        if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
-        info._disconnectTimer = null;
-        info.disconnectedAt = null;
-        info.hiddenAt = null;
-        info._left = false;
-        room.players.delete(oldWs);
-        room.players.set(ws, info);
-        // The host's seat may have run out (or been given up) while nobody else was connected to take the role.
-        const hostInfo = room.hostWS === oldWs ? info : room.players.get(room.hostWS);
-        const newHost = !hostInfo || !!hostInfo._left;
-        if (room.hostWS === oldWs || newHost) room.hostWS = ws;
-        currentRoomId = roomId;
-        currentRoom = room;
-        ws.send(JSON.stringify({ type: 'room_joined', roomId, game: room.game, maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
-          playerIndex: gameSeat(info), players: roomPlayersList(room), state: viewFor(room, gameSeat(info)), match: room.match || null, phase: room.phase,
-          spectator: !!info.spectator, spectators: roomSpectatorsList(room),
-          options: room.options, isPrivate: !!room.isPrivate, resumeToken: info.resumeToken }));
-        sendToRoom(room, {
-          type: 'room_update',
-          phase: room.phase,
-          players: roomPlayersList(room),
-          options: room.options,
-          isPrivate: !!room.isPrivate,
-        }, ws);
-        announceAbsentSeats(room);
-        if (newHost) broadcastHostChanged(room);
-        if (isGameRunning(room)) rearmOfflineSeats(room); // someone is waiting again for those who left
-        if (reclaimed) {
-          sendToRoom(room, { type: 'seat_returned', index: info.index, name: info.name, players: roomPlayersList(room), phase: room.phase }, ws);
-          broadcastGameView(room);
-        }
-        return;
-      }
-      // Check if already in this room (reconnect)
-      const existing = Array.from(room.players.entries()).find(([w]) => w === ws);
-      if (existing) {
-        // Came back on the same socket after leave_room: the seat must not expire under them
-        const info = existing[1];
-        if (info._disconnectTimer) clearTimeout(info._disconnectTimer);
-        info._disconnectTimer = null;
-        info.disconnectedAt = null;
-        info._left = false;
-        currentRoomId = roomId;
-        currentRoom = room;
-        ws.send(JSON.stringify({
-          type: 'room_joined',
-          roomId,
-          game: room.game,
-          maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
-          playerIndex: gameSeat(existing[1]),
-          players: roomPlayersList(room),
-          spectator: !!existing[1].spectator, spectators: roomSpectatorsList(room),
-          state: viewFor(room, gameSeat(existing[1])), match: room.match || null,
-          phase: room.phase,
-          options: room.options,
-          isPrivate: !!room.isPrivate,
-          resumeToken: info.resumeToken,
-        }));
-        return;
-      }
-      // Clean up stale connections (WS closed but close event hasn't fired yet)
-      for (const [w, info] of room.players) {
-        if (w.readyState !== 1 && (!info.disconnectedAt || Date.now() - info.disconnectedAt > LOBBY_GRACE_MS)) {
-          room.players.delete(w);
-          room.readyPlayers.delete(info.index);
-        }
-      }
-      // Transfer host if the host is gone, not just away for a moment
-      const hostInfo = room.players.get(room.hostWS);
-      const hostLeft = !hostInfo || !!hostInfo._left;
-      const hostGone = hostLeft || (hostInfo.disconnectedAt && Date.now() - hostInfo.disconnectedAt > HOST_GRACE_MS);
-      // Count current human players
-      if (room.players.size >= room.maxPlayers) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
-        return;
-      }
-      // Find next available slot
-      const occupied = new Set();
-      for (const [, info] of room.players) occupied.add(info.index);
-      for (const [idx] of room.bots) occupied.add(idx);
-      let idx = -1;
-      for (let i = 0; i < room.maxPlayers; i++) {
-        if (!occupied.has(i)) { idx = i; break; }
-      }
-      const spectator = room.phase === 'playing';
-      if (idx === -1 && spectator) {
-        // Only stand-ins left to replace: watch now, take over that seat in the next game (seatSpectators)
-        const humans = new Set(Array.from(room.players.values(), info => info.index));
-        for (const [i, bot] of room.bots) if (bot.standIn && !humans.has(i)) { idx = i; break; }
-      }
-      if (idx === -1) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
-        return;
-      }
-      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
-      // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
-      const newHost = hostGone ? pickNewHost(room) : null;
-      const hostMoved = !!newHost && (newHost !== ws || hostLeft);
-      if (hostMoved) room.hostWS = newHost;
-      currentRoomId = roomId;
-      currentRoom = room;
-      // Cancel pending cleanup
-      if (room._cleanupTimer) { clearTimeout(room._cleanupTimer); room._cleanupTimer = null; }
-
-      ws.send(JSON.stringify({
-        type: 'room_joined',
-        roomId,
-        game: room.game,
-        maxPlayers: room.maxPlayers, minPlayers: minPlayersOf(room), botNightmare: hasNightmareBot(room),
-        playerIndex: spectator ? -1 : idx,
-        players: roomPlayersList(room),
-        spectator, spectators: roomSpectatorsList(room),
-        state: viewFor(room, spectator ? -1 : idx), match: room.match || null,
-        phase: room.phase,
-        options: room.options,
-        isPrivate: !!room.isPrivate,
-        resumeToken: room.players.get(ws).resumeToken,
-      }));
-      sendToRoom(room, {
-        type: 'player_joined',
-        players: roomPlayersList(room),
-        spectators: roomSpectatorsList(room),
-        phase: room.phase,
-      }, ws);
-      if (hostMoved) broadcastHostChanged(room);
-      return;
-    }
-
-    // --- player_ready ---
-    if (type === 'player_ready') {
-      if (!currentRoom) return;
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started') }));
-        return;
-      }
-      const info = currentRoom.players.get(ws);
-      if (!info) return;
-
-      if (currentRoom.readyPlayers.has(info.index)) {
-        currentRoom.readyPlayers.delete(info.index);
-      } else {
-        currentRoom.readyPlayers.add(info.index);
-      }
-      if (currentRoom.readyPlayers.size > 0) {
-        currentRoom.phase = 'ready';
-      } else {
-        currentRoom.phase = 'lobby';
-      }
-
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-      return;
-    }
-
-    // --- ready_nudge (host taps "remind them": everyone not ready yet gets a prompt; 10 s cooldown) ---
-    if (type === 'ready_nudge') {
-      if (!currentRoom || ws !== currentRoom.hostWS || currentRoom.phase === 'playing') return;
-      const now = Date.now();
-      if (currentRoom._readyNudgeAt && now - currentRoom._readyNudgeAt < 10000) return;
-      currentRoom._readyNudgeAt = now;
-      const host = currentRoom.players.get(ws);
-      for (const [client, info] of currentRoom.players) {
-        if (client !== ws && !currentRoom.readyPlayers.has(info.index) && client.readyState === 1) {
-          client.send(JSON.stringify({ type: 'ready_nudge', by: host ? host.name : '' }));
-        }
-      }
-      return;
-    }
-
-    // --- start_game ---
-    if (type === 'start_game') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_start') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started') }));
-        return;
-      }
-      const gameMod = gameRegistry[currentRoom.game];
-      const totalPlayers = currentRoom.players.size + (currentRoom.bots ? currentRoom.bots.size : 0);
-      const minPlayers = (gameMod && gameMod.minPlayers) || 2;
-      if (totalPlayers > (currentRoom.maxPlayers || totalPlayers)) return;
-      if (totalPlayers < minPlayers) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'min_players').replace('%s', minPlayers) }));
-        return;
-      }
-      // Pressing Start is the host saying they are ready; only the others must tap Ready.
-      const hostInfo = currentRoom.players.get(ws);
-      const allReady = Array.from(currentRoom.players.values())
-        .every(p => p === hostInfo || currentRoom.readyPlayers.has(p.index));
-      if (allReady && hostInfo) currentRoom.readyPlayers.add(hostInfo.index);
-      if (!allReady) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'all_ready_required') }));
-        return;
-      }
-
-      seatSpectators(currentRoom);
-      compactSeats(currentRoom); // seats must be 0..n-1 for initGame
-      // return_to_room clears the state; a start from the waiting room needs a fresh one
-      if (!currentRoom.state) currentRoom.state = gameMod.createState();
-      currentRoom.phase = 'playing';
-      rearmOfflineSeats(currentRoom);
-      applyRuntimeState(currentRoom, totalPlayers);
-      // 麻将首局随机坐庄：不让房主默认当庄先摸牌先出牌
-      if (currentRoom.game === 'mahjong-sichuan' || currentRoom.game === 'mahjong-cantonese') {
-        currentRoom.state.dealerIndex = Math.floor(Math.random() * totalPlayers);
-      }
-      if (gameMod && gameMod.initGame) {
-        gameMod.initGame(currentRoom.state, totalPlayers);
-      }
-
-      ensureMatch(currentRoom, true);
-      broadcastGameView(currentRoom, 'game_started');
-      scheduleRealtimeGame(currentRoom);
-      scheduleBotMove(currentRoom);
-      return;
-    }
-
-    // --- swap_seat ---
-    if (type === 'swap_seat') {
-      if (!currentRoom) return;
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_no_swap') }));
-        return;
-      }
-      const { fromIndex, toIndex } = data || {};
-      const validSeat = (n) => Number.isInteger(n) && n >= 0 && n < currentRoom.maxPlayers;
-      if (!validSeat(fromIndex) || !validSeat(toIndex)) return;
-      if (fromIndex === toIndex) return;
-      // Only the host may rearrange other people's seats; everyone may move their own.
-      const swapper = currentRoom.players.get(ws);
-      if (ws !== currentRoom.hostWS && !(swapper && (swapper.index === fromIndex || swapper.index === toIndex))) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'swap_own_seat_only') }));
-        return;
-      }
-
-      const fromPlayer = Array.from(currentRoom.players.entries())
-        .find(([, info]) => info.index === fromIndex);
-      const toPlayer = Array.from(currentRoom.players.entries())
-        .find(([, info]) => info.index === toIndex);
-
-      if (fromPlayer) currentRoom.players.get(fromPlayer[0]).index = toIndex;
-      if (toPlayer) currentRoom.players.get(toPlayer[0]).index = fromIndex;
-
-      // Swap bots (rebuilt for their new seat)
-      if (currentRoom.bots) {
-        const fromBot = currentRoom.bots.get(fromIndex);
-        const toBot = currentRoom.bots.get(toIndex);
-        currentRoom.bots.delete(fromIndex);
-        currentRoom.bots.delete(toIndex);
-        if (fromBot) currentRoom.bots.set(toIndex, moveBot(currentRoom, fromBot, toIndex));
-        if (toBot) currentRoom.bots.set(fromIndex, moveBot(currentRoom, toBot, fromIndex));
-      }
-
-      // Swap ready states
-      const fromReady = currentRoom.readyPlayers.has(fromIndex);
-      const toReady = currentRoom.readyPlayers.has(toIndex);
-      currentRoom.readyPlayers.delete(fromIndex);
-      currentRoom.readyPlayers.delete(toIndex);
-      if (fromReady) currentRoom.readyPlayers.add(toIndex);
-      if (toReady) currentRoom.readyPlayers.add(fromIndex);
-
-      // Transfer host: not needed - hostWS is a socket, not a seat index, so the host follows its player.
-
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-      });
-
-      // Tell each swapped player their new index so the client can update sessionStorage
-      if (fromPlayer) {
-        const fromWs = fromPlayer[0];
-        if (fromWs.readyState === 1) {
-          fromWs.send(JSON.stringify({ type: 'player_index_updated', playerIndex: toIndex }));
-        }
-      }
-      if (toPlayer) {
-        const toWs = toPlayer[0];
-        if (toWs.readyState === 1) {
-          toWs.send(JSON.stringify({ type: 'player_index_updated', playerIndex: fromIndex }));
-        }
-      }
-      return;
-    }
-
-    // --- set_option ---
-    if (type === 'set_option') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_settings') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_no_settings') }));
-        return;
-      }
-      const { key, value } = data || {};
-      if (typeof key !== 'string' || !key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
-      currentRoom.options[key] = value;
-      if (key === 'isPrivate') currentRoom.isPrivate = !!value;
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-        options: currentRoom.options,
-        isPrivate: !!currentRoom.isPrivate,
-      });
-      return;
-    }
-
-    // --- set_private ---
-    if (type === 'set_private') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_settings') }));
-        return;
-      }
-      if (currentRoom.phase === 'playing') {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_started_no_settings') }));
-        return;
-      }
-      const priv = !!(data && data.isPrivate);
-      currentRoom.isPrivate = priv;
-      currentRoom.options.isPrivate = priv;
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: currentRoom.phase,
-        players: roomPlayersList(currentRoom),
-        options: currentRoom.options,
-        isPrivate: !!currentRoom.isPrivate,
-      });
-      return;
-    }
-
-    // --- set_name ---
-    if (type === 'set_name') {
-      if (!currentRoom) return;
-      const info = currentRoom.players.get(ws);
-      if (!info) return;
-      const { name } = data || {};
-      const clean = sanitizeText(name);
-      if (clean.length > 0 && clean.length <= 8) {
-        info.name = uniqueRoomName(currentRoom, ws, clean);
-        broadcastRoom(currentRoom, { type: 'room_update', phase: currentRoom.phase, players: roomPlayersList(currentRoom) });
-      }
-      return;
-    }
-
-    // --- set_avatar ---
-    if (type === 'set_avatar') {
-      if (!currentRoom) return;
-      const info = currentRoom.players.get(ws);
-      if (!info) return;
-      const { avatar } = data || {};
-      const cleanAv = sanitizeText(avatar);
-      if (cleanAv && cleanAv.length <= 4) {
-        info.avatar = cleanAv;
-        broadcastRoom(currentRoom, { type: 'room_update', phase: currentRoom.phase, players: roomPlayersList(currentRoom) });
-      }
-      return;
-    }
-
-    // --- spectator_nudge (someone watching tells the table they are waiting; 30 s cooldown) ---
-    if (type === 'spectator_nudge') {
-      if (!currentRoom) return;
-      const info = currentRoom.players.get(ws);
-      if (!info || !info.spectator) return;
-      const now = Date.now();
-      if (info._nudgeAt && now - info._nudgeAt < 30000) return;
-      info._nudgeAt = now;
-      for (const [client, other] of currentRoom.players) {
-        if (client !== ws && !other.spectator && client.readyState === 1) {
-          client.send(JSON.stringify({ type: 'spectator_nudge', name: info.name }));
-        }
-      }
-      return;
-    }
-
-    // --- emote (quick emoji / short phrase in waiting room or playing; 1 per 1.5 s per connection) ---
-    if (type === 'emote') {
-      if (!currentRoom) return;
-      const info = currentRoom.players.get(ws);
-      if (!info) return;
-      const id = typeof msg.id === 'string' ? msg.id : (data && typeof data.id === 'string' ? data.id : '');
-      if (!EMOTE_IDS.has(id)) return;
-      const now = Date.now();
-      if (lastEmoteAt && now - lastEmoteAt < EMOTE_COOLDOWN_MS) return;
-      lastEmoteAt = now;
-      broadcastRoom(currentRoom, {
-        type: 'emote',
-        seat: gameSeat(info),
-        name: info.name,
-        id,
-      });
-      return;
-    }
-
-    // --- game_move ---
-    if (type === 'game_move') {
-      if (!currentRoom) return;
-      const gameMod = gameRegistry[currentRoom.game];
-      if (!gameMod) return;
-      const playerInfo = currentRoom.players.get(ws);
-      if (!playerInfo) return;
-      if (playerInfo.spectator) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'spectator_wait'), code: 'spectator_wait' }));
-        return;
-      }
-      // After return_to_room / before start there is no state to move on.
-      if (currentRoom.phase !== 'playing' || !currentRoom.state) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_not_playing'), code: 'game_not_playing' }));
-        return;
-      }
-
-      syncAbsentSeats(currentRoom);
-      let err;
-      try {
-        err = gameMod.handleMove(data, currentRoom.state, playerInfo.index);
-      } catch (e) {
-        console.error(`[${currentRoom.game}] handleMove threw:`, e);
-        err = 'g_invalid_action';
-      }
-      if (err) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, err), code: err }));
-        // A non-fatal wrong sudoku entry costs a life: let everyone see it now, not on the next tick.
-        if (currentRoom.game === 'sudoku' && err === 'su_wrong') broadcastGameView(currentRoom, 'game_state');
-        return;
-      }
-      if (currentRoom._waitSince) currentRoom._waitSince.delete(playerInfo.index); // they are playing: the wait starts over
-
-      // High-frequency moves (drawguess strokes) broadcast a small delta instead of the full state.
-      const delta = gameMod.moveDelta ? gameMod.moveDelta(data, currentRoom.state, playerInfo.index) : null;
-      if (delta) {
-        broadcastRoom(currentRoom, { type: 'game_delta', delta });
-        return;
-      }
-
-      skipDisconnectedTurn(currentRoom);
-
-      // Mahjong: settle the round before broadcasting the 'over' game_state so the
-      // settlement panel draws with the already-updated cumulativeScore (no stale flash).
-      checkMahjongRoundEnd(currentRoom);
-      broadcastGameView(currentRoom, 'game_state');
-      scheduleBotMove(currentRoom);
-      return;
-    }
-
-    // --- request_restart (non-host asks the host to start a new game) ---
-    if (type === 'request_restart') {
-      if (!currentRoom) return;
-      if (ws === currentRoom.hostWS) return; // host uses game_restart directly
-      const requester = currentRoom.players.get(ws);
-      // Tell the host someone wants to restart.
-      if (currentRoom.hostWS && currentRoom.hostWS.readyState === 1) {
-        currentRoom.hostWS.send(JSON.stringify({
-          type: 'restart_requested',
-          by: requester ? requester.name : 'Player',
-        }));
-      }
-      return;
-    }
-
-    // --- game_restart ---
-    if (type === 'game_restart') {
-      if (!currentRoom) return;
-      if (ws !== currentRoom.hostWS) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_restart') }));
-        return;
-      }
-      const gameMod = gameRegistry[currentRoom.game];
-      if (!gameMod) return;
-      // Restart is for a game that is (or just was) running; from the lobby the host must use
-      // start_game, which enforces ready/min-player checks.
-      if (currentRoom.phase !== 'playing' || !currentRoom.state) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'game_not_playing'), code: 'game_not_playing' }));
-        return;
-      }
-      clearAllRoomTimers(currentRoom); // old bot / phase / 24-point timers must not leak into the new game
-      const totalPlayers = countSeats(currentRoom);
-      const minPlayersR = gameMod.minPlayers || 2;
-      if (totalPlayers < minPlayersR) {
-        scheduleBotMove(currentRoom);
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'min_players').replace('%s', minPlayersR) }));
-        return;
-      }
-
-      // Mahjong multi-round: snapshot the previous round's tracking fields
-      // before createState() replaces the state object.
-      var prevMJ = null;
-      if (currentRoom.state && (currentRoom.game === 'mahjong-sichuan' || currentRoom.game === 'mahjong-cantonese')) {
-        prevMJ = {
-          cumulativeScore: currentRoom.state.cumulativeScore,
-          dealerIndex: currentRoom.state.dealerIndex,
-          roundNumber: currentRoom.state.roundNumber,
-          // Sichuan: state.winners[] (array, empty on 荒庄); Cantonese: state.winner (single index, -1 = 荒庄)
-          winners: currentRoom.state.winners,
-          winner: currentRoom.state.winner,
-        };
-      }
-      // 大老二：累计分跨局保留（人数变了就重新算）
-      var prevBT = null;
-      if (currentRoom.state && currentRoom.game === 'bigtwo' && Array.isArray(currentRoom.state.cumulativeScore) &&
-          currentRoom.state.cumulativeScore.length === totalPlayers) {
-        prevBT = {
-          cumulativeScore: currentRoom.state.cumulativeScore,
-          roundNumber: (currentRoom.state.roundNumber || 1) + (currentRoom.state.winner != null ? 1 : 0),
-        };
-      }
-      const hadSpectator = Array.from(currentRoom.players.values()).some(info => info.spectator);
-      // Texas: chips and dealer carry over between hands (games/texas.js carryOver decides; it starts a
-      // fresh session when the session is over). Snapshot seated indices BEFORE seatSpectators() so a
-      // newly seated spectator taking a departed player's slot never inherits their old stack (e.g. 0 chips).
-      var prevTexas = (currentRoom.game === 'texas' && !hadSpectator) ? currentRoom.state : null;
-      var texasSeats = prevTexas
-        ? Array.from(currentRoom.players.values(), info => info.index).concat(Array.from(currentRoom.bots.keys())).sort((a, b) => a - b)
-        : null;
-      seatSpectators(currentRoom); // people who watched this game play the next one
-      // 多局比赛：上一局已分出结果、比赛还没结束时交换座位，轮流先手
-      if (currentRoom.match && !currentRoom.match.over && currentRoom.state && currentRoom.state.winner != null) {
-        swapMatchSeats(currentRoom);
-      }
-      compactSeats(currentRoom);
-      rearmOfflineSeats(currentRoom);
-      currentRoom.state = gameMod.createState();
-      applyRuntimeState(currentRoom, totalPlayers);
-      if (prevTexas) gameMod.carryOver(prevTexas, currentRoom.state, totalPlayers, texasSeats);
-
-      // 麻将多局：庄家/累计分必须在 initGame 之前写回，
-      // 因为 initGame 要按 dealerIndex 发牌决定谁先摸（写在后面就永远是 0 号先手）。
-      if (prevMJ) {
-        const sameTable = !hadSpectator && Array.isArray(prevMJ.cumulativeScore) && prevMJ.cumulativeScore.length === totalPlayers;
-        currentRoom.state.cumulativeScore = sameTable ? prevMJ.cumulativeScore : new Array(totalPlayers).fill(0);
-        var nextDealer;
-        var hadWinner = false;
-        if (prevMJ.winners && prevMJ.winners.length > 0 && prevMJ.winners[0] >= 0) {
-          nextDealer = prevMJ.winners[0]; // 胡牌者坐庄
-          hadWinner = true;
-        } else if (prevMJ.winner != null && prevMJ.winner >= 0) {
-          nextDealer = prevMJ.winner; // Cantonese 胡牌者坐庄
-          hadWinner = true;
-        }
-        if (!hadWinner || nextDealer >= totalPlayers) {
-          nextDealer = ((prevMJ.dealerIndex || 0) + 1) % totalPlayers; // 荒庄或庄家离席时顺时针轮庄
-        }
-        currentRoom.state.dealerIndex = nextDealer;
-        currentRoom.state.roundNumber = sameTable ? ((prevMJ.roundNumber || 1) + 1) : 1;
-      }
-      if (prevBT) {
-        currentRoom.state.cumulativeScore = prevBT.cumulativeScore;
-        currentRoom.state.roundNumber = prevBT.roundNumber;
-      }
-
-      if (gameMod && gameMod.initGame) {
-        gameMod.initGame(currentRoom.state, totalPlayers);
-      }
-
-      currentRoom.phase = 'playing';
-      ensureMatch(currentRoom, false);
-
-      broadcastGameView(currentRoom, 'game_state');
-      scheduleRealtimeGame(currentRoom);
-      scheduleBotMove(currentRoom);
-      return;
-    }
-
-    // --- release_seat (lobby is creating/joining another room: free the seat this browser left behind) ---
-    // Without this the old seat (and host role) stays for the whole grace period, but its resume
-    // token is about to be overwritten, so nobody could ever come back to it.
-    if (type === 'release_seat') {
-      const { roomId, resumeToken } = data || {};
-      const room = typeof roomId === 'string' && rooms.get(roomId);
-      if (!room || typeof resumeToken !== 'string' || !resumeToken) return;
-      const seat = Array.from(room.players.entries()).find(([, i]) => i.resumeToken === resumeToken);
-      if (!seat || !seat[1].disconnectedAt) return; // still connected somewhere: leave it alone
-      if (seat[1]._disconnectTimer) clearTimeout(seat[1]._disconnectTimer);
-      expireSeat(room, roomId, seat[0], seat[1], true);
-      return;
-    }
-
-    // --- leave_room (go back to lobby, with grace period for resume) ---
-    if (type === 'leave_room') {
-      if (!currentRoom) return;
-      const info = currentRoom.players.get(ws);
-      if (!info) return;
-      // Don't delete immediately: short grace while others wait for this player's move, long one otherwise
-      const inGame = isGameRunning(currentRoom) && !info.spectator;
-      info.disconnectedAt = Date.now();
-      info._left = true; // the socket close that follows must not re-arm this timer
-      armSeatTimer(currentRoom, ws, info, inGame && pickNewHost(currentRoom) ? LEAVE_GRACE_MS : LOBBY_GRACE_MS);
-      ws.send(JSON.stringify({ type: 'left_room' }));
-      announceAbsentSeats(currentRoom);
-      // Nothing is running: the others need a host who is there
-      if (!inGame && ws === currentRoom.hostWS) {
-        const next = pickNewHost(currentRoom);
-        if (next) {
-          currentRoom.hostWS = next;
-          broadcastHostChanged(currentRoom);
-          sendToRoom(currentRoom, { type: 'room_update', phase: currentRoom.phase, players: roomPlayersList(currentRoom) }, ws);
-        }
-      }
-      return;
-    }
-
-    // --- return_to_room ---
-    if (type === 'return_to_room') {
-      if (!currentRoom) return;
-      // Mid-game only the host may abort the table; anyone may leave once the game is over.
-      if (currentRoom.phase === 'playing' && ws !== currentRoom.hostWS && !isGameOver(currentRoom.state)) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'host_only_return_midgame') }));
-        return;
-      }
-      currentRoom.phase = 'lobby';
-      currentRoom.readyPlayers = new Set();
-      currentRoom.state = null;
-      clearAllRoomTimers(currentRoom);
-      seatSpectators(currentRoom);
-      // Back in the waiting room a stand-in has nothing to keep: free the seat for a person
-      for (const [index, bot] of currentRoom.bots) if (bot.standIn) currentRoom.bots.delete(index);
-      broadcastRoom(currentRoom, {
-        type: 'room_update',
-        phase: 'lobby',
-        players: roomPlayersList(currentRoom),
-        options: currentRoom.options,
-      });
-      return;
-    }
-
-    // --- next_round (24 game multi-round) ---
-    if (type === 'next_round') {
-      if (!currentRoom) return;
-      if (currentRoom.game !== 'twentyfour') return;
-      const state = currentRoom.state;
-      const playerInfo = currentRoom.players.get(ws);
-      if (currentRoom.phase !== 'playing' || !state || !playerInfo) return;
-      if (playerInfo.spectator) {
-        ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'spectator_wait'), code: 'spectator_wait' }));
-        return;
-      }
-      // Only once the round is really over: stops a click on a running round (or two players
-      // clicking together) from skipping rounds.
-      if (state.phase !== 'round_end') return;
-      let seatedCount = 0;
-      for (const [, info] of currentRoom.players) {
-        if (!info.spectator) seatedCount++;
-      }
-      const totalPlayers = seatedCount + (currentRoom.bots ? currentRoom.bots.size : 0);
-
-      if (state.currentRound >= state.maxRounds) {
-        state.phase = 'over';
-        let bestWins = -1, best = -1;
-        for (let i = 0; i < state.roundsWon.length; i++) {
-          if (state.roundsWon[i] > bestWins) { bestWins = state.roundsWon[i]; best = i; }
-        }
-        state.winner = best;
-        broadcastGameView(currentRoom, 'game_state');
-        return;
-      }
-
-      state.currentRound++;
-      state.phase = 'playing';
-      state.roundWinner = null;
-      state.solutions = [];
-      state.playerSubmissions = {};
-      applyRuntimeState(currentRoom, totalPlayers);
-      // Generate new numbers (use the game module's function)
-      gameRegistry['twentyfour'].initGame(state, totalPlayers);
-      broadcastGameView(currentRoom, 'game_state');
-      scheduleBotMove(currentRoom);
-      return;
-    }
+    if (typeof msg.type === 'string' && Object.hasOwn(HANDLERS, msg.type)) HANDLERS[msg.type](conn, msg.data, msg);
   };
 
   // Any exception from a message (a game module bug, a malformed payload) must only fail that
@@ -2451,16 +2543,16 @@ wss.on('connection', (ws) => {
     } catch (e) {
       console.error('[ws message] handler threw:', e);
       try {
-        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'g_invalid_action'), code: 'g_invalid_action' }));
+        if (ws.readyState === 1) conn.fail('g_invalid_action', { code: 'g_invalid_action' });
       } catch (e2) { /* socket already gone */ }
     }
   });
 
   ws.on('close', () => {
-    if (currentRoom && currentRoomId) {
-      const info = currentRoom.players.get(ws);
+    const { room } = conn;
+    if (room) {
+      const info = room.players.get(ws);
       if (!info) return;
-      const room = currentRoom;
       if (!info._left) { // leave_room already armed its own timer
         info.disconnectedAt = Date.now();
         armSeatTimer(room, ws, info, disconnectGraceMs(room));

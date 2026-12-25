@@ -1,5 +1,5 @@
 // public/js/rule-demos.js
-// Step-by-step demonstration data for 22 games (pure data, no animation code).
+// Step-by-step demonstration data, one entry per game (pure data, no animation code).
 (function() {
   window.RULE_DEMOS = {
     doudizhu: {
@@ -247,6 +247,139 @@
             { id: 'h_y7', k: 'uno', x: 38, y: 58, color: 'yellow', text: '7' },
             { id: 'h_y3', k: 'uno', x: 52, y: 58, color: 'yellow', text: '3' },
             { id: 'unoLbl', k: 'label', x: 68, y: 32, text: 'UNO!', enText: 'UNO!', tone: 'warn' }
+          ]
+        }
+      ]
+    },
+
+    mole: {
+      scene: 'people',
+      steps: [
+        {
+          zh: '大家是一队人，但里面混着几个互相认识的内鬼。',
+          en: 'You are one crew, but some of you are moles who know each other.',
+          items: [
+            { id: 'm1', k: 'man', x: 17, y: 34, text: '队员', enText: 'Crew' },
+            { id: 'm2', k: 'man', x: 39, y: 34, text: '内鬼', enText: 'Mole' },
+            { id: 'm3', k: 'man', x: 61, y: 34, text: '线人', enText: 'Informant' },
+            { id: 'm4', k: 'man', x: 83, y: 34, text: '内鬼', enText: 'Mole' },
+            { id: 'l1', k: 'label', x: 50, y: 74, text: '线人知道谁是内鬼', enText: 'Sees the moles', tone: 'warn' }
+          ]
+        },
+        {
+          zh: '队长挑几个人去做任务，可以边听大家讨论边挑。',
+          en: 'The leader listens to the talk and picks people for the mission.',
+          items: [
+            { id: 'm1', k: 'man', x: 17, y: 34, text: '队长', enText: 'Leader' },
+            { id: 'm2', k: 'man', x: 39, y: 34, text: '玩家 2', enText: 'P2' },
+            { id: 'm3', k: 'man', x: 61, y: 34, text: '玩家 3', enText: 'P3' },
+            { id: 'm4', k: 'man', x: 83, y: 34, text: '玩家 4', enText: 'P4' },
+            { id: 'l2', k: 'label', x: 28, y: 74, text: '这次派他们', enText: 'Going', tone: 'good' },
+            { id: 'l3', k: 'label', x: 72, y: 74, text: '留下', enText: 'Staying' }
+          ]
+        },
+        {
+          zh: '所有人一起投票。超过一半同意才出发，否则换队长。',
+          en: 'All vote at once. More than half must agree, or the next player leads.',
+          items: [
+            { id: 'm1', k: 'man', x: 17, y: 34, text: '队长', enText: 'Leader' },
+            { id: 'm2', k: 'man', x: 39, y: 34, text: '玩家 2', enText: 'P2' },
+            { id: 'm3', k: 'man', x: 61, y: 34, text: '玩家 3', enText: 'P3' },
+            { id: 'm4', k: 'man', x: 83, y: 34, text: '玩家 4', enText: 'P4' },
+            { id: 'v0', k: 'label', x: 17, y: 74, text: '同意', enText: 'Yes', tone: 'good' },
+            { id: 'v1', k: 'label', x: 39, y: 74, text: '同意', enText: 'Yes', tone: 'good' },
+            { id: 'v2', k: 'label', x: 61, y: 74, text: '同意', enText: 'Yes', tone: 'good' },
+            { id: 'v3', k: 'label', x: 83, y: 74, text: '反对', enText: 'No', tone: 'bad' }
+          ]
+        },
+        {
+          zh: '队伍悄悄出牌。只要有一张失败，这次任务就失败。',
+          en: 'The team plays cards in secret. One fail card spoils the mission.',
+          items: [
+            { id: 'c1', k: 'card', x: 28, y: 36, back: true },
+            { id: 'c2', k: 'card', x: 72, y: 36, back: true },
+            { id: 'r1', k: 'label', x: 28, y: 74, text: '完成任务', enText: 'Done', tone: 'good' },
+            { id: 'r2', k: 'label', x: 72, y: 74, text: '搞破坏', enText: 'Spoiled', tone: 'bad' }
+          ]
+        },
+        {
+          zh: '成功三次队员赢。但内鬼若认出线人，就能翻盘。',
+          en: 'Three clean missions win, unless the moles then name the informant.',
+          items: [
+            { id: 'm1', k: 'man', x: 17, y: 34, text: '队员', enText: 'Crew' },
+            { id: 'm2', k: 'man', x: 39, y: 34, text: '内鬼', enText: 'Mole' },
+            { id: 'm3', k: 'man', x: 61, y: 34, text: '线人', enText: 'Informant' },
+            { id: 'm4', k: 'man', x: 83, y: 34, text: '内鬼', enText: 'Mole' },
+            { id: 'g1', k: 'label', x: 50, y: 74, text: '内鬼最后指一人：是线人吗？', enText: 'Who is it?', tone: 'warn' }
+          ]
+        }
+      ]
+    },
+
+    codewords: {
+      scene: 'people',
+      steps: [
+        {
+          zh: '桌上摆着一堆词，两队各有几个，谁先找齐谁赢。',
+          en: 'Each team owns some of the words on the table. Find yours first.',
+          items: [
+            { id: 'w1', k: 'label', x: 18, y: 30, text: '老虎', enText: 'Tiger' },
+            { id: 'w2', k: 'label', x: 50, y: 30, text: '月亮', enText: 'Moon' },
+            { id: 'w3', k: 'label', x: 82, y: 30, text: '企鹅', enText: 'Penguin' },
+            { id: 'w4', k: 'label', x: 18, y: 56, text: '蛋糕', enText: 'Cake' },
+            { id: 'w5', k: 'label', x: 50, y: 56, text: '鲨鱼', enText: 'Shark' },
+            { id: 'w6', k: 'label', x: 82, y: 56, text: '钥匙', enText: 'Key' }
+          ]
+        },
+        {
+          zh: '只有情报员看得到颜色：绿的是自己队，红的是陷阱。',
+          en: 'Only the contact sees the colours: green is ours, red is the trap.',
+          items: [
+            { id: 'w1', k: 'label', x: 18, y: 30, text: '老虎', enText: 'Tiger', tone: 'good' },
+            { id: 'w2', k: 'label', x: 50, y: 30, text: '月亮', enText: 'Moon' },
+            { id: 'w3', k: 'label', x: 82, y: 30, text: '企鹅', enText: 'Penguin', tone: 'good' },
+            { id: 'w4', k: 'label', x: 18, y: 56, text: '蛋糕', enText: 'Cake', tone: 'blue' },
+            { id: 'w5', k: 'label', x: 50, y: 56, text: '鲨鱼', enText: 'Shark', tone: 'good' },
+            { id: 'w6', k: 'label', x: 82, y: 56, text: '钥匙', enText: 'Key', tone: 'bad' }
+          ]
+        },
+        {
+          zh: '情报员说一个词和一个数字，把几个词连起来。',
+          en: 'The contact links several of them with one word and a number.',
+          items: [
+            { id: 'w1', k: 'label', x: 18, y: 30, text: '老虎', enText: 'Tiger', tone: 'good' },
+            { id: 'w2', k: 'label', x: 50, y: 30, text: '月亮', enText: 'Moon' },
+            { id: 'w3', k: 'label', x: 82, y: 30, text: '企鹅', enText: 'Penguin', tone: 'good' },
+            { id: 'w4', k: 'label', x: 18, y: 56, text: '蛋糕', enText: 'Cake', tone: 'blue' },
+            { id: 'w5', k: 'label', x: 50, y: 56, text: '鲨鱼', enText: 'Shark', tone: 'good' },
+            { id: 'w6', k: 'label', x: 82, y: 56, text: '钥匙', enText: 'Key', tone: 'bad' },
+            { id: 'clue', k: 'label', x: 50, y: 82, text: '暗号：动物 3', enText: 'Animal 3', tone: 'warn' }
+          ]
+        },
+        {
+          zh: '队友商量后翻牌。翻对了可以接着翻。',
+          en: 'The team talks and turns cards over. Right ones let you go on.',
+          items: [
+            { id: 'w1', k: 'label', x: 18, y: 30, text: '老虎', enText: 'Tiger', tone: 'good' },
+            { id: 'w2', k: 'label', x: 50, y: 30, text: '月亮', enText: 'Moon' },
+            { id: 'w3', k: 'label', x: 82, y: 30, text: '企鹅', enText: 'Penguin', tone: 'good' },
+            { id: 'w4', k: 'label', x: 18, y: 56, text: '蛋糕', enText: 'Cake' },
+            { id: 'w5', k: 'label', x: 50, y: 56, text: '鲨鱼', enText: 'Shark' },
+            { id: 'w6', k: 'label', x: 82, y: 56, text: '钥匙', enText: 'Key' },
+            { id: 'clue', k: 'label', x: 50, y: 82, text: '暗号：动物 3', enText: 'Animal 3', tone: 'warn' }
+          ]
+        },
+        {
+          zh: '翻错就换对面。翻到陷阱，整队马上输。',
+          en: 'A wrong card ends the turn. The trap loses the game at once.',
+          items: [
+            { id: 'w1', k: 'label', x: 18, y: 30, text: '老虎', enText: 'Tiger', tone: 'good' },
+            { id: 'w2', k: 'label', x: 50, y: 30, text: '月亮', enText: 'Moon' },
+            { id: 'w3', k: 'label', x: 82, y: 30, text: '企鹅', enText: 'Penguin', tone: 'good' },
+            { id: 'w4', k: 'label', x: 18, y: 56, text: '蛋糕', enText: 'Cake' },
+            { id: 'w5', k: 'label', x: 50, y: 56, text: '鲨鱼', enText: 'Shark' },
+            { id: 'w6', k: 'label', x: 82, y: 56, text: '钥匙', enText: 'Key', tone: 'bad' },
+            { id: 'end', k: 'label', x: 50, y: 82, text: '翻到陷阱：输了', enText: 'Trap: you lose', tone: 'bad' }
           ]
         }
       ]
@@ -624,6 +757,133 @@
             { id: 'r1', k: 'disc', x: 35, y: 66, color: 'red', king: true },
             { id: 'r2', k: 'disc', x: 75, y: 66, color: 'red' },
             { id: 'winLbl', k: 'label', x: 50, y: 34, text: '吃光获胜', enText: 'Capture all', tone: 'good' }
+          ]
+        }
+      ]
+    },
+
+    jungle: {
+      scene: 'grid',
+      board: 'cells',
+      boardStyle: 'meadow',
+      cols: 5,
+      rows: 4,
+      xMin: 15,
+      xMax: 85,
+      yMin: 10,
+      yMax: 90,
+      steps: [
+        {
+          zh: '八种动物，大的吃小的，一样大也能吃。8 最大，1 最小。',
+          en: 'Eight animals: big takes small, and equals take each other. 8 is top, 1 is lowest.',
+          items: [
+            { id: 'a0', k: 'xq', x: 22, y: 20, text: '象', enText: '8', color: 'red' },
+            { id: 'a1', k: 'xq', x: 36, y: 20, text: '狮', enText: '7', color: 'red' },
+            { id: 'a2', k: 'xq', x: 64, y: 20, text: '虎', enText: '6', color: 'red' },
+            { id: 'a3', k: 'xq', x: 78, y: 20, text: '豹', enText: '5', color: 'red' },
+            { id: 'a4', k: 'xq', x: 22, y: 80, text: '狼', enText: '4', color: 'red' },
+            { id: 'a5', k: 'xq', x: 36, y: 80, text: '狗', enText: '3', color: 'red' },
+            { id: 'a6', k: 'xq', x: 64, y: 80, text: '猫', enText: '2', color: 'red' },
+            { id: 'a7', k: 'xq', x: 78, y: 80, text: '鼠', enText: '1', color: 'red' },
+            { id: 'ord', k: 'label', x: 64, y: 50, text: '大吃小', enText: 'Big eats small', tone: 'good' }
+          ]
+        },
+        {
+          zh: '只有老鼠能反过来吃大象，大象吃不了老鼠。',
+          en: 'One exception: the rat takes the elephant, never the other way round.',
+          items: [
+            { id: 'a7', k: 'xq', x: 36, y: 60, text: '鼠', enText: '1', color: 'red' },
+            { id: 'b8', k: 'xq', x: 36, y: 40, text: '象', enText: '8', color: 'black' },
+            { id: 'up', k: 'label', x: 71, y: 40, text: '鼠吃象', enText: 'Rat takes 8', tone: 'good' }
+          ]
+        },
+        {
+          zh: '河里只有老鼠能走；狮子、老虎能直直跳过河。',
+          en: 'Only the rat swims; the lion and the tiger leap straight across the river.',
+          items: [
+            { id: 'a7', k: 'xq', x: 50, y: 60, text: '鼠', enText: '1', color: 'red' },
+            { id: 'a1', k: 'xq', x: 64, y: 40, text: '狮', enText: '7', color: 'red' },
+            { id: 'leap', k: 'line', x: 50, y: 30, x1: 36, y1: 40, x2: 58, y2: 40, dashed: true },
+            { id: 'lp', k: 'label', x: 22, y: 40, text: '跳河', enText: 'Leap', tone: 'good' }
+          ]
+        },
+        {
+          zh: '踩进对方的陷阱就没了力气，谁都能吃它。',
+          en: 'Step into an enemy trap and anything may take you, however small.',
+          items: [
+            { id: 'a1', k: 'xq', x: 64, y: 20, text: '狮', enText: '7', color: 'red' },
+            { id: 'b2', k: 'xq', x: 78, y: 20, text: '猫', enText: '2', color: 'black' },
+            { id: 'trap', k: 'label', x: 64, y: 40, text: '陷阱', enText: 'Trap', tone: 'warn' }
+          ]
+        },
+        {
+          zh: '走进对方的兽穴就赢；自己的兽穴不能进。',
+          en: 'Walk into the enemy den to win. You may not enter your own den.',
+          items: [
+            { id: 'a1', k: 'xq', x: 36, y: 20, text: '狮', enText: '7', color: 'red' },
+            { id: 'den', k: 'label', x: 72, y: 20, text: '兽穴：赢了', enText: 'Den: you win', tone: 'good' }
+          ]
+        }
+      ]
+    },
+
+    wallrace: {
+      scene: 'grid',
+      board: 'cells',
+      boardStyle: 'plain',
+      cols: 5,
+      rows: 4,
+      xMin: 20,
+      xMax: 80,
+      yMin: 10,
+      yMax: 90,
+      steps: [
+        {
+          zh: '双方从两边出发，先走到对面那一行就赢。',
+          en: 'Start on opposite sides; the first to reach the far row wins.',
+          items: [
+            { id: 'me', k: 'disc', x: 50, y: 80, color: 'red' },
+            { id: 'op', k: 'disc', x: 50, y: 20, color: 'black' },
+            { id: 'goal', k: 'label', x: 90, y: 20, text: '终点', enText: 'Goal', tone: 'good' }
+          ]
+        },
+        {
+          zh: '每回合二选一：走一格，或者放一堵墙。',
+          en: 'Each turn: take one step, or build one wall.',
+          items: [
+            { id: 'me', k: 'disc', x: 50, y: 60, color: 'red' },
+            { id: 'op', k: 'disc', x: 50, y: 20, color: 'black' },
+            { id: 'goal', k: 'label', x: 90, y: 20, text: '终点', enText: 'Goal', tone: 'good' }
+          ]
+        },
+        {
+          zh: '一堵墙挡两格，对手只好绕远路。',
+          en: 'A wall blocks two cells and sends a rival the long way round.',
+          items: [
+            { id: 'me', k: 'disc', x: 50, y: 60, color: 'red' },
+            { id: 'op', k: 'disc', x: 50, y: 20, color: 'black' },
+            { id: 'w1', k: 'line', x: 56, y: 50, x1: 44, y1: 50, x2: 68, y2: 50, color: '#1c1b19' },
+            { id: 'goal', k: 'label', x: 90, y: 20, text: '终点', enText: 'Goal', tone: 'good' }
+          ]
+        },
+        {
+          zh: '墙的数量有限，而且不能把人完全围死。',
+          en: 'Walls are limited, and nobody may be shut in completely.',
+          items: [
+            { id: 'me', k: 'disc', x: 38, y: 60, color: 'red' },
+            { id: 'op', k: 'disc', x: 38, y: 20, color: 'black' },
+            { id: 'w1', k: 'line', x: 56, y: 50, x1: 44, y1: 50, x2: 68, y2: 50, color: '#1c1b19' },
+            { id: 'n', k: 'label', x: 50, y: 80, text: '留条路', enText: 'No trap' }
+          ]
+        },
+        {
+          zh: '面对面挡住了？直接从他头上跳过去。',
+          en: 'Face to face? Jump straight over the other pawn.',
+          items: [
+            { id: 'me', k: 'disc', x: 38, y: 20, color: 'red' },
+            { id: 'op', k: 'disc', x: 38, y: 40, color: 'black' },
+            { id: 'w1', k: 'line', x: 56, y: 50, x1: 44, y1: 50, x2: 68, y2: 50, color: '#1c1b19' },
+            { id: 'jump', k: 'label', x: 85, y: 40, text: '跳过去', enText: 'Jump', tone: 'good' }
           ]
         }
       ]

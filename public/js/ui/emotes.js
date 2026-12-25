@@ -485,7 +485,7 @@
       if (document.body && document.body.classList.contains('gn-fs')) return null;
       var bar = document.getElementById('playerBar');
       // Card-table games hide the bar and seat the players on the felt instead.
-      var chip = document.querySelector('.ct-seat[data-seat="' + seat + '"]') ||
+      var chip = document.querySelector('.ct-seat[data-seat="' + seat + '"], [data-emote-seat="' + seat + '"]') ||
         (bar && bar.offsetParent !== null ? bar.querySelector('.player-tag.p' + seat) : null);
       if (!chip) return null;
       var r = chip.getBoundingClientRect();

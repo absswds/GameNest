@@ -58,7 +58,7 @@ const fs = require('fs');
 const net = require('net');
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
-const { toBotState } = require('../mcp/bot-state'); // per-seat view -> the state its bot reads
+const { toBotState } = require('../bots/lib/bot-state'); // per-seat view -> the state its bot reads
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -77,6 +77,8 @@ const CONFIG = {
   chess: { sizes: [2] },
   chinesechess: { sizes: [2] },
   connect4: { sizes: [2] },
+  jungle: { sizes: [2] },
+  wallrace: { sizes: [2, 4, 3] },
   davinci: { sizes: [3, 2, 4] },
   // doudizhu is a multi-round match; options.totalRounds=1 ends with state.winner. The default (3 rounds) keeps
   // extending through continue_vote forever, so the run counts as done once 4 rounds are in roundHistory.
@@ -109,6 +111,8 @@ const CONFIG = {
   tictactoe: { sizes: [2] },
   truthdare: { sizes: [3, 2], humans: 'all', noEnd: true },
   twentyfour: { sizes: [2, 1] },
+  codewords: { sizes: [4, 7, 10] },
+  mole: { sizes: [7, 5, 10] },
   undercover: { sizes: [6, 4] },
   uno: { sizes: [4, 2] },
   werewolf: { sizes: [8, 6] },
@@ -134,7 +138,12 @@ const OPT = {
   leave: argv.includes('--leave'),
   players: Number(flag('players', 0)), // seat count for every run, clamped to what the game allows
   difficulty: flag('difficulty', null), // easy|normal|hard: sets room option `difficulty` for every game
+  set: flag('set', ''), // key=value[,key=value]: extra room options for every run, e.g. --set=tttThree=true
 };
+const SET = Object.fromEntries(OPT.set.split(',').filter(Boolean).map((kv) => {
+  const [k, v = 'true'] = kv.split('=');
+  return [k, v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v) ? Number(v) : v];
+}));
 if (OPT.difficulty !== null && !['easy', 'normal', 'hard', 'nightmare'].includes(OPT.difficulty)) {
   console.error('--difficulty must be easy, normal or hard');
   process.exit(2);
@@ -147,7 +156,7 @@ const gameMods = {}, botMods = {};
 function loadMods() {
   for (const f of fs.readdirSync(path.join(ROOT, 'games'))) {
     if (!f.endsWith('.js')) continue;
-    try { const m = require(path.join(ROOT, 'games', f)); gameMods[f.replace(/\.js$/, '')] = m; } catch (e) { /* reported at run time */ }
+    try { const m = require(path.join(ROOT, 'games', f)); if (m.createState) gameMods[f.replace(/\.js$/, '')] = m; } catch (e) { /* reported at run time */ } // files without createState are word and question lists
   }
   for (const f of fs.readdirSync(path.join(ROOT, 'bots'))) {
     if (!f.endsWith('.js')) continue;
@@ -342,7 +351,7 @@ async function runOnce(game, runIdx, seed) {
   const cfg = CONFIG[game] || { sizes: [2] };
   const gm = gameMods[game], bm = botMods[game];
   const n = OPT.players ? Math.min(gm.maxPlayers, Math.max(gm.minPlayers || 2, OPT.players)) : cfg.sizes[runIdx % cfg.sizes.length];
-  const roomOptions = Object.assign({}, (cfg.options && cfg.options[runIdx % cfg.options.length]) || {}, OPT.difficulty ? { difficulty: OPT.difficulty } : {});
+  const roomOptions = Object.assign({}, (cfg.options && cfg.options[runIdx % cfg.options.length]) || {}, OPT.difficulty ? { difficulty: OPT.difficulty } : {}, SET);
   const hasBot = !!bm;
   const humans = hasBot && cfg.humans !== 'all' ? (OPT.leave ? 2 : 1) : n;
   const rng = mulberry32(seed ^ 0x9e3779b9);

@@ -57,8 +57,9 @@ exports.createBot = function(playerIndex) {
     getMove: function(state) {
       if (state.phase !== 'playing') return {};
       const diff = getDifficulty(state);
-      if (state.numbers !== seenState || state.currentRound !== seenRound) {
-        seenState = state.numbers; seenRound = state.currentRound; polls = 0; answerAt = pickPoll(diff);
+      const numbers = state.numbers.join(); // by value: a seat's view is a fresh copy every time
+      if (numbers !== seenState || state.currentRound !== seenRound) {
+        seenState = numbers; seenRound = state.currentRound; polls = 0; answerAt = pickPoll(diff);
       }
       if (++polls < answerAt) return {};
       polls = 0; answerAt = pickPoll(diff); // answered: a repeat call starts a fresh think cycle

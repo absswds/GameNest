@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 $items = @(
     "server.js",
     "startup-port.js",
+    "lan-peers.js",
     "package.json",
     "package-lock.json",
     "lang",
@@ -147,6 +148,21 @@ if (Test-Path $nodeModules) {
         Get-ChildItem -Path $nodeModules -Recurse -Filter $pattern -ErrorAction SilentlyContinue | ForEach-Object {
             Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
         }
+    }
+}
+
+# Leave out the characters that neither the game nor common names use (scripts/split-font.py puts them last,
+# 5.5 MB): the phone's own font shows those.
+$fontDir = Join-Path $dest "public/assets/fonts/lxgw-wenkai"
+$fontCss = Join-Path $fontDir "font.css"
+if (Test-Path $fontCss) {
+    $cssText = [System.IO.File]::ReadAllText($fontCss)
+    $cut = $cssText.IndexOf("/* RARE")
+    if ($cut -gt 0) {
+        $rareFiles = [regex]::Matches($cssText.Substring($cut), "wk-\d+\.woff2")
+        foreach ($m in $rareFiles) { Remove-Item -Force (Join-Path $fontDir $m.Value) }
+        [System.IO.File]::WriteAllText($fontCss, $cssText.Substring(0, $cut))
+        Write-Host "Left out $($rareFiles.Count) font files with rare characters."
     }
 }
 

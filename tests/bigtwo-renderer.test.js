@@ -70,3 +70,14 @@ test('renderer canBeat matches the server on random plays', () => {
   }
   assert.ok(compared > 3000);
 });
+
+test('the opening play is only offered with the 3 of diamonds, like the server demands', () => {
+  const s = bt.createState();
+  bt.initGame(s, 4);
+  const p = s.currentPlayer;
+  for (const c of s.hands[p]) {
+    const refused = bt.handleMove({ cards: [c.id] }, JSON.parse(JSON.stringify(s)), p) === 'bt_first_must_have_d3';
+    assert.equal(client.needsD3(s, [c]), refused, c.id);
+  }
+  assert.equal(client.needsD3(Object.assign({}, s, { _opened: true }), [s.hands[p][5]]), false);
+});

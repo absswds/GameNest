@@ -3,10 +3,10 @@
 const pool = require('../games/pool');
 const { pickFor } = require('./lib/difficulty');
 
-// Provisional — run `node scripts/bot-tier-eval.js pool --calibrate --dup` to tune.
+// bot-tier-eval --dup (2026-12-22): hard vs normal 72%, normal vs easy 85%, hard vs easy 93% (n=100)
 const PICK = {
-  temp: { easy: 140, normal: 35 },
-  maxLoss: { easy: 500, normal: 120 },
+  temp: { easy: 90, normal: 50 },
+  maxLoss: { easy: 360, normal: 200 },
 };
 
 const { W, H, BALL_R, HEAD_STRING_X, FOOT_SPOT_X, FOOT_SPOT_Y, MIN_POWER, MAX_POWER, POCKETS } = pool.TABLE;

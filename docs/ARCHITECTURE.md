@@ -26,10 +26,12 @@ HTTP 和 WebSocket 共用 `3000` 端口。 / HTTP and WebSocket share port `3000
 | `bots/` | 各游戏的电脑出招 / AI move generation for supported games |
 | `public/index.html` | 大厅与选游戏 / Lobby and game selection |
 | `public/game.html` | 房间外壳与渲染器宿主 / Room shell and renderer host |
-| `public/js/room-client.js` | WebSocket 客户端、等待室、游戏选项、渲染调度<br>WebSocket client, waiting room, game options, renderer scheduling |
+| `public/js/room-client.js` | WebSocket 客户端、等待室、渲染调度<br>WebSocket client, waiting room, renderer scheduling |
+| `public/js/room/` | 房间设置、棋盘信息栏、全屏<br>Room settings, board side panel, fullscreen |
+| `public/js/ui/result.js` | 结算画面，内容来自渲染器的 `result(state, r)`<br>Result screen, filled by the renderer's `result(state, r)` |
 | `public/js/renderers/` | 各游戏的 DOM 或 Canvas 渲染 / Game-specific DOM or Canvas rendering |
 | `public/js/game-catalog.js` | 内置游戏元数据（大厅的唯一数据源）/ Built-in game metadata (single source of truth for lobby) |
-| `public/js/lang/` | 浏览器语言包 / Browser language packs |
+| `public/js/lang/` | 浏览器语言包，`langs.js` 是语言表 / Browser language packs; `langs.js` is the table of languages |
 | `lang/` | 服务端文字包 / Server-side text packs |
 | `tests/` | 规则、电脑、目录和客户端假设的回归测试 / Regression tests for rules, bots, catalog, and client assumptions |
 | `android/` | 基于 nodejs-mobile 的 Android WebView 外壳 / Android WebView wrapper using nodejs-mobile |
@@ -76,13 +78,13 @@ Most card and role games use it (Texas Hold'em, Dou Dizhu, UNO, Mahjong, Werewol
 
 ## 对局与结果 / Matches and Results
 
-双人棋类游戏（`server.js` 里的 `MATCH_GAMES`）通过 `games/lib/match.js` 支持一局 / 三局两胜 / 五局三胜。每局之间交换座位，让先手轮流。
+双人棋类游戏（模块里写了 `exports.match = true` 的）通过 `games/lib/match.js` 支持一局 / 三局两胜 / 五局三胜。每局之间交换座位，让先手轮流。
 
-Two-player board games (`MATCH_GAMES` in `server.js`) support best-of-1/3/5 through `games/lib/match.js`. Between games the seats swap so the first move alternates.
+Two-player board games (modules with `exports.match = true`) support best-of-1/3/5 through `games/lib/match.js`. Between games the seats swap so the first move alternates.
 
-`state.winner` 是座位号，团队结果则用负数标记（例如斗地主的地主对农民、狼人杀的狼人对好人）。`public/js/room-client.js` 里的 `showResult` 把它们转成结算界面。
+`state.winner` 是座位号，团队结果则用负数标记（例如斗地主的地主对农民、狼人杀的狼人对好人）。各渲染器的 `result(state, r)` 把它们转成结算界面。
 
-`state.winner` is a seat index, or a negative sentinel for team results (e.g. landlord vs farmers in Dou Dizhu, wolves vs village in Werewolf). `showResult` in `public/js/room-client.js` turns these into the result screen.
+`state.winner` is a seat index, or a negative sentinel for team results (e.g. landlord vs farmers in Dou Dizhu, wolves vs village in Werewolf). Each renderer's `result(state, r)` turns these into the result screen.
 
 ## 电脑玩家 / Bots
 

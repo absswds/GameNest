@@ -262,6 +262,7 @@ function createBrowser(renderer, skewMs) {
   win.window = win;
   for (const rel of ['ui/clock.js', `renderers/${renderer}.js`]) {
     const file = path.join(ROOT, 'public', 'js', rel);
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), win, { filename: rel });
   }
   env.box = doc.createElement('div');
@@ -719,4 +720,22 @@ describe('Mystery Soup', () => {
     env.box.querySelectorAll('.ts-picker-pill')[1].dispatch('click');
     assert.deepEqual(env.moves.pop(), { type: 'found', k: last, p: 2 });
   });
+});
+
+describe('Quiz race and turtle soup countdowns', () => {
+  for (const [id, cls] of [['quizrace', '.qr-timer-text'], ['turtlesoup', '.ts-timer-pill']]) {
+    it(`${id}: shows the real time left on a phone whose clock is a minute off`, () => {
+      const mod = require('../games/' + id);
+      const texts = [-60000, 0, 60000].map((skew) => {
+        const s = mod.createState();
+        s._options = {};
+        mod.initGame(s, 3);
+        const env = createBrowser(id, skew);
+        env.renderer.render(mod.playerView(s, 0), env.box, 0);
+        return env.box.querySelector(cls).textContent;
+      });
+      assert.match(texts[1], /[1-9]/);
+      assert.deepEqual(texts, [texts[1], texts[1], texts[1]]);
+    });
+  }
 });

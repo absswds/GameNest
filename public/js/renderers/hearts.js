@@ -272,13 +272,6 @@
         };
       }
     });
-    table.handEl.querySelectorAll('.pc-card').forEach(function(el) {
-      if (el._htBound) return;
-      el._htBound = true;
-      el.addEventListener('click', function() {
-        window._htClickCard(el.getAttribute('data-id'));
-      });
-    });
   }
 
   function renderActions(s, myIdx, winner) {
@@ -355,6 +348,13 @@
     lastHandLen = 0;
     window.injectStylesOnce('ht-styles', STYLES);
     table = window.CardTable.mount(containerEl, { theme: 'wine', id: 'htWrap' });
+    if (table && table.handEl && table.handEl.addEventListener) {
+      table.handEl.addEventListener('click', function(e) {
+        var cardEl = e.target && e.target.closest ? e.target.closest('.pc-card') : null;
+        if (!cardEl || !table.handEl.contains(cardEl)) return;
+        window._htClickCard(cardEl.getAttribute('data-id'));
+      });
+    }
   }
 
   function render(state, containerEl, playerIndex, winner) {
@@ -386,7 +386,23 @@
     renderActions(s, myIdx, winner);
   }
 
+  // 红心大战结算：名次 | 玩家 | 本局 | 总分，分低者排前
+  function resultTable(state, r) {
+    var tot = state.scores, rnd = Array.isArray(state.roundScores) ? state.roundScores : [];
+    var order = tot.map(function(_, i) { return i; }).sort(function(a, b) { return tot[a] - tot[b] || a - b; });
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('pdk_tbl_rank') + '</th><th class="pdk-name">' + r.t('pdk_tbl_player') + '</th><th class="pdk-num">' + r.t('hl_tbl_round') + '</th><th class="pdk-num">' + r.t('pdk_tbl_total') + '</th></tr></thead><tbody>';
+    order.forEach(function(i, rank) {
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (rank === 0 ? '🏆' : rank + 1) + '</td>' + r.nameCell(i, rank === 0) + '<td class="pdk-num">' + (rnd[i] != null ? '+' + rnd[i] : '—') + '</td><td class="pdk-num pdk-total">' + (tot[i] || 0) + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  function result(state, r) {
+    if (Array.isArray(state.scores)) return { html: resultTable(state, r) };
+  }
+
   window.gameRenderers.set('hearts', {
+    result: result,
     init: init,
     render: render
   });

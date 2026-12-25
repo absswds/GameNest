@@ -1,0 +1,127 @@
+name: Android emulator test
+
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: Android API level
+        default: '35'
+
+concurrency:
+  group: android-emulator-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 17
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # 16 KB page-aligned build of nodejs-mobile v18.20.4 (Android 15+), built by our fork's CI:
+      # https://github.com/absswds/nodejs-mobile/releases/tag/v18.20.4-16kb
+      - name: Download nodejs-mobile libnode.so
+        run: |
+          curl -fsSL -o nodejs-mobile.zip "https://github.com/absswds/nodejs-mobile/releases/download/v18.20.4-16kb/nodejs-mobile-v18.20.4-16kb-android.zip"
+          unzip -q nodejs-mobile.zip -d nodejs-mobile-tmp
+          mkdir -p android/app/libs/jniLibs/arm64-v8a
+          mkdir -p android/app/libs/jniLibs/armeabi-v7a
+          mkdir -p android/app/libs/jniLibs/x86_64
+          cp nodejs-mobile-tmp/bin/arm64-v8a/libnode.so android/app/libs/jniLibs/arm64-v8a/
+          cp nodejs-mobile-tmp/bin/armeabi-v7a/libnode.so android/app/libs/jniLibs/armeabi-v7a/
+          cp nodejs-mobile-tmp/bin/x86_64/libnode.so android/app/libs/jniLibs/x86_64/
+          rm -rf nodejs-mobile.zip nodejs-mobile-tmp
+
+      - name: Copy project to Android assets
+        run: |
+          if command -v pwsh &> /dev/null; then
+            pwsh android/copy-nodejs-project.ps1
+          else
+            # Fallback: manual copy (main.js lives in android/)
+            rm -rf android/app/src/main/assets/nodejs-project
+            mkdir -p android/app/src/main/assets/nodejs-project
+            cp -r server.js startup-port.js lan-peers.js package.json package-lock.json android/app/src/main/assets/nodejs-project/
+            cp -r android/main.js android/app/src/main/assets/nodejs-project/
+            cp -r lang games bots public android/app/src/main/assets/nodejs-project/
+            cp -r node_modules android/app/src/main/assets/nodejs-project/
+          fi
+
+      # Same signature on every build, or phones refuse to update the app in place.
+      # The secrets come from android/make-signing-key.sh; without them Gradle uses a throw-away debug key.
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GN_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/gamenest.p12"
+            echo "GN_KEYSTORE_FILE=$RUNNER_TEMP/gamenest.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key: this APK cannot update an installed one"
+          fi
+
+      - name: Build debug APK for the emulator
+        env:
+          GN_KEYSTORE_PASSWORD: ${{ secrets.GN_KEYSTORE_PASSWORD }}
+        run: cd android && ./gradlew assembleDebug -Pemulator
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          disk-size: 4096M # the runner has ~7 GB left, the default needs more
+          script: node scripts/android-smoke.js android/app/build/outputs/apk/debug/app-x86_64-debug.apk smoke
+
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke
+          path: smoke

@@ -1,7 +1,11 @@
 // Charades (你比我猜) — 2-12 player offline party word-acting game.
 // Phases: ready -> play -> review -> next lead's ready ... -> over.
 
+const shuffle = require('./lib/shuffle');
+const crownTop = require('./lib/top-seats');
+const shuffledCopy = (list) => shuffle(list.slice());
 const { getWords } = require('./lib/charades-words');
+const { wordLang } = require('./lib/word-langs');
 
 const TURN_TIMES = [60, 90, 120];
 const ROUND_OPTIONS = [1, 2, 3];
@@ -25,17 +29,6 @@ exports.READY_TIMEOUT_MS = READY_TIMEOUT_MS;
 exports.REVIEW_TIMEOUT_MS = REVIEW_TIMEOUT_MS;
 exports.PREP_BUFFER_MS = PREP_BUFFER_MS;
 
-function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = a[i];
-    a[i] = a[j];
-    a[j] = tmp;
-  }
-  return a;
-}
-
 function nextDeadline(state, targetMs) {
   let dl = targetMs;
   if (dl <= 0) dl = 1;
@@ -56,8 +49,8 @@ function drawWord(state) {
   if (!Array.isArray(state._deck) || state._deckPos >= state._deck.length) {
     const pool = Array.isArray(state._fullPool) && state._fullPool.length
       ? state._fullPool
-      : getWords(state.pack, state.lang);
-    const reshuffled = shuffle(pool);
+      : getWords(state.pack, wordLang(state));
+    const reshuffled = shuffledCopy(pool);
     if (reshuffled.length > 1 && reshuffled[0] === state._lastWord) {
       const tmp = reshuffled[0];
       reshuffled[0] = reshuffled[1];
@@ -92,22 +85,7 @@ function finishGame(state) {
   state.phase = 'over';
   state._currentWord = null;
   state.deadline = 0;
-  const scores = Array.isArray(state.scores) ? state.scores : [];
-  if (!scores.length) {
-    state.winner = 0;
-    state.winners = [0];
-    return;
-  }
-  let maxScore = -Infinity;
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] > maxScore) maxScore = scores[i];
-  }
-  const tied = [];
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] === maxScore) tied.push(i);
-  }
-  state.winner = tied[0];
-  state.winners = tied;
+  crownTop(state, state.scores);
 }
 
 function advanceTurnOrFinish(state) {
@@ -170,7 +148,7 @@ exports.initGame = (state, playerCount) => {
   const talkMode = TALK_OPTIONS.includes(opts.charadesTalk) ? opts.charadesTalk : 'talk';
   const lang = state._lang === 'en' ? 'en' : 'zh';
 
-  const pool = getWords(pack, lang);
+  const pool = getWords(pack, wordLang(state));
 
   state.playerCount = n;
   state.turnTime = turnTime;
@@ -180,7 +158,7 @@ exports.initGame = (state, playerCount) => {
   state.talkMode = talkMode;
   state.lang = lang;
   state._fullPool = pool;
-  state._deck = shuffle(pool);
+  state._deck = shuffledCopy(pool);
   state._deckPos = 0;
   state._lastWord = null;
   state._currentWord = null;

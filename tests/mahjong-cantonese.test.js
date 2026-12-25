@@ -384,14 +384,14 @@ test('playerView: claim info exposed for renderer', () => {
 
 // P0 discards 5p (tong). P2 holds 123m 456m 789m 123s 5p (13), so +5p = 55p pair.
 // The win is a bare 平胡 (all sequences + pair) = 1 fan, below minFan 2.
-function belowMinFanState(minFan) {
+function belowMinFanState(minFan, waiting) {
   const s = game.createState();
   s._options = { mj_minFan: minFan };
   game.initGame(s, 4);
   s._playerCount = 4;
   s.hands[0] = hand('E S W N C F B 1m 9m 1s 9s 1p 9p 5p'); // P0 discards a 5p
   s.hands[1] = hand('1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 2s 3s 4s'); // no tong → no claim
-  s.hands[2] = hand('1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 2s 3s 5p'); // waits on 5p (55p pair)
+  s.hands[2] = hand(waiting || '1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 2s 3s 5p'); // waits on 5p (55p pair)
   s.hands[3] = hand('1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 2s 3s 4s'); // no tong → no claim
   for (const h of s.hands) core.sortTiles(h);
   s.phase = 'play';
@@ -402,24 +402,32 @@ function belowMinFanState(minFan) {
   s.claim = null;
   const discardTile = find(s.hands[0], 'tong', 5);
   game.handleMove({ type: 'discard', tileId: discardTile.id }, s, 0);
-  assert.equal(s.phase, 'claim');
-  assert.deepEqual(s.claim.order, [2], 'only P2 can win');
   return s;
 }
 
-test('claim: below-min-fan win is demoted to pass and the round continues (no crash)', () => {
+test('claim: a win below the minimum fan is never offered, and the round goes on', () => {
   const s = belowMinFanState(2);
-  const res = game.handleMove({ type: 'win' }, s, 2);
-  assert.equal(res, null);
-  // must NOT be left in a corrupt claim/claim=null/winner-unset state
-  assert.equal(s.winner, null, 'below-min win registers no winner');
-  assert.equal(s.claim, null, 'claim resolved, not left dangling');
-  assert.equal(s.phase, 'play', 'round continues to the next player');
+  assert.equal(s.claim, null, 'nobody is asked');
+  assert.equal(s.winner, null);
+  assert.equal(s.phase, 'play');
   assert.equal(s.currentPlayer, 1, 'next player after the discarder draws');
+});
+
+test('claim: a seat asked for another claim is refused a win below the minimum fan and may still pung', () => {
+  const s = belowMinFanState(2, '1m 2m 3m 4m 5m 6m 7m 8m 9m 5p 5p 6p 7p'); // 5p wins (5p 5p + 5p 6p 7p) or pungs
+  assert.deepEqual(s.claim.order, [2]);
+  assert.equal(game.playerView(s, 2).canWin, false);
+  assert.equal(game.handleMove({ type: 'win' }, s, 2), 'mj_not_enough_fan');
+  assert.equal(s.phase, 'claim', 'still waiting for this seat');
+  assert.equal(game.handleMove({ type: 'pung' }, s, 2), null);
+  assert.equal(s.melds[2][0].type, 'pung');
 });
 
 test('claim: win at the minimum fan is allowed (平胡 = 1 fan, minFan 1)', () => {
   const s = belowMinFanState(1);
+  assert.deepEqual(s.claim.order, [2], 'only P2 can win');
+  assert.equal(game.playerView(s, 2).canWin, true);
+  assert.equal(game.playerView(s, 1).canWin, false);
   const res = game.handleMove({ type: 'win' }, s, 2);
   assert.equal(res, null);
   assert.equal(s.winner, 2, '平胡 allowed when fan == minFan');

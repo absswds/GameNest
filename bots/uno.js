@@ -8,14 +8,43 @@ exports.nightmare = true;
 
 const COLORS = ['red', 'blue', 'green', 'yellow'];
 
+function isMercyOn(state) {
+  const v = state && state._options && state._options.unoMercy;
+  return v === true || v === 'true';
+}
+
 function isStackOn(state) {
+  if (isMercyOn(state)) return true;
   const v = state && state._options && state._options.unoStack;
   return v !== false && v !== 'false';
 }
 
 function isSevenZeroOn(state) {
+  if (isMercyOn(state)) return true;
   const v = state && state._options && state._options.unoSevenZero;
   return v === true || v === 'true';
+}
+
+function isEliminated(state, idx) {
+  return !!(state && state.eliminated && state.eliminated[idx]);
+}
+
+function drawValue(card) {
+  if (!card) return 0;
+  if (card.value === '+2') return 2;
+  if (card.value === '+4') return 4;
+  if (card.value === '+6') return 6;
+  if (card.value === '+10') return 10;
+  return 0;
+}
+
+function canStackCard(card, state) {
+  if (!card || !isStackOn(state)) return false;
+  if (isMercyOn(state)) {
+    const dv = drawValue(card);
+    return dv > 0 && dv >= (state.drawStackMin || 0);
+  }
+  return card.value === '+2' || card.value === '+4';
 }
 
 function bestSwapTarget(state, selfIndex) {
@@ -23,21 +52,22 @@ function bestSwapTarget(state, selfIndex) {
   let bestIdx = -1;
   let bestCount = Infinity;
   for (let i = 0; i < hands.length; i++) {
-    if (i === selfIndex) continue;
+    if (i === selfIndex || isEliminated(state, i)) continue;
     const len = hands[i] ? hands[i].length : 0;
     if (len < bestCount) {
       bestCount = len;
       bestIdx = i;
     }
   }
-  return bestIdx === -1 ? 0 : bestIdx;
+  return bestIdx === -1 ? selfIndex : bestIdx;
 }
 
 function buildCardMove(card, state, playerIndex, chosenColor) {
   const move = { cardId: card.id };
-  if (chosenColor) move.chosenColor = chosenColor;
+  if (chosenColor && card.value !== 'roulette') move.chosenColor = chosenColor;
   if (isSevenZeroOn(state) && card.value === '7' && (state.hands || []).length > 1) {
-    move.swapWith = bestSwapTarget(state, playerIndex);
+    const target = bestSwapTarget(state, playerIndex);
+    if (target !== playerIndex) move.swapWith = target;
   }
   return move;
 }
@@ -95,6 +125,16 @@ function heuristicMove(state, playerIndex, mem) {
     ], PICK);
   }
 
+  // Answer a colour roulette by picking the colour most common in own hand (fewest draws).
+  if (state.pendingRoulette) {
+    const own = (state.hands && state.hands[playerIndex]) || [];
+    const counts = countColors(own);
+    const [col] = bestColor(counts, null);
+    return { rouletteColor: col };
+  }
+
+  if (isEliminated(state, playerIndex)) return {};
+
   const hand = state.hands[playerIndex];
   if (!hand || hand.length === 0) return {};
 
@@ -106,26 +146,30 @@ function heuristicMove(state, playerIndex, mem) {
   const nextHand = (state.hands && state.hands[nextIndex]) || [];
   const nextHandSize = nextHand.length;
   const nextLacks = mem.lacks[nextIndex];
+  const mercy = isMercyOn(state);
 
   if (state.drawStack > 0) {
     if (!isStackOn(state)) return {};
-    const stackable = hand.filter((card) => card.value === '+2' || card.value === '+4');
+    const stackable = hand.filter((card) => canStackCard(card, state));
     if (stackable.length === 0) return {};
-    const cands = [{ move: {}, score: -120 }];
+    const cands = [{ move: {}, score: mercy ? -200 - state.drawStack * 10 : -120 }];
+    const hasLowerColored = stackable.some((c) => c.color !== 'wild');
     for (const card of stackable) {
       const remaining = countColors(hand, card);
+      const dv = drawValue(card);
+      // In mercy mode save higher-value draw cards (+6/+10) unless next player is almost out.
+      const saveBig = mercy && nextHandSize > 2 ? (dv * 6) : 0;
       if (card.color === 'wild') {
         const [color, cVal] = bestColor(remaining, nextLacks);
-        // keep the +4 while a +2 can answer the penalty
-        const spare = stackable.some((c) => c.color !== 'wild') ? 70 : 0;
+        const spare = hasLowerColored ? 70 : 0;
         cands.push({
           move: { cardId: card.id, chosenColor: color },
-          score: 20 + cVal * 18 - spare,
+          score: 20 + cVal * 18 - spare - saveBig,
         });
       } else {
         cands.push({
           move: { cardId: card.id },
-          score: 40 + (remaining[card.color] || 0) * 18,
+          score: 40 + (remaining[card.color] || 0) * 18 - saveBig,
         });
       }
     }
@@ -135,20 +179,35 @@ function heuristicMove(state, playerIndex, mem) {
 
   const playable = hand.filter((card) => canPlay(card, state));
   if (playable.length === 0) return {};
-  if (playable.length === 1 && playable[0].color !== 'wild') {
+  if (playable.length === 1 && (playable[0].color !== 'wild' || playable[0].value === 'roulette')) {
     return buildCardMove(playable[0], state, playerIndex);
   }
 
   const top = state.discard && state.discard[0];
   const seenColors = countSeen(state, hand);
   const cands = [];
+  const inDanger = mercy && hand.length >= 18;
 
   for (const card of playable) {
     let score = scoreCard(card, hand, top, nextHandSize, state);
+    if (mercy) {
+      if (card.value === 'discardall') {
+        const sameCount = countColors(hand, card)[card.color] || 0;
+        score += 35 + sameCount * 45 + (inDanger ? 80 : 0);
+      } else if (card.value === 'skipall') {
+        score += 42 + (inDanger ? 25 : 0);
+      } else if (card.value === 'roulette') {
+        score += nextHandSize <= 2 ? 95 : 15;
+      } else if (card.value === '+6' || card.value === '+10') {
+        score += nextHandSize <= 2 ? 110 : -15;
+      } else if (card.value === '+4' && card.color !== 'wild') {
+        score += nextHandSize <= 2 ? 85 : 30;
+      }
+    }
     if (nextHandSize <= 2) {
       // High urgency to stop next player
-      if (card.value === 'skip' || card.value === 'reverse') score += 50;
-      if (card.value === '+2' || card.color === 'wild') score += 80;
+      if (card.value === 'skip' || card.value === 'reverse' || card.value === 'skipall') score += 50;
+      if (drawValue(card) > 0 || card.color === 'wild') score += 80;
     }
     // colour the next player already failed to match: they will probably have to draw
     if (card.color !== 'wild' && nextLacks && nextLacks.has(card.color)) score += 22;
@@ -156,7 +215,13 @@ function heuristicMove(state, playerIndex, mem) {
     if (card.color !== 'wild' && seenColors) score += (seenColors[card.color] || 0) * 0.6;
     if (hand.length > 4 && card.color === 'wild') score -= 20;
 
-    if (card.color === 'wild') {
+    if (card.value === 'roulette') {
+      const spare = nextHandSize > 1 && playable.some((c) => c.color !== 'wild') ? 60 : 0;
+      cands.push({
+        move: buildCardMove(card, state, playerIndex),
+        score: score - spare,
+      });
+    } else if (card.color === 'wild') {
       const [color, cVal] = bestColor(countColors(hand, card), nextLacks);
       // a wild is not spent while an ordinary card works (unless the next player has one card left)
       const spare = nextHandSize > 1 && playable.some((c) => c.color !== 'wild') ? 120 : 0;
@@ -201,7 +266,11 @@ function copyCard(c) {
 
 function cardPoints(c) {
   if (!c) return 0;
+  if (c.value === '+10') return 80;
+  if (c.value === '+6') return 60;
   if (c.color === 'wild') return 50;
+  if (c.value === '+4') return 40;
+  if (c.value === 'skipall' || c.value === 'discardall') return 30;
   if (c.value === 'skip' || c.value === 'reverse' || c.value === '+2') return 20;
   const n = parseInt(c.value, 10);
   return Number.isNaN(n) ? 0 : n;
@@ -219,6 +288,8 @@ function topWildColors(hand, excludeCard, nextLacks) {
 }
 
 function buildWorldFactory(state, me) {
+  // No mercy mode uses an expanded / expandable deck; fall back to heuristic play for nightmare bots.
+  if (isMercyOn(state) || state.pendingRoulette) return null;
   if (!Array.isArray(state.hands) || state.hands.length < 2) return null;
   if (!Array.isArray(state.discard) || !Array.isArray(state.deck)) return null;
   const n = state.hands.length;
@@ -325,7 +396,7 @@ function buildNightmareCandidates(state, playerIndex, mem, hardChoice) {
 
   if (state.drawStack > 0) {
     if (!isStackOn(state)) return [{}];
-    const stackable = hand.filter((c) => c.value === '+2' || c.value === '+4');
+    const stackable = hand.filter((c) => canStackCard(c, state));
     if (stackable.length === 0) return [{}];
     for (const card of stackable) {
       if (card.color === 'wild') {
@@ -345,13 +416,15 @@ function buildNightmareCandidates(state, playerIndex, mem, hardChoice) {
   if (hand.length === 1) return [hardChoice];
 
   for (const card of playable) {
-    if (card.color === 'wild') {
+    if (card.value === 'roulette') {
+      push({ cardId: card.id });
+    } else if (card.color === 'wild') {
       for (const col of topWildColors(hand, card, nextLacks)) {
         push({ cardId: card.id, chosenColor: col });
       }
     } else if (sevenZero && card.value === '7' && hand.length > 1) {
       for (let t = 0; t < n; t++) {
-        if (t !== playerIndex) push({ cardId: card.id, swapWith: t });
+        if (t !== playerIndex && !isEliminated(state, t)) push({ cardId: card.id, swapWith: t });
       }
     } else {
       push({ cardId: card.id });
@@ -361,6 +434,9 @@ function buildNightmareCandidates(state, playerIndex, mem, hardChoice) {
 }
 
 function nightmareMove(state, playerIndex, mem, worldBots) {
+  if (state.pendingRoulette || isEliminated(state, playerIndex)) {
+    return heuristicMove(state, playerIndex, mem);
+  }
   const hand = state.hands && state.hands[playerIndex];
   if (!state.pendingChallenge && (!Array.isArray(hand) || hand.length === 0 || hand.some((c) => !c))) return {};
   if (!state.pendingChallenge && hand.length === 1 && (!state.unoCalled || !state.unoCalled[playerIndex])) {
@@ -453,6 +529,10 @@ function getNextPlayerIndex(state) {
   const hands = state.hands || [];
   if (!hands.length) return 0;
   const direction = state.direction || 1;
+  for (let step = 1; step <= hands.length; step++) {
+    const idx = ((state.currentPlayer + direction * step) % hands.length + hands.length) % hands.length;
+    if (!isEliminated(state, idx)) return idx;
+  }
   return ((state.currentPlayer + direction) % hands.length + hands.length) % hands.length;
 }
 

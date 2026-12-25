@@ -401,6 +401,7 @@ function createEnv({ lang = 'zh', width = 390, height = 844, fitW = 360, fitH = 
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -900,4 +901,78 @@ test('mahjong renderer: multiple chow options open chooser and send exact pair; 
   env.win._mjChow();
   assert.equal(env.moves.length, 4);
   assert.deepEqual(env.moves[3], { type: 'chow', tiles: [hSingle[0].id, hSingle[1].id] });
+});
+
+// ---- the 胡 button follows the server's rules ----
+
+const mjActionLabels = (box) => box.querySelector('#mjActions').querySelectorAll('button').map((b) => b.textContent);
+
+function cantoneseTable(opts, hands, wall) {
+  const s = cantonese.createState();
+  s._options = Object.assign({ mj_buyTiles: false }, opts);
+  cantonese.initGame(s, 4);
+  s.hands = hands;
+  s.wall = wall || mk([['tiao', 9], ['tiao', 9], ['feng', 4]]);
+  s.currentPlayer = 0;
+  s.hasDrawn = true;
+  s.drawn = null;
+  return s;
+}
+
+function mountCantonese() {
+  const env = createEnv({ lang: 'zh', width: 390, height: 844, fitW: 360, fitH: 680 });
+  env.loadScript('public/js/renderers/mahjong.js');
+  const mj = env.win.gameRenderers.get('mahjong-cantonese');
+  const box = env.doc.createElement('div');
+  env.doc.body.appendChild(box);
+  mj.init(box);
+  return { env, box, show: (s, seat) => mj.render(cantonese.playerView(s, seat), box, seat, null) };
+}
+
+const junk = () => mk([
+  ['wan', 2], ['wan', 5], ['wan', 8], ['tong', 2], ['tong', 5], ['tong', 8], ['tiao', 2], ['tiao', 5], ['tiao', 8],
+  ['feng', 1], ['feng', 2], ['feng', 3], ['jian', 2],
+]);
+const PLAIN = [
+  ['wan', 1], ['wan', 2], ['wan', 3], ['wan', 4], ['wan', 5], ['wan', 6], ['wan', 7], ['wan', 8], ['wan', 9],
+  ['tiao', 1], ['tiao', 2], ['tiao', 3], ['tong', 5],
+];
+
+test('mahjong renderer: thirteen orphans off a discard shows the win button', () => {
+  const orphans = mk([
+    ['wan', 1], ['wan', 9], ['tong', 1], ['tong', 9], ['tiao', 1], ['tiao', 9],
+    ['feng', 1], ['feng', 2], ['feng', 3], ['feng', 4], ['jian', 1], ['jian', 2], ['jian', 2],
+  ]);
+  const s = cantoneseTable({}, [junk().concat(mk([['jian', 3]])), orphans, junk(), junk()]);
+  const d = s.hands[0][13];
+  assert.equal(cantonese.handleMove({ type: 'discard', tileId: d.id }, s, 0), null);
+  assert.deepEqual(s.claim.order, [1]);
+  const { box, show } = mountCantonese();
+  show(s, 1);
+  assert.ok(mjActionLabels(box).includes('胡'), mjActionLabels(box).join());
+});
+
+test('mahjong renderer: a self-drawn hand under the minimum fan gets a reason, not a win button', () => {
+  // 平胡 1 + 自摸 1 = 2 fan
+  for (const [minFan, wins] of [[0, true], [1, true], [3, false]]) {
+    const s = cantoneseTable({ mj_minFan: minFan }, [mk(PLAIN.concat([['tong', 5]])), junk(), junk(), junk()]);
+    const { box, show } = mountCantonese();
+    show(s, 0);
+    assert.equal(mjActionLabels(box).includes('胡'), wins, 'min fan ' + minFan);
+    assert.equal(box.querySelector('#mjStatus').textContent.includes('还不能胡'), !wins);
+    assert.equal(cantonese.handleMove({ type: 'win' }, s, 0), wins ? null : 'mj_not_enough_fan');
+  }
+});
+
+test('mahjong renderer: no kong button right after a pung', () => {
+  const s = cantoneseTable({}, [mk([
+    ['wan', 1], ['wan', 1], ['wan', 1], ['wan', 1], ['tong', 2], ['tong', 4], ['tong', 6], ['tiao', 3], ['tiao', 5], ['tiao', 7], ['feng', 1],
+  ]), junk(), junk(), junk()]);
+  s.melds[0] = [{ type: 'pung', from: 1, tiles: mk([['wan', 5], ['wan', 5], ['wan', 5]]) }];
+  const { box, show } = mountCantonese();
+  show(s, 0);
+  assert.ok(mjActionLabels(box).includes('杠'));
+  s._afterClaim = true;
+  show(s, 0);
+  assert.equal(mjActionLabels(box).includes('杠'), false);
 });

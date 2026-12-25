@@ -5,6 +5,7 @@
   function gIcon(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
   var canvas, ctx;
   var submittedFor = null; // round:step already submitted, so a late broadcast does not rebuild the turn
+  var drawingFor = null;   // the turn whose drawing screen is up
   var W, H;
   var canvas, ctx, overlayDiv;
   // Every stroke is stored in one LOGICAL x LOGICAL space and scaled to each screen's canvas, so a picture
@@ -34,7 +35,7 @@
     window.makeGameMove && window.makeGameMove(data);
   }
 
-  function esc(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var esc = window.escapeHtml;
   function pname(i) { return window._players && window._players[i] ? window._players[i].name : (_t('dg_player_fallback') + (i + 1)); }
 
   var CSS = [
@@ -144,7 +145,9 @@
     ctx = canvas.getContext('2d');
 
     resizeCanvas();
-    window.addEventListener('resize', function () { resizeCanvas(); });
+    if (window._dgCanvasResize) window.removeEventListener('resize', window._dgCanvasResize);
+    window._dgCanvasResize = function () { resizeCanvas(); };
+    window.addEventListener('resize', window._dgCanvasResize);
 
     if (window.PointerEvent) {
       canvas.addEventListener('pointerdown', onPointerDown);
@@ -527,20 +530,21 @@
     wrap.appendChild(canvas);
 
     var inputWrap = document.createElement('div');
-    inputWrap.style.cssText = 'display:flex;gap:8px;margin-top:10px;';
+    inputWrap.style.cssText = 'display:flex;gap:8px;margin-top:10px;width:min(100%,500px);';
     wrap.appendChild(inputWrap);
 
     var input = document.createElement('input');
     input.type = 'text';
     input.placeholder = _t('dg_guess_placeholder');
-    input.maxLength = 20;
+    input.maxLength = 60;
     setGuessInputAttrs(input);
-    input.style.cssText = 'flex:1;padding:10px 14px;border-radius:8px;border:1px solid var(--border);font-size:15px;';
+    input.style.cssText = 'flex:1;min-width:0;padding:10px 14px;border-radius:8px;border:1px solid var(--border);font-size:16px;';
     inputWrap.appendChild(input);
 
     var submitBtn = document.createElement('button');
     submitBtn.className = 'btn btn-primary';
     submitBtn.textContent = _t('dg_submit');
+    submitBtn.style.cssText = 'flex:0 0 auto;width:auto;min-width:72px;padding-left:18px;padding-right:18px;';
     inputWrap.appendChild(submitBtn);
 
     function doSubmit() {
@@ -593,6 +597,7 @@
 
   // ---- Render waiting ----
   function renderWaiting(container, msg) {
+    clearInterval(timerInterval); // a countdown left running would hand in an answer for a turn that is over
     stageLayout(container).innerHTML = '<div style="padding:60px 20px;text-align:center;color:var(--text-muted);font-size:15px;">' + (msg || _t('dg_waiting_default')) + '</div>';
   }
 
@@ -601,7 +606,7 @@
   var stageView = null; // { key, lay, wrap, header }
 
   function stageKey(task) {
-    return state.round + ':' + state.drawerIndex + ':' + (task.canDraw ? 'draw' : task.correct ? 'correct' : 'guess');
+    return state.round + ':' + state.drawerIndex + ':' + (state.stepStartTime || 0) + ':' + (task.canDraw ? 'draw' : task.correct ? 'correct' : 'guess');
   }
 
   function stageHeader(task) {
@@ -662,7 +667,7 @@
     if (task.canDraw) { buildToolbar(wrap); return; }
     if (task.correct) return;
     var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;margin-top:10px;width:min(100%,500px);'; wrap.appendChild(row);
-    var input = document.createElement('input'); input.placeholder = _t('dg_stage_guess_placeholder'); input.maxLength = 20; input.style.cssText = 'flex:1;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:16px;'; row.appendChild(input);
+    var input = document.createElement('input'); input.placeholder = _t('dg_stage_guess_placeholder'); input.maxLength = 60; input.style.cssText = 'flex:1;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:16px;'; row.appendChild(input);
     setGuessInputAttrs(input);
     var btn = document.createElement('button'); btn.className = 'btn btn-primary'; btn.textContent = _t('dg_guess_btn'); btn.style.cssText = 'flex:0 0 auto;width:auto;min-width:72px;padding-left:18px;padding-right:18px;'; row.appendChild(btn);
     function guess() { var text = input.value.trim(); if (!text) return; wsSend({ type: 'stage_guess', text: text }); input.select(); }
@@ -830,8 +835,11 @@
       return '<div style="display:flex;justify-content:space-between;padding:7px 4px;border-bottom:1px solid rgba(200,164,92,.18);"><span>' + esc(pname(index)) + '</span><strong>' + score + ' ' + _t('dg_points_suffix') + '</strong></div>';
     }).join('');
     if (isFinal) {
-      var winnerName = esc(pname(st.winner || 0));
-      box.innerHTML = '<div style="font-size:24px;font-weight:800">' + gIcon('trophy') + ' ' + winnerName + _t('dg_wins') + '</div><div style="margin:8px 0 16px;color:var(--text-muted)">' + _t('dg_final_scores') + '</div>' + rows;
+      // Ties share the win; when everyone is level nobody won
+      var champs = Array.isArray(st.winners) ? st.winners : [st.winner || 0];
+      var level = champs.length > 1 && champs.length >= (st.scores || []).length;
+      var headline = level ? _t('draw') : gIcon('trophy') + ' ' + esc(champs.map(pname).join(_t('list_sep'))) + _t('dg_wins');
+      box.innerHTML = '<div style="font-size:24px;font-weight:800">' + headline + '</div><div style="margin:8px 0 16px;color:var(--text-muted)">' + _t(st.mode === 'stage' ? 'ddz_final_score' : 'dg_final_scores') + '</div>' + rows;
     } else {
       var gained = result.scoreAwarded || 0;
       var matched = st.transmissionResult === 'match';
@@ -847,10 +855,14 @@
     container.appendChild(box);
   }
 
-  function taskKey() { return state ? state.round + ':' + state.currentStep : ''; }
+  // The start time tells a restarted game apart: the host can restart in the middle of round 1, and the
+  // renderer is not re-initialised then
+  function taskKey() { return state ? state.round + ':' + state.currentStep + ':' + (state.stepStartTime || 0) : ''; }
 
   // ---- Main render ----
   window.gameRenderers.set('drawguess', {
+    result: function (st, r) { if (Array.isArray(st.scores)) return r.points(st.scores); },
+
     init: function (container) {
       window.injectStylesOnce('dg-side-styles', CSS); // in every mode: whisper uses the word cards and the sideways layout too
       setupCanvas(container);
@@ -915,8 +927,10 @@
           // already submitted this step; keep the waiting screen
         } else if (task.type === 'draw') {
           var alreadyDrawing = container.querySelector('#dg-toolbar');
-          if (!alreadyDrawing) {
+          if (!alreadyDrawing || drawingFor !== taskKey()) {
+            drawingFor = taskKey();
             localStrokes = [];
+            isDrawing = false; currentStroke = null;
             renderDrawTurn(container, task);
           }
         } else {

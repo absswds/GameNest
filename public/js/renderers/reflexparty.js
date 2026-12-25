@@ -1939,7 +1939,7 @@
       const nm = window.getPlayerName(p);
       if (nm) return String(nm);
     }
-    return (currentLang() === 'en' ? 'Player ' : '玩家') + (p + 1);
+    return window._pick('玩家', 'Player ') + (p + 1);
   }
 
   function setAvatar(el, av, cls, who) {
@@ -2157,8 +2157,8 @@
   function renderIntroArena(arena, state, lang) {
     const type = state.challengeType || (state.challenge && state.challenge.type) || 'tapfrenzy';
     const meta = CHALLENGE_META[type] || CHALLENGE_META.tapfrenzy;
-    const name = lang === 'en' ? meta.en : meta.zh;
-    const desc = lang === 'en' ? meta.descEn : meta.descZh;
+    const name = window._pick(meta.zh, meta.en);
+    const desc = window._pick(meta.descZh, meta.descEn);
     const dblHtml = state.isDouble
       ? `<div class="rp-intro-double">${gi('boltpale')} ${tr('rp_double_points', lang === 'en' ? 'Double Points!' : '双倍积分！')}</div>`
       : '';
@@ -2202,7 +2202,7 @@
 
     local = {
       locked: false,
-      startPerf: performance.now(),
+      startPerf: performance.now() - serverElapsedNow, // the round's start, also after a reload in the middle of it
       serverOffsetMs: serverElapsedNow,
     };
 
@@ -2352,7 +2352,7 @@
         b.type = 'button';
         b.className = 'rp-cm-btn';
         b.style.background = meta.hex;
-        b.textContent = `${meta.sym} ${lang === 'en' ? meta.en : meta.zh}`;
+        b.textContent = `${meta.sym} ${window._pick(meta.zh, meta.en)}`;
         bindInstantPress(b, () => {
           if (!local || local.locked || local.picked.length >= length) return;
           playTapFeedback();
@@ -2444,9 +2444,7 @@
       const promptEl = document.createElement('div');
       promptEl.className = 'rp-qc-prompt';
       promptEl.innerHTML = `${renderShapeSvg(targetShape, ch.color || '#3b82f6')}<span>${
-        lang === 'en'
-          ? `Count the ${shapeMeta.en}`
-          : `数一数有几个${shapeMeta.zh}`
+        window._pick('数一数有几个%s', 'Count the %s').replace('%s', window._pick(shapeMeta.zh, shapeMeta.en))
       }</span>`;
 
       const stage = document.createElement('div');
@@ -2475,9 +2473,7 @@
 
       const hideShapes = () => {
         stage.innerHTML = `<div class="rp-qc-hidden-msg">${
-          lang === 'en'
-            ? `Pick how many ${shapeMeta.en} appeared!`
-            : `选出刚才有几个${shapeMeta.zh}！`
+          window._pick('选出刚才有几个%s！', 'Pick how many %s appeared!').replace('%s', window._pick(shapeMeta.zh, shapeMeta.en))
         }</div>`;
       };
 
@@ -2639,7 +2635,7 @@
       const cardEl = document.createElement('div');
       cardEl.className = 'rp-stroop-card';
       cardEl.style.color = inkMeta.hex;
-      cardEl.textContent = lang === 'en' ? wordMeta.en.toUpperCase() : wordMeta.zh;
+      cardEl.textContent = window._pick(wordMeta.zh, wordMeta.en).toUpperCase();
 
       const optsGrid = document.createElement('div');
       optsGrid.className = 'rp-opts-2x2';
@@ -2649,7 +2645,7 @@
         b.type = 'button';
         b.className = 'rp-stroop-btn';
         b.style.background = meta.hex;
-        b.textContent = `${meta.sym} ${lang === 'en' ? meta.en : meta.zh}`;
+        b.textContent = `${meta.sym} ${window._pick(meta.zh, meta.en)}`;
         bindInstantPress(b, () => {
           if (!local || local.locked) return;
           local.locked = true;
@@ -2985,7 +2981,7 @@
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'rp-rps-btn';
-        b.innerHTML = `${renderRpsHandSvg(mv)}<span>${lang === 'en' ? m.en : m.zh}</span>`;
+        b.innerHTML = `${renderRpsHandSvg(mv)}<span>${window._pick(m.zh, m.en)}</span>`;
         bindInstantPress(b, () => {
           if (!local || local.locked) return;
           local.locked = true;
@@ -3077,7 +3073,7 @@
     if (type === 'tapfrenzy') return tr('rp_ans_tap', lang === 'en' ? 'Most taps wins the round!' : '点击次数最多者排名第一！');
     if (type === 'gogreen') return `${tr('rp_ans_delay', lang === 'en' ? 'Green delay:' : '变绿延迟:')} ${((ans.delayMs || ch.delayMs || 0) / 1000).toFixed(2)}s`;
     if (type === 'colourmemory' && Array.isArray(ans.sequence)) {
-      const dots = ans.sequence.map((c) => (COLOUR_META[c] ? COLOUR_META[c].sym + (lang === 'en' ? COLOUR_META[c].en : COLOUR_META[c].zh) : c)).join(' → ');
+      const dots = ans.sequence.map((c) => (COLOUR_META[c] ? COLOUR_META[c].sym + window._pick(COLOUR_META[c].zh, COLOUR_META[c].en) : c)).join(' → ');
       return `${tr('rp_ans_label', lang === 'en' ? 'Answer:' : '正确答案:')} ${dots}`;
     }
     if (type === 'oddout') return `#${(ans.oddIndex ?? 0) + 1}`;
@@ -3094,7 +3090,7 @@
     }
     if (type === 'stroop') {
       const m = COLOUR_META[ans.target] || { sym: '', zh: ans.target, en: ans.target };
-      return `${tr('rp_ans_label', lang === 'en' ? 'Answer:' : '正确答案:')} ${m.sym} ${lang === 'en' ? m.en : m.zh}`;
+      return `${tr('rp_ans_label', lang === 'en' ? 'Answer:' : '正确答案:')} ${m.sym} ${window._pick(m.zh, m.en)}`;
     }
     if (type === 'stopwatch') {
       return `${tr('rp_sw_target', lang === 'en' ? 'Target:' : '目标时间:')} ${((ans.targetMs || ch.targetMs || 0) / 1000).toFixed(2)}s`;
@@ -3114,7 +3110,7 @@
     }
     if (type === 'rps') {
       const m = RPS_META[ans.correctMove] || { zh: ans.correctMove, en: ans.correctMove };
-      return `${tr('rp_ans_label', lang === 'en' ? 'Answer:' : '正确答案:')} ${lang === 'en' ? m.en : m.zh}`;
+      return `${tr('rp_ans_label', lang === 'en' ? 'Answer:' : '正确答案:')} ${window._pick(m.zh, m.en)}`;
     }
     if (type === 'moredots') {
       const sideTxt = ans.side === 0
@@ -3313,7 +3309,7 @@
     if (chipRound) chipRound.textContent = `${curR} / ${totalR}`;
 
     const chipChallenge = wrap.querySelector('[data-role="chip-challenge"]');
-    if (chipChallenge) chipChallenge.innerHTML = `${gi(meta.icon)} ${lang === 'en' ? meta.en : meta.zh}`;
+    if (chipChallenge) chipChallenge.innerHTML = `${gi(meta.icon)} ${window._pick(meta.zh, meta.en)}`;
 
     const chipDouble = wrap.querySelector('[data-role="chip-double"]');
     if (chipDouble) {
@@ -3472,7 +3468,23 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
+  function resultTable(state, r) {
+    var total = state.totalRounds || 10;
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('rp_tbl_rank') + '</th><th class="pdk-name">' + r.t('rp_tbl_player') + '</th><th class="pdk-num">' + r.t('rp_tbl_score') + '</th><th class="pdk-num">' + r.t('rp_tbl_correct') + '</th><th class="pdk-num">' + r.t('rp_tbl_avg') + '</th></tr></thead><tbody>';
+    state.ranking.forEach(function(row, idx) {
+      var avg = row.avgTimeMs ? (row.avgTimeMs / 1000).toFixed(2) + 's' : '—';
+      h += '<tr' + (row.player === r.me ? ' class="me"' : '') + '><td>' + (r.winners.indexOf(row.player) >= 0 ? '🏆' : idx + 1) + '</td>' + r.nameCell(row.player, r.winners.indexOf(row.player) >= 0) + '<td class="pdk-num pdk-total">' + row.score + '</td><td class="pdk-num">' + (row.correctCount || 0) + '/' + total + '</td><td class="pdk-num">' + avg + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  // Ties share the win; when everyone ties it is a draw
+  function result(state, r) {
+    if (Array.isArray(state.ranking)) return { outcome: r.outcome(state.ranking.length), html: r.tieLine('rp_result_tie', state.ranking.length) + resultTable(state, r) };
+  }
+
   window.gameRenderers.set('reflexparty', {
+    result: result,
     init: function (container) {
       clearAllTimers();
       lastRoundKey = null;

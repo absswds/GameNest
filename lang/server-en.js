@@ -24,7 +24,12 @@ module.exports = {
   'host_only_restart': 'Only the host can restart the game',
   'game_not_playing': 'The game has not started',
   'host_only_return_midgame': 'Only the host can return to the room during a game',
+  'host_only_change_game': 'Only the host can change the game',
+  'too_many_for_game': 'This game takes at most %s players, there are too many of you',
   'spectator_wait': 'A game is in progress. You are watching and will join the next one',
+  'hint_off': 'The host turned hints off',
+  'hint_used_up': 'No hints left in this game',
+  'hint_none': 'No good idea for this one, your call',
   'swap_own_seat_only': 'You can only move your own seat',
 
   // Common gameplay errors
@@ -60,6 +65,12 @@ module.exports = {
   // Connect 4 (c4_)
   'c4_invalid_column': 'Invalid column',
   'c4_column_full': 'Column full',
+  'c4_pop_disabled': 'Pop Out mode is not enabled',
+  'c4_cannot_pop': 'No disc of yours in the bottom slot of that column',
+  'c4_bomb_disabled': 'Bomb mode is not enabled',
+  'c4_bomb_used': 'You have already used your bomb',
+  'c4_invalid_target': 'Invalid target position',
+  'c4_cannot_bomb': 'You can only bomb an opponent disc',
 
   // Da Vinci Code (dv_)
   'dv_choose_joker_position': 'Choose joker position',
@@ -214,6 +225,16 @@ module.exports = {
   'mp_cannot_end_turn': 'Cannot end turn yet',
   'mp_unknown_action': 'Unknown action',
   'mp_insufficient_funds': 'Insufficient funds',
+  'mp_no_pending_trade': 'There is no trade to answer',
+  'mp_not_trade_recipient': 'This trade is not meant for you',
+  'mp_not_trade_sender': 'Only the player who made the offer can take it back',
+  'mp_invalid_trade_assets': 'The properties in this trade have changed, so it is off',
+  'mp_trade_already_pending': 'Another trade is still waiting for an answer',
+  'mp_trade_pending': 'Wait until the trade is answered',
+  'mp_trade_invalid_target': 'You cannot trade with this player',
+  'mp_trade_no_assets': 'Put a property or some cash into the trade',
+  'mp_group_has_houses': 'Properties of a color with houses on it cannot be traded',
+  'mp_trade_limit': 'You have made 3 offers this turn already',
   'fc_plane_already_home': 'This plane is already home',
   'fc_must_roll_6_to_launch': 'Must roll 6 to launch',
 
@@ -226,6 +247,14 @@ module.exports = {
   'gk_out_of_bounds': 'Out of board range',
   'gk_position_occupied': 'Position occupied',
   'gk_forbidden': 'Forbidden move for Black (double three, double four or overline)',
+  'gk_skills_disabled': 'Skill mode is not enabled',
+  'gk_invalid_skill': 'Invalid skill',
+  'gk_skill_not_owned': 'You do not have that skill',
+  'gk_skill_used': 'That skill has already been used',
+  'gk_skills_locked': 'Skills unlock after both sides place 3 stones',
+  'gk_invalid_target': 'Invalid target stone',
+  'gk_cell_sealed': 'That point is sealed',
+  'gk_double_no_five': 'The second stone of Double may not complete five',
 
   // Go 9x9 (go_)
   'go_out_of_bounds': 'Out of bounds',
@@ -278,6 +307,9 @@ module.exports = {
 
   // Suika Battle (sk_)
   'sk_you_are_out': 'You are out',
+  'sk_items_off': 'Item battle is not enabled in this room',
+  'sk_no_item': 'You do not have that item',
+  'sk_invalid_target': 'Invalid item target',
 
   // 24 Point (tf_)
   'tf_round_ended_wait_next': 'Round ended, waiting for next',
@@ -298,6 +330,10 @@ module.exports = {
   'uno_cannot_play_card': 'Cannot play this card',
   'uno_invalid_color': 'Invalid color',
   'uno_need_swap_target': 'Choose another player to swap hands with',
+  'uno_target_eliminated': 'That player has been eliminated',
+  'uno_eliminated_err': 'You have been eliminated and cannot act',
+  'uno_no_roulette_pending': 'There is no colour roulette pending',
+  'uno_must_draw_or_stack_higher': 'Must draw or stack a draw card of equal or higher value',
 
   // Tic Tac Toe (ttt_)
   'ttt_invalid_cell': 'Invalid cell position',
@@ -312,6 +348,15 @@ module.exports = {
   'bs_invalid_placement': 'Invalid ship placement',
   'bs_out_of_bounds': 'Out of bounds',
   'bs_already_shot': 'Already shot here',
+  'bs_skills_off': 'Captain skills are not enabled in this room',
+  'bs_invalid_captain': 'Invalid captain',
+  'bs_invalid_skill': 'Invalid skill',
+  'bs_not_enough_energy': 'Not enough energy',
+  'bs_wrong_captain': 'That ultimate belongs to another captain',
+  'bs_no_valid_targets': 'No valid target cells',
+  'bs_invalid_ship': 'Invalid ship',
+  'bs_ship_sunk': 'That ship is already sunk',
+  'bs_already_shielded': 'That ship is already shielded',
 
   // Chess (ch_)
   'ch_invalid_move': 'Invalid move',
@@ -487,4 +532,26 @@ module.exports = {
   'ts_invalid_target': 'Must pick a seated non-host player',
   'ts_key_not_found': 'This key clue is not checked yet',
   'ts_no_hints_left': 'All hints have already been released',
+
+  // Jungle (jg_), Wall Race (wr_)
+  'jg_not_your_piece': 'That is not your piece',
+  'jg_illegal_move': 'That piece cannot go there',
+  'cw_clue_length': 'A clue is 1 to 20 characters',
+  'cw_one_word': 'A clue is one word, no spaces or punctuation',
+  'cw_clue_on_board': 'A clue may not repeat a word on the board or a part of it',
+  'cw_chief_only': 'The contact is thinking of a clue',
+  'cw_chief_silent': 'The contact may not turn cards over',
+  'ml_not_leader': 'The leader is choosing right now',
+  'ml_team_size': 'Wrong number of people on the team',
+  'ml_voted': 'You have already chosen',
+  'ml_not_in_team': 'You are not on this team',
+  'ml_crew_cannot_fail': 'Only a mole can spoil a mission',
+  'ml_not_guesser': 'Another mole makes the guess',
+  'wr_no_walls': 'You have no walls left',
+  'wr_wall_blocked': 'A wall cannot overlap or cross another one',
+  'wr_must_leave_path': 'Everybody needs a way through',
+  'wr_illegal_step': 'You cannot step there',
+  'seat_player': 'Player %s',
+  'seat_bot': 'Bot %s',
+  'seat_standin': '%s (AI)',
 };

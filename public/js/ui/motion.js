@@ -48,7 +48,7 @@
     var start = performance.now();
     var d = duration || 400;
     function step(now) {
-      var t = Math.min((now - start) / d, 1);
+      var t = Math.min(Math.max((now - start) / d, 0), 1);
       var e = 1 - Math.pow(1 - t, 3);
       el.textContent = Math.round(from + (to - from) * e);
       if (t < 1) requestAnimationFrame(step);
@@ -86,7 +86,7 @@
     var s = document.createElement('style');
     s.id = 'motionAnnounceStyles';
     s.textContent = '.mo-announce{position:fixed;left:50%;top:42%;z-index:900;transform:translate(-50%,-50%);'
-      + 'min-width:200px;max-width:min(86vw,360px);padding:18px 22px 16px;border-radius:20px;border:2px solid;'
+      + 'width:max-content;min-width:200px;max-width:min(86vw,360px);padding:18px 22px 16px;border-radius:20px;border:2px solid;'
       + 'box-shadow:0 4px 12px rgba(0,0,0,.12),0 18px 40px rgba(0,0,0,.22);text-align:center;cursor:pointer;'
       + 'font-family:inherit;user-select:none}'
       + '.mo-announce-icon{font-size:44px;line-height:1.1;margin-bottom:6px}'
@@ -203,7 +203,7 @@
         ? el.animate([{ filter: RING }, { filter: RING }], { duration: GLOW_MS })
         : el.animate([{ filter: NO_RING, translate: '0 0' }, { filter: RING, translate: '0 -5px', offset: 0.5 }, { filter: NO_RING, translate: '0 0' }],
           { duration: GLOW_MS / 3, iterations: 3, easing: 'ease-in-out' });
-      anim.currentTime = now - start;
+      anim.currentTime = Math.max(0, now - start);
     }
   }
 
@@ -287,9 +287,9 @@
     var start = performance.now();
     var last = start;
     function frame(now) {
-      var dt = Math.min((now - last) / 1000, 0.05);
+      var dt = Math.max(0, Math.min((now - last) / 1000, 0.05));
       last = now;
-      var p = (now - start) / dur;
+      var p = Math.max(0, (now - start) / dur);
       if (p >= 1 || !c.isConnected) { c.remove(); return; }
       ctx.clearRect(0, 0, w, h);
       ctx.globalAlpha = p > 0.7 ? Math.max(0, 1 - (p - 0.7) / 0.3) : 1;

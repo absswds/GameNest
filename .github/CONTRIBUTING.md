@@ -34,9 +34,9 @@ A normal game touches these places:
 6. `public/js/tutorials.js` — 游戏内规则说明，`TUTORIALS_ZH` 和 `TUTORIALS_EN` 都要写 / the in-game rules text, in both `TUTORIALS_ZH` and `TUTORIALS_EN`.
 7. `mcp/move-guides.js` — 给 AI（MCP 客户端）看的出招格式，`get_rules` 会返回它；游戏的出招结构改了也要同步更新 / the move format shown to AI agents (MCP clients) via `get_rules`; update it whenever a game's move shape changes.
 
-可选：在 `tests/` 里加针对性测试；用 `scripts/generate-cover-art.js <id>` 生成大厅封面。生成器输出 1600×1200 的 PNG，而目录要求 `public/assets/game-covers/<id>.webp` 为 1536×1024，所以要裁剪并转换格式，否则 `tests/game-catalog-covers.test.js` 会失败。
+可选：在 `tests/` 里加针对性测试；用 `scripts/generate-cover-art.js <id>` 生成大厅封面。生成器输出 1600×1200 的 PNG，而目录要求 `public/assets/game-covers/<id>.webp` 为 1200×800，所以要裁剪并转换格式，否则 `tests/game-catalog-covers.test.js` 会失败。
 
-Optional extras: `tests/` for focused coverage, and a lobby cover from `scripts/generate-cover-art.js <id>`. The generator writes a 1600×1200 PNG; the catalog expects `public/assets/game-covers/<id>.webp` at 1536×1024, so crop and convert it or `tests/game-catalog-covers.test.js` fails.
+Optional extras: `tests/` for focused coverage, and a lobby cover from `scripts/generate-cover-art.js <id>`. The generator writes a 1600×1200 PNG; the catalog expects `public/assets/game-covers/<id>.webp` at 1200×800, so crop and convert it or `tests/game-catalog-covers.test.js` fails.
 
 一般不需要改 `server.js`：它会自动加载 `games/` 和 `bots/` 下的所有模块，下面的可选钩子已经覆盖了隐藏信息、计时和实时游戏。
 
@@ -99,6 +99,24 @@ Keep Express on `4.x`; the Android nodejs-mobile runtime is not compatible with 
 界面文字在 `public/js/lang/zh.js` 和 `public/js/lang/en.js`（大厅还有 `catalog-*.js`），每个键两个文件都要加。字符串用单引号包裹，英文里的撇号要转义（`'don\'t'`），否则 `npm run check` 会失败。
 
 UI text lives in `public/js/lang/zh.js` and `public/js/lang/en.js` (plus `catalog-*.js` for the lobby). Add every key to both files. The strings are single-quoted, so escape apostrophes in English text (`'don\'t'`) or `npm run check` fails.
+
+### 其他语言 / Other languages
+
+游戏只用中文和英文写；日语、韩语、西班牙语是盖在英文上面的一层，没翻到的显示英文。繁体中文由 `scripts/make-hant.js` 从简体自动转换，改了中文以后重跑一次。
+
+Everything is written in Chinese and English. Japanese, Korean and Spanish are a layer over English, and what they leave out shows in English. Traditional Chinese is converted from Simplified by `scripts/make-hant.js`; run it again after changing Chinese texts.
+
+加一种语言（以法语 `fr` 为例） / To add a language, for example French (`fr`):
+
+1. `public/js/lang/langs.js`：在 `LANGS` 里加一行。 / Add a row to `LANGS`.
+2. `public/js/lang/fr.js`：照 `es.js` 的格式翻译界面、游戏名和小标签。 / UI texts, game names and small labels, in the format of `es.js`.
+3. `public/js/lang/rules-fr.js`：规则和图解步骤，按英文原文对应，只有游戏页会加载。 / The rules and the steps drawn above them, looked up by their English text. Only the game page loads it.
+4. `lang/server-fr.js`：服务器发来的提示。 / Messages from the server.
+5. 跑 `node --test tests/v31-languages.test.js`，再用 `UI_LANG=fr` 跑 `scripts/shot-boards.js`，看手机上有没有字被截断。 / Run that test, then `scripts/shot-boards.js` with `UI_LANG=fr` and look for clipped texts on a phone.
+
+译文里的 `%s` 数量和顺序要和英文一样。改了英文规则的措辞，那一句在其他语言里会变回英文，直到重新翻译。你画我猜、你比我猜、接头暗号的词在 `games/lib/words/<语言>.js`（在 `games/lib/word-langs.js` 里登记，没有的语言用英文），不用逐条直译，换成当地人熟悉的更好；`tests/v31-word-langs.test.js` 会检查。谁是卧底的词对在 `undercover-<语言>.js`，快问快答的题在 `quiz-<语言>.js`（选项顺序要和英文题一样，正确答案按位置算；另外可以加当地谚语），海龟汤的故事在 `soup-<语言>.js`，都放在同一个文件夹，分别在 `games/undercover-words.js`、`games/quizrace.js`、`games/lib/turtlesoup-puzzles.js` 里登记。
+
+Keep the `%s` blanks of a text in the same number and order. A rule whose English was reworded shows in English in the other languages until it is translated again. The words of Draw & Guess, Charades and Code Contact are in `games/lib/words/<language>.js` (listed in `games/lib/word-langs.js`; a language without one gets English). Pick words people there know rather than translating line by line; `tests/v31-word-langs.test.js` checks them. In the same folder are the word pairs of Undercover (`undercover-<language>.js`), the questions of Quiz Race (`quiz-<language>.js`; keep the options in the order of the English question, the right one is found by its place; local proverbs can be added) and the stories of Turtle Soup (`soup-<language>.js`), listed in `games/undercover-words.js`, `games/quizrace.js` and `games/lib/turtlesoup-puzzles.js`.
 
 ## PR 检查清单 / Pull Request Checklist
 

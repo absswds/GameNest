@@ -6,7 +6,9 @@ const fs = require('fs');
 const path = require('path');
 
 const catalogSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'game-catalog.js'), 'utf8');
-const SOLO = JSON.parse(catalogSrc.match(/window\.SOLO_GAMES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
+const sandbox = { window: {} };
+require('node:vm').runInNewContext(catalogSrc, sandbox);
+const SOLO = Array.from(sandbox.window.SOLO_GAMES);
 
 test('every solo game allows one player on the server', () => {
   assert.ok(SOLO.includes('sheeptile'));

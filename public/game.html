@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } /* here, not in style.css: the browser decides before that has loaded */</style>
 <script src="/js/theme.js"></script>
+<script src="/js/util.js"></script>
 <link rel="stylesheet" href="/style.css">
 <!-- 字体已内嵌到 assets/fonts(离线可用),不再依赖 Google Fonts -->
 <style>
@@ -62,7 +63,7 @@
             <div class="waiting-headline">
               <div class="waiting-headline-copy">
                 <p class="eyebrow">ROOM SETUP</p>
-                <h2 id="waitingGameName">游戏房间</h2>
+                <div class="waiting-title-row"><h2 id="waitingGameName">游戏房间</h2><button type="button" class="btn btn-outline btn-sm" id="changeGameBtn"></button></div>
                 <p id="waitingGameSubtitle">等待房主安排座位并准备开始。</p>
               </div>
               <div class="waiting-meta-row" id="waitingMeta"></div>
@@ -97,6 +98,10 @@
               <button class="btn btn-outline btn-sm" id="shareLinkBtn" type="button">分享链接</button>
               <button class="btn btn-outline btn-sm qr-toggle" id="qrToggleBtn" type="button" aria-expanded="false" aria-controls="qrPop">二维码</button>
             </div>
+            <div class="tonight" id="tonight">
+              <div id="planBox" style="display:none"></div>
+              <div class="night-box" id="nightBox" style="display:none"></div>
+            </div>
           </aside>
         </div>
       </div>
@@ -113,6 +118,7 @@
         <div class="stage-info" id="stageInfo" style="display:none"></div>
         <div class="game-status" id="status" style="display:none">等待玩家加入...</div>
         <div class="board-wrap stage-board"><div id="boardArea"></div></div>
+        <button type="button" class="btn np-go np-float" id="planFloat" style="display:none"></button>
         <div class="game-actions-fixed refresh" id="gameActions" style="display:none">
           <button class="btn btn-outline btn-sm" onclick="window.doRestart()">重新开始</button>
           <button class="btn btn-outline btn-sm" id="stageToRoomBtn" style="display:none" onclick="window.doReturnToRoom()">返回房间</button>
@@ -125,7 +131,11 @@
     <div class="overlay-card">
       <div class="result" id="resultText"></div>
       <div class="sub" id="resultSub"></div>
+      <button type="button" class="btn np-go" id="resultPlanNext" style="display:none"></button>
       <button class="btn btn-accent" onclick="window.doRestart()">再来一局</button>
+      <div class="night-line" id="planLine"></div>
+      <div class="night-line" id="nightLine"></div>
+      <button class="btn btn-outline btn-sm" onclick="window.openGamePicker()" style="margin-top:10px;" id="resultChangeGame">换个游戏</button>
       <button class="btn btn-outline btn-sm" onclick="window.closeResult()" style="margin-top:10px;" id="resultViewBoard">查看棋局</button>
       <button class="btn btn-outline btn-sm" onclick="window.doReturnToRoom()" style="margin-top:10px;">返回房间</button>
       <button class="btn btn-outline btn-sm" onclick="window.doLeaveRoom()" style="margin-top:10px;">返回大厅</button>
@@ -151,6 +161,7 @@
   <script src="/js/lang/en.js"></script>
   <script src="/js/lang/catalog-zh.js"></script>
   <script src="/js/lang/catalog-en.js"></script>
+  <script src="/js/lang/langs.js" data-rules></script>
   <script src="/js/tutorials.js"></script>
   <script src="/js/ui/fruit-art.js"></script>
   <script src="/js/ui/game-icons.js"></script>
@@ -171,6 +182,11 @@
   <script src="/js/ui/auto-type.js"></script>
   <script src="/js/ui/seat-wait.js"></script>
   <script src="/js/ui/emotes.js"></script>
+  <script src="/js/ui/hint.js"></script>
+  <script src="/js/ui/game-picker.js"></script>
+  <script src="/js/ui/night-board.js"></script>
+  <script src="/js/ui/night-plan.js"></script>
+  <script src="/js/ui/result.js"></script>
   <script src="/js/renderers/tictactoe.js"></script>
   <script src="/js/renderers/gomoku.js"></script>
   <script src="/js/renderers/doudizhu.js"></script>
@@ -219,8 +235,15 @@
   <script src="/js/renderers/bubblegulp.js"></script>
   <script src="/js/renderers/charades.js"></script>
   <script src="/js/renderers/turtlesoup.js"></script>
+  <script src="/js/renderers/jungle.js"></script>
+  <script src="/js/wallrace-core.js"></script><script src="/js/renderers/wallrace.js"></script>
+  <script src="/js/renderers/mole.js"></script>
+  <script src="/js/renderers/codewords.js"></script>
   <!-- 四川/广东共用 mahjong.js 渲染器，通过 isCantonese() 区分 -->
   <script src="/js/game-catalog.js"></script>
+  <script src="/js/room/game-options.js"></script>
+  <script src="/js/room/stage-info.js"></script>
+  <script src="/js/room/fullscreen.js"></script>
   <script src="/js/room-client.js"></script>
 </body>
 </html>

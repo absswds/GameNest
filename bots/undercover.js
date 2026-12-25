@@ -24,9 +24,9 @@ const { botName } = require('./lib/bot-name');
 const {
   getHintsForWord,
   getPairsForWord,
-  BLANK_HINTS_ZH,
-  BLANK_HINTS_EN,
+  getBlankHints,
 } = require('../games/undercover-words');
+const { wordLang } = require('../games/lib/word-langs');
 
 // Vote noise for the normal tier (hard and easy do not use it).
 const PICK = { temp: { normal: 70 }, maxLoss: { normal: 150 } };
@@ -39,7 +39,8 @@ function tokenize(text) {
   if (!clean) return [];
   // If spaces exist (English), split by whitespace; otherwise (Chinese) use character bigrams + chars
   if (clean.includes(' ')) {
-    const stop = new Set(['the', 'a', 'an', 'in', 'on', 'of', 'to', 'for', 'and', 'or', 'with', 'is', 'are', 'from', 'at', 'by', 'it']);
+    const stop = new Set(['the', 'a', 'an', 'in', 'on', 'of', 'to', 'for', 'and', 'or', 'with', 'is', 'are', 'from', 'at', 'by', 'it',
+      'el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'al', 'en', 'con', 'se', 'es', 'que', 'lo', 'para', 'por', 'le', 'te', 'su']);
     return clean.split(/\s+/).filter((w) => w.length > 1 && !stop.has(w));
   }
   const stopZh = new Set(['的', '了', '和', '是', '在', '有', '很', '或', '常', '用', '能', '会', '也', '都', '里', '上', '下', '个', '一', '不']);
@@ -130,8 +131,8 @@ function speechesBySeat(state, n) {
 
 // Lines of the word's pair: { mine, other, shared }. When the word sits in several pairs,
 // take the pair whose lines fit the other players' speeches best.
-function pairLines(myWord, bySeat, p) {
-  const cands = getPairsForWord(myWord);
+function pairLines(myWord, bySeat, p, lang) {
+  const cands = getPairsForWord(myWord, lang);
   if (!cands.length) return null;
   let best = cands[0];
   if (cands.length > 1) {
@@ -200,16 +201,15 @@ function chooseSpeech(state, p) {
   const n = state.numPlayers || (state.alive ? state.alive.length : 0);
   const myWord = getOwnWord(state, p);
   const isBlank = isBlankSeat(state, p, myWord);
-  const lang = state._lang === 'en' ? 'en' : 'zh';
+  const lang = wordLang(state);
   const diff = getDifficulty(state);
   const used = usedLines(state);
   const round = Math.max(1, state.round || 1);
   const bySeat = speechesBySeat(state, n);
-  const pl = isBlank ? null : pairLines(myWord, bySeat, p);
+  const pl = isBlank ? null : pairLines(myWord, bySeat, p, wordLang(state));
 
   if (!pl) {
-    const blank = lang === 'en' ? BLANK_HINTS_EN : BLANK_HINTS_ZH;
-    const hints = isBlank ? blank : getHintsForWord(myWord, lang);
+    const hints = isBlank ? getBlankHints(lang) : getHintsForWord(myWord, lang);
     return speechMove(state, pickLine(hints, [], used));
   }
 
@@ -258,7 +258,7 @@ function peerSimilarity(bySeat, state, p, target) {
 
 function chooseVoteHard(state, p, pool, n, myWord, isBlank) {
   const bySeat = speechesBySeat(state, n);
-  const pl = isBlank ? null : pairLines(myWord, bySeat, p);
+  const pl = isBlank ? null : pairLines(myWord, bySeat, p, wordLang(state));
   const prevTally = (state.lastVote && state.lastVote.tally) || {};
   const blend = !pl || suspectsSelf(state, p, pl, bySeat);
   let bestT = pool[0];
@@ -293,9 +293,9 @@ function chooseVote(state, p) {
   const isBlank = isBlankSeat(state, p, myWord);
   if (diff === 'hard') return chooseVoteHard(state, p, pool, n, myWord, isBlank);
 
-  const lang = state._lang === 'en' ? 'en' : 'zh';
+  const lang = wordLang(state);
   const by = speechesBySeat(state, n);
-  const npl = isBlank ? null : pairLines(myWord, by, p);
+  const npl = isBlank ? null : pairLines(myWord, by, p, lang);
   const myHints = isBlank ? [] : npl ? npl.mine.concat(npl.shared) : getHintsForWord(myWord, lang);
 
   // Score overlap of each alive other player with our own word's hints

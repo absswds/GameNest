@@ -912,3 +912,5 @@ exports.calculatePenalties = function (state) {
 
   return { penalties, details };
 };
+
+require('./lib/mahjong-rounds').install(exports);

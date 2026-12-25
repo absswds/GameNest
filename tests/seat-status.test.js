@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const WebSocket = require('ws');
 
-const PORT = 3194;
+const PORT = 3186;
 const ask = (token) => fetch(`http://127.0.0.1:${PORT}/api/seat-status`, { headers: token ? { 'x-seat-token': token } : {} });
 
 function open() {

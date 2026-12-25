@@ -91,10 +91,17 @@ class MainActivity : AppCompatActivity() {
         lastUrl = url
         backToLobby.isEnabled = url?.substringBefore('?')?.endsWith("/game.html") == true
         if (url != null && !hostingRoom()) RoomService.close()
+        if (url != null && !backToLobby.isEnabled && friendHost != null) { // left the friend's table
+            friendHost = null
+            refreshStatusBarText()
+        }
     }
 
     /** True while the WebView shows a room that lives on this phone's own server. */
-    private fun hostingRoom(): Boolean = backToLobby.isEnabled && lastUrl?.startsWith(SERVER_URL) == true
+    private fun hostingRoom(): Boolean = backToLobby.isEnabled && friendHost == null && lastUrl?.startsWith(SERVER_URL) == true
+
+    /** ip:port of the phone whose table this one sits at (the page is still our own), or null. */
+    private var friendHost: String? = null
 
     companion object {
         private const val TAG = "LocalGames"
@@ -151,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         configureWebView()
         onBackPressedDispatcher.addCallback(this, backToLobby)
         registerNetworkCallback()
+        UpdateChecker.check(this) { (it as MainActivity).localizedTexts() }
 
         // 1. Extract nodejs-project from assets to internal storage
         // 2. Start polling for server readiness (spawns its own thread, returns immediately)
@@ -269,9 +277,9 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 updateBackCallback(url)
-                view.evaluateJavascript("(function(){ return localStorage.getItem('lang') || 'zh'; })()") { result ->
-                    val lang = result?.trim('"') ?: "zh"
-                    if (lang != currentLang) {
+                view.evaluateJavascript("(function(){ return window.__UI_LANG || localStorage.getItem('lang') || ''; })()") { result ->
+                    val lang = result?.trim('"') ?: ""
+                    if (lang.isNotEmpty() && lang != "null" && lang != currentLang) {
                         currentLang = lang
                         refreshStatusBarText()
                     }
@@ -290,11 +298,20 @@ class MainActivity : AppCompatActivity() {
         /** The page sits in a room (room-client.js tellApp), again after every reconnect. */
         @JavascriptInterface
         fun setRoom(json: String) {
+            var host: String? = null
             val room = try {
-                org.json.JSONObject(json).run { RoomService.Room(getString("token"), getString("game"), getString("title"), getString("lang")) }
+                org.json.JSONObject(json).run {
+                    host = optString("host").ifEmpty { null }
+                    RoomService.Room(getString("token"), getString("game"), getString("title"), getString("lang"))
+                }
             } catch (e: Exception) { Log.w(TAG, "bad room", e); return }
             runOnUiThread {
                 transitions.roomShown()
+                friendHost = host
+                if (host != null) {
+                    RoomService.close()
+                    refreshStatusBarText() // the address others should open is the friend's
+                }
                 if (!hostingRoom()) return@runOnUiThread // a seat at another phone's table
                 RoomService.open(this@MainActivity, room)
                 if (room.token != askedFor && isOnWifi()) {
@@ -668,14 +685,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    internal fun localizedTexts(): Context =
+        currentLang?.let { RoomService.textsIn(this, it) } ?: this
+
     /** Returns the status bar text in the current WebView language. */
     private fun statusBarText(wifi: Boolean, displayUrl: String? = null): String {
-        val url = displayUrl ?: (getLanIp()?.let { "http://$it:$SERVER_PORT" } ?: SERVER_URL)
-        return if (wifi) {
-            if (currentLang == "en") "📡 Other devices visit: $url" else "📡 其他设备访问：$url"
-        } else {
-            if (currentLang == "en") "📴 No Wi-Fi — solo or AI play only" else "📴 当前非 Wi-Fi，仅可单机或加 AI 玩"
-        }
+        val url = friendHost?.let { "http://$it" } ?: displayUrl ?: (getLanIp()?.let { "http://$it:$SERVER_PORT" } ?: SERVER_URL)
+        val texts = currentLang?.let { RoomService.textsIn(this, it) } ?: this
+        return if (wifi) texts.getString(R.string.status_ready_lan, url) else texts.getString(R.string.status_no_wifi)
     }
 
     /** Refresh status bar text after language change (without reloading WebView). */
@@ -709,7 +726,7 @@ class MainActivity : AppCompatActivity() {
     private var currentLanIp: String? = null
     private var serverReady = false
     private var lastUrl: String? = null
-    private var currentLang: String = "zh"  // WebView language, updated on page load
+    private var currentLang: String? = null  // language of the page (public/js/lang/langs.js); null = the phone's, until it has loaded
 
     // Hotspot on/off and DHCP changes don't move the default network, so no callback
     // fires for them; a cheap interface poll keeps the status bar honest.

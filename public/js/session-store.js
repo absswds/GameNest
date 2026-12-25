@@ -38,8 +38,17 @@
     try { l.setItem(KEY, JSON.stringify(d)); } catch (e) {}
   }
 
+  // host: '' = the room is on the server this page came from; 'ip:port' = on another device of the
+  // Wi-Fi (server.js /api/nearby-rooms). The page stays our own, only the socket goes there.
+  function validHost(h) { return typeof h === 'string' && /^(\d{1,3}\.){3}\d{1,3}:\d{2,5}$/.test(h) ? h : ''; }
+
   var api = {
     TTL: TTL,
+    validHost: validHost,
+    socketURL: function(host) {
+      if (validHost(host)) return 'ws://' + host;
+      return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+    },
     // Returns { roomId, resumeToken, playerIndex, game } or null (expired data is cleared).
     get: function(now) {
       var d = read();
@@ -51,6 +60,7 @@
     set: function(fields) {
       var d = read() || {};
       FIELDS.forEach(function(k) { if (fields && fields[k] != null) d[k] = fields[k]; });
+      if (fields && fields.roomId != null) d.host = validHost(fields.host); // a new room: never keep the last one's
       d.savedAt = Date.now();
       write(d);
       mirror(d);

@@ -949,10 +949,391 @@ function runNightmare(state, side) {
   return { col: bestColOverall };
 }
 
+// =========================================================================
+// Part C: Variant search for Pop Out (c4Pop) and Bomb (c4Bomb)
+// =========================================================================
+
+const VAR_MAX_MOVES = 200;
+const VAR_DEPTHS = { easy: 2, normal: 3, hard: 5 };
+const VAR_PICK = { temp: { easy: 180, normal: 40 }, maxLoss: { easy: 200, normal: 80 } };
+const VAR_HARD_MS = 120;
+const VAR_NIGHTMARE_MS = 300;
+const VAR_DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
+const LINE_CELLS = new Int8Array(NUM_LINES * 4);
+(function initVarLines() {
+  let li = 0;
+  function add(r0, c0, dr, dc) {
+    for (let i = 0; i < 4; i++) {
+      LINE_CELLS[li * 4 + i] = (r0 + dr * i) * COLS + (c0 + dc * i);
+    }
+    li++;
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c <= COLS - 4; c++) add(r, c, 0, 1);
+  }
+  for (let c = 0; c < COLS; c++) {
+    for (let r = 0; r <= ROWS - 4; r++) add(r, c, 1, 0);
+  }
+  for (let r = 0; r <= ROWS - 4; r++) {
+    for (let c = 0; c <= COLS - 4; c++) add(r, c, 1, 1);
+  }
+  for (let r = 0; r <= ROWS - 4; r++) {
+    for (let c = 3; c < COLS; c++) add(r, c, 1, -1);
+  }
+})();
+
+function hasPop(state) {
+  if (!state) return false;
+  if (state._options && state._options.c4Pop !== undefined) {
+    return state._options.c4Pop === true || state._options.c4Pop === 'true';
+  }
+  return state.popEnabled === true;
+}
+
+function hasBomb(state) {
+  if (!state) return false;
+  if (state._options && state._options.c4Bomb !== undefined) {
+    return state._options.c4Bomb === true || state._options.c4Bomb === 'true';
+  }
+  return state.bombEnabled === true;
+}
+
+function varCheckWinAt(b, row, col, side) {
+  for (let d = 0; d < 4; d++) {
+    const dr = VAR_DIRS[d][0];
+    const dc = VAR_DIRS[d][1];
+    let count = 1;
+    for (let i = 1; i < 4; i++) {
+      const r = row + dr * i, c = col + dc * i;
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS && b[r * COLS + c] === side) count++;
+      else break;
+    }
+    for (let i = 1; i < 4; i++) {
+      const r = row - dr * i, c = col - dc * i;
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS && b[r * COLS + c] === side) count++;
+      else break;
+    }
+    if (count >= 4) return true;
+  }
+  return false;
+}
+
+function varCheckColWin(b, col, fromRow, side) {
+  for (let r = fromRow; r >= 0; r--) {
+    const v = b[r * COLS + col];
+    if (v === -1) break;
+    if (v === side && varCheckWinAt(b, r, col, side)) return true;
+  }
+  return false;
+}
+
+function varEval(b, side, bombOn, bu0, bu1) {
+  let e0 = 0, e1 = 0;
+  for (let r = 0; r < ROWS; r++) {
+    const v = b[r * COLS + 3];
+    if (v === 0) e0 += 6;
+    else if (v === 1) e1 += 6;
+  }
+  for (let l = 0; l < NUM_LINES; l++) {
+    const o = l * 4;
+    let c0 = 0, c1 = 0;
+    for (let i = 0; i < 4; i++) {
+      const v = b[LINE_CELLS[o + i]];
+      if (v === 0) c0++;
+      else if (v === 1) c1++;
+    }
+    if (c0 > 0 && c1 > 0) continue;
+    if (c1 === 0) {
+      if (c0 === 3) { e0 += 100; e1 -= 80; }
+      else if (c0 === 2) e0 += 10;
+    } else if (c0 === 0) {
+      if (c1 === 3) { e1 += 100; e0 -= 80; }
+      else if (c1 === 2) e1 += 10;
+    }
+  }
+  if (bombOn) {
+    if (!bu0) e0 += 180;
+    if (!bu1) e1 += 180;
+  }
+  return side === 0 ? (e0 - e1) : (e1 - e0);
+}
+
+function varThreatBombMoves(b, opp, limit) {
+  const seen = new Uint8Array(CELLS);
+  const out = [];
+  for (let l = 0; l < NUM_LINES; l++) {
+    const o = l * 4;
+    let cOpp = 0, cOther = 0;
+    for (let i = 0; i < 4; i++) {
+      const v = b[LINE_CELLS[o + i]];
+      if (v === opp) cOpp++;
+      else if (v !== -1) cOther++;
+    }
+    if (cOther > 0 || cOpp < 3) continue;
+    for (let i = 0; i < 4; i++) {
+      const idx = LINE_CELLS[o + i];
+      if (b[idx] === opp && !seen[idx]) {
+        seen[idx] = 1;
+        out.push({ type: 'bomb', row: (idx / COLS) | 0, col: idx % COLS });
+        if (out.length >= limit) return out;
+      }
+    }
+  }
+  return out;
+}
+
+function varLandingRow(b, col) {
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (b[r * COLS + col] === -1) return r;
+  }
+  return -1;
+}
+
+function varGenMoves(b, cur, popOn, bombOn, used, includeAllBombs) {
+  const opp = cur ^ 1;
+  const moves = [];
+  for (let i = 0; i < COLS; i++) {
+    const c = MOVE_ORDER[i];
+    if (b[c] === -1) moves.push({ col: c });
+  }
+  if (popOn) {
+    const base = (ROWS - 1) * COLS;
+    for (let i = 0; i < COLS; i++) {
+      const c = MOVE_ORDER[i];
+      if (b[base + c] === cur) moves.push({ type: 'pop', col: c });
+    }
+  }
+  if (bombOn && !used) {
+    if (includeAllBombs) {
+      for (let r = ROWS - 1; r >= 0; r--) {
+        for (let i = 0; i < COLS; i++) {
+          const c = MOVE_ORDER[i];
+          if (b[r * COLS + c] === opp) moves.push({ type: 'bomb', row: r, col: c });
+        }
+      }
+    } else {
+      const bombs = varThreatBombMoves(b, opp, 6);
+      for (let i = 0; i < bombs.length; i++) moves.push(bombs[i]);
+      if (moves.length === 0) {
+        for (let r = ROWS - 1; r >= 0; r--) {
+          for (let i = 0; i < COLS; i++) {
+            const c = MOVE_ORDER[i];
+            if (b[r * COLS + c] === opp) moves.push({ type: 'bomb', row: r, col: c });
+          }
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function varHasAnyLegal(b, side, popOn, bombOn, used) {
+  for (let c = 0; c < COLS; c++) {
+    if (b[c] === -1) return true;
+  }
+  if (popOn) {
+    const base = (ROWS - 1) * COLS;
+    for (let c = 0; c < COLS; c++) {
+      if (b[base + c] === side) return true;
+    }
+  }
+  if (bombOn && !used) {
+    const opp = side ^ 1;
+    for (let i = 0; i < CELLS; i++) {
+      if (b[i] === opp) return true;
+    }
+  }
+  return false;
+}
+
+function varIsImmediateWin(b, cur, m) {
+  const opp = cur ^ 1;
+  if (m.type === 'pop') {
+    const c = m.col;
+    const saved0 = b[c], saved1 = b[COLS + c], saved2 = b[2 * COLS + c], saved3 = b[3 * COLS + c], saved4 = b[4 * COLS + c], saved5 = b[5 * COLS + c];
+    for (let r = ROWS - 1; r > 0; r--) b[r * COLS + c] = b[(r - 1) * COLS + c];
+    b[c] = -1;
+    const won = varCheckColWin(b, c, ROWS - 1, cur);
+    b[c] = saved0; b[COLS + c] = saved1; b[2 * COLS + c] = saved2; b[3 * COLS + c] = saved3; b[4 * COLS + c] = saved4; b[5 * COLS + c] = saved5;
+    return won;
+  }
+  if (m.type === 'bomb') {
+    const c = m.col, row = m.row;
+    const saved0 = b[c], saved1 = b[COLS + c], saved2 = b[2 * COLS + c], saved3 = b[3 * COLS + c], saved4 = b[4 * COLS + c], saved5 = b[5 * COLS + c];
+    for (let r = row; r > 0; r--) b[r * COLS + c] = b[(r - 1) * COLS + c];
+    b[c] = -1;
+    const won = varCheckColWin(b, c, row, cur);
+    b[c] = saved0; b[COLS + c] = saved1; b[2 * COLS + c] = saved2; b[3 * COLS + c] = saved3; b[4 * COLS + c] = saved4; b[5 * COLS + c] = saved5;
+    return won;
+  }
+  const c = m.col;
+  const r = varLandingRow(b, c);
+  if (r === -1) return false;
+  b[r * COLS + c] = cur;
+  const won = varCheckWinAt(b, r, c, cur);
+  b[r * COLS + c] = -1;
+  return won;
+}
+
+function runVariant(state, side) {
+  if (!state || !Array.isArray(state.board)) return null;
+  const popOn = hasPop(state);
+  const bombOn = hasBomb(state);
+  const bu0 = !!(state.bombUsed && state.bombUsed[0]);
+  const bu1 = !!(state.bombUsed && state.bombUsed[1]);
+  const startMoves = Array.isArray(state.moveHistory) ? state.moveHistory.length : 0;
+
+  const b = new Int8Array(CELLS);
+  let startStones = 0;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const v = state.board[r][c];
+      if (v === 0 || v === 1) {
+        b[r * COLS + c] = v;
+        startStones++;
+      } else {
+        b[r * COLS + c] = -1;
+      }
+    }
+  }
+
+  const rootMoves = varGenMoves(b, side, popOn, bombOn, side === 0 ? bu0 : bu1, true);
+  if (rootMoves.length === 0) return null;
+  if (rootMoves.length === 1) return rootMoves[0];
+
+  const diff = getDifficulty(state);
+  if (diff === 'random') {
+    return rootMoves[Math.floor(Math.random() * rootMoves.length)];
+  }
+
+  // Every tier takes an immediate winning drop, pop, or bomb
+  for (let i = 0; i < rootMoves.length; i++) {
+    if (varIsImmediateWin(b, side, rootMoves[i])) return rootMoves[i];
+  }
+
+  const nightmare = isNightmare(state);
+  const targetDepth = nightmare ? 7 : getDepth(state, VAR_DEPTHS);
+  const budget = nightmare
+    ? ((state._options && state._options.botMs) || VAR_NIGHTMARE_MS)
+    : ((state._options && state._options.botMs) || VAR_HARD_MS);
+  const varDeadline = performance.now() + budget;
+  let varNodes = 0;
+  let varAborted = false;
+  let varCanAbort = false;
+
+  const savedCols = Array.from({ length: Math.max(16, targetDepth + 2) }, () => new Int8Array(ROWS));
+
+  function evalMove(m, cur, depth, alpha, beta, ply, stones, cBu0, cBu1) {
+    const opp = cur ^ 1;
+    const c = m.col;
+    if (m.type === 'pop' || m.type === 'bomb') {
+      const fromRow = m.type === 'pop' ? ROWS - 1 : m.row;
+      const buf = savedCols[ply];
+      for (let r = 0; r < ROWS; r++) buf[r] = b[r * COLS + c];
+      for (let r = fromRow; r > 0; r--) b[r * COLS + c] = b[(r - 1) * COLS + c];
+      b[c] = -1;
+
+      let val;
+      if (varCheckColWin(b, c, fromRow, cur)) {
+        val = WIN_SCORE - (ply + 1);
+      } else if (varCheckColWin(b, c, fromRow, opp)) {
+        val = -(WIN_SCORE - (ply + 1));
+      } else if (startMoves + ply + 1 >= VAR_MAX_MOVES) {
+        val = 0;
+      } else {
+        const nBu0 = m.type === 'bomb' && cur === 0 ? true : cBu0;
+        const nBu1 = m.type === 'bomb' && cur === 1 ? true : cBu1;
+        val = -varNegamax(opp, depth - 1, -beta, -alpha, ply + 1, stones - 1, nBu0, nBu1);
+      }
+
+      for (let r = 0; r < ROWS; r++) b[r * COLS + c] = buf[r];
+      return val;
+    }
+
+    const r = varLandingRow(b, c);
+    b[r * COLS + c] = cur;
+    let val;
+    if (varCheckWinAt(b, r, c, cur)) {
+      val = WIN_SCORE - (ply + 1);
+    } else if (startMoves + ply + 1 >= VAR_MAX_MOVES) {
+      val = 0;
+    } else if (stones + 1 === CELLS && !varHasAnyLegal(b, opp, popOn, bombOn, opp === 0 ? cBu0 : cBu1)) {
+      val = 0;
+    } else {
+      val = -varNegamax(opp, depth - 1, -beta, -alpha, ply + 1, stones + 1, cBu0, cBu1);
+    }
+    b[r * COLS + c] = -1;
+    return val;
+  }
+
+  function varNegamax(cur, depth, alpha, beta, ply, stones, cBu0, cBu1) {
+    if (varCanAbort && (++varNodes & 511) === 0 && performance.now() >= varDeadline) {
+      varAborted = true;
+      return 0;
+    }
+    if (depth <= 0) {
+      return varEval(b, cur, bombOn, cBu0, cBu1);
+    }
+    const moves = varGenMoves(b, cur, popOn, bombOn, cur === 0 ? cBu0 : cBu1, ply <= 1);
+    if (moves.length === 0) return 0;
+
+    let best = -INF;
+    for (let i = 0; i < moves.length; i++) {
+      const val = evalMove(moves[i], cur, depth, alpha, beta, ply, stones, cBu0, cBu1);
+      if (varAborted) return 0;
+      if (val > best) best = val;
+      if (val > alpha) alpha = val;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+
+  const rootCount = rootMoves.length;
+  const prevScores = new Int32Array(rootCount);
+  const curScores = new Int32Array(rootCount);
+  let lastFinishedCands = null;
+
+  for (let d = 1; d <= targetDepth; d++) {
+    varAborted = false;
+    varCanAbort = d > 2;
+
+    if (d > 1) {
+      for (let i = 0; i < rootCount - 1; i++) {
+        let bestIdx = i;
+        for (let j = i + 1; j < rootCount; j++) {
+          if (prevScores[j] > prevScores[bestIdx]) bestIdx = j;
+        }
+        if (bestIdx !== i) {
+          const tm = rootMoves[i]; rootMoves[i] = rootMoves[bestIdx]; rootMoves[bestIdx] = tm;
+          const ts = prevScores[i]; prevScores[i] = prevScores[bestIdx]; prevScores[bestIdx] = ts;
+        }
+      }
+    }
+
+    const cands = [];
+    for (let i = 0; i < rootCount; i++) {
+      const val = evalMove(rootMoves[i], side, d, -INF, INF, 0, startStones, bu0, bu1);
+      if (varAborted) break;
+      curScores[i] = val;
+      cands.push({ move: rootMoves[i], score: val });
+    }
+    if (varAborted) break;
+    lastFinishedCands = cands;
+    for (let i = 0; i < rootCount; i++) prevScores[i] = curScores[i];
+  }
+
+  if (!lastFinishedCands || !lastFinishedCands.length) return rootMoves[0];
+  return pickFor(state, lastFinishedCands, VAR_PICK);
+}
+
 exports.createBot = (playerIndex) => ({
   name: botName(playerIndex, 'zh'),
   playerIndex,
   getMove(state) {
+    if (hasPop(state) || hasBomb(state)) {
+      return runVariant(state, playerIndex);
+    }
     if (isNightmare(state)) {
       return runNightmare(state, playerIndex);
     }

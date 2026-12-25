@@ -86,14 +86,8 @@
     var i = 0;
     return String(t(key)).replace(/%s/g, function () { return args[i++]; });
   }
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
-  function reduced() {
-    return !!(window.Motion && window.Motion.reduced && window.Motion.reduced());
-  }
+  var esc = window.escapeHtml;
+  var reduced = window.reducedMotion;
   function seatColor(i) { return SEAT_COLORS[i % SEAT_COLORS.length]; }
   function nameOf(i) {
     if (i === myIdx) return t('you');
@@ -1073,6 +1067,17 @@
     ctx.globalAlpha = 1;
   }
 
+  function othersOf(shot) { return (shot && shot.others) || []; }
+
+  // Frames until the last ball lies still (a dropping or splashing one needs a moment more)
+  function shotFrames(shot) {
+    var fps = shot.fps || 30;
+    return othersOf(shot).reduce(function (n, o) {
+      var tail = o.result === 'holed' ? SINK_MS : o.result === 'water' ? SPLASH_MS : 0;
+      return Math.max(n, o.from + o.frames.length / 2 + Math.ceil(tail * fps / 1000));
+    }, shot.frames.length / 2);
+  }
+
   function framePos(frames, f) {
     var n = frames.length / 2;
     if (f >= n - 1) return { x: frames[frames.length - 2], y: frames[frames.length - 1] };
@@ -1107,10 +1112,32 @@
     var onScreen = []; // balls the flag must not hide
 
     var shooter = replay ? replay.shot.shooter : -1;
+    // balls that were hit in this stroke: where they are now
+    var knocked = {};
+    if (replay) othersOf(replay.shot).forEach(function (o) { knocked[o.seat] = o; });
     var active = (!replay && shown.phase !== 'over') ? shown.currentPlayer : -1;
     for (var i = 0; i < dispBalls.length; i++) {
       var b = dispBalls[i];
       if (!b || b.done || i === shooter || i === active) continue;
+      if (knocked[i] && replay.f >= knocked[i].from) {
+        var o = knocked[i];
+        var end = o.frames.length / 2 - 1;
+        var at = framePos(o.frames, Math.max(0, replay.f - o.from));
+        var over = replay.f - o.from - end; // frames since it came to its end
+        if (o.result === 'holed' && over >= -1) {
+          var k = replay.trail ? 1 : Math.min(1, (over + 1) * 1000 / (replay.shot.fps || 30) / SINK_MS);
+          if (k < 1) drawSink(course.cup, framePos(o.frames, Math.max(0, end - 1)), i, k);
+          continue;
+        }
+        if (o.result === 'water' && over >= 0) {
+          var w = replay.trail ? 1 : Math.min(1, over * 1000 / (replay.shot.fps || 30) / SPLASH_MS);
+          if (w < 1) drawSplash(at.x, at.y, i, Math.max(1e-3, w));
+          continue;
+        }
+        drawBall(at.x, at.y, i, false);
+        onScreen.push(at);
+        continue;
+      }
       drawBall(b.x, b.y, i, false);
       onScreen.push(b);
     }
@@ -1135,9 +1162,12 @@
       var last = fr.length / 2 - 1;
       // a holed ball's last frame is the middle of the cup: the drop itself starts one frame earlier
       var sinking = replay.shot.result === 'holed' && replay.f >= (replay.trail ? last : last - 1);
-      if (replay.tail > 0 && replay.shot.result === 'water') drawSplash(p.x, p.y, shooter, replay.tail);
+      // other balls may roll on after the struck one is done: its drop or splash runs from its own end
+      var gone = replay.f > last && !replay.trail ? Math.min(1, (replay.f - last) * 1000 / (replay.shot.fps || 30) / SINK_MS) : 0;
+      var tail = Math.max(replay.tail, gone);
+      if (tail > 0 && replay.shot.result === 'water') { if (tail < 1) drawSplash(p.x, p.y, shooter, tail); }
       else if (!sinking) drawBall(p.x, p.y, shooter, false);
-      else if (!replay.trail) drawSink(course.cup, framePos(fr, Math.max(0, last - 1)), shooter, replay.tail);
+      else if (!replay.trail && tail < 1) drawSink(course.cup, framePos(fr, Math.max(0, last - 1)), shooter, tail);
       onScreen.push(p);
     }
     drawFlag(course, onScreen);
@@ -1177,6 +1207,14 @@
   function shotMessage(shot) {
     if (!shot) return '';
     var who = nameOf(shot.shooter);
+    var own = ownMessage(shot, who);
+    var knocks = othersOf(shot).filter(function (o) { return o.result !== 'stop'; }).map(function (o) {
+      return o.result === 'holed' ? tf('mg_msg_knocked_in', who, nameOf(o.seat)) : tf('mg_msg_knocked_out', nameOf(o.seat));
+    });
+    return (own ? [own] : []).concat(knocks).join(' · ');
+  }
+
+  function ownMessage(shot, who) {
     if (shot.result === 'holed') return shot.strokes === 1 ? tf('mg_msg_ace', who) : tf('mg_msg_holed', who, shot.strokes);
     if (shot.pickedUp) return tf('mg_msg_pickup', who);
     if (shot.result === 'water') return tf('mg_msg_water', who);
@@ -1311,7 +1349,7 @@
     var shot = entry.shot;
     var course = entry.state.course && entry.state.course[shot.hole];
     if (!course || !Array.isArray(shot.frames) || shot.frames.length < 2) { finish(entry); return; }
-    var nFrames = shot.frames.length / 2;
+    var nFrames = shotFrames(shot);
     var fps = shot.fps || 30;
     var shotPow = Math.max(0.2, Math.min(1, Number(shot.power) || 0.5));
     if (window.GNSfx && typeof window.GNSfx.play === 'function') {
@@ -1332,6 +1370,7 @@
       trail: reduced(),
       bounces: reduced() ? [] : extractBounces(shot.frames),
       bounceIdx: 0,
+      hits: reduced() ? [] : (shot.hits || []).slice(),
     };
     if (replay.trail) replay.f = nFrames - 1;
     message = '';
@@ -1340,23 +1379,29 @@
     rafId = requestAnimationFrame(step);
   }
 
+  // roll along every recorded point passed since the last draw, so bounces turn the ball correctly
+  function rollAlong(seat, frames, from, to) {
+    var before = framePos(frames, from);
+    var last = Math.min(Math.floor(to), frames.length / 2 - 1);
+    for (var i = Math.floor(from) + 1; i <= last; i++) {
+      var at = { x: frames[i * 2], y: frames[i * 2 + 1] };
+      rollBall(seat, at.x - before.x, at.y - before.y);
+      before = at;
+    }
+    var here = framePos(frames, to);
+    rollBall(seat, here.x - before.x, here.y - before.y);
+  }
+
   function step(now) {
     rafId = null;
     if (!replay) return;
-    var nFrames = replay.shot.frames.length / 2;
+    var nFrames = shotFrames(replay.shot);
     var u = Math.max(0, Math.min(1, (now - replay.start) / replay.dur));
     if (!replay.trail) {
-      var before = framePos(replay.shot.frames, replay.f);
-      var i0 = Math.floor(replay.f);
+      var f0 = replay.f;
       replay.f = u * (nFrames - 1);
-      // roll along every recorded point passed since the last draw, so bounces turn the ball correctly
-      for (var i = i0 + 1; i <= Math.floor(replay.f); i++) {
-        var at = { x: replay.shot.frames[i * 2], y: replay.shot.frames[i * 2 + 1] };
-        rollBall(replay.shot.shooter, at.x - before.x, at.y - before.y);
-        before = at;
-      }
-      var here = framePos(replay.shot.frames, replay.f);
-      rollBall(replay.shot.shooter, here.x - before.x, here.y - before.y);
+      rollAlong(replay.shot.shooter, replay.shot.frames, f0, replay.f);
+      othersOf(replay.shot).forEach(function (o) { rollAlong(o.seat, o.frames, Math.max(0, f0 - o.from), Math.max(0, replay.f - o.from)); });
     }
     if (u >= 1 && replay.tailMs) {
       if (!replay.tail && replay.shot.result === 'water' && window.GNSfx && typeof window.GNSfx.play === 'function') {
@@ -1370,6 +1415,12 @@
         window.GNSfx.play('wall', { volume: bEv.volume });
       }
     }
+    while (replay.hits.length && replay.f >= replay.hits[0].f) {
+      var knock = replay.hits.shift();
+      if (knock.v > 12 && window.GNSfx && typeof window.GNSfx.play === 'function') {
+        window.GNSfx.play('hit', { volume: Math.max(0.15, Math.min(1, knock.v / 500)) });
+      }
+    }
     draw();
     if (u < 1 || (replay.tailMs && replay.tail < 1)) { rafId = requestAnimationFrame(step); return; }
     var entry = replay.entry;
@@ -1381,7 +1432,7 @@
     shown = entry.state;
     dispBalls = (entry.state.balls || []).map(function (b) { return Object.assign({}, b); });
     message = shotMessage(entry.shot);
-    if (entry.shot && entry.shot.result === 'holed') {
+    if (entry.shot && (entry.shot.result === 'holed' || othersOf(entry.shot).some(function (o) { return o.result === 'holed'; }))) {
       if (window.GNSfx && typeof window.GNSfx.play === 'function') {
         window.GNSfx.play('score');
       }
@@ -1563,5 +1614,33 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
-  window.gameRenderers.set('minigolf', { init: init, render: render, whenIdle: whenIdle });
+  // 迷你高尔夫结算：名次 | 玩家 | 每洞杆数 | 总杆（沿用 pdk-score 样式）
+  function resultTable(state, r) {
+    var course = Array.isArray(state.course) ? state.course : [];
+    var scores = state.scores || [];
+    var tot = scores.map(function(row) { return (row || []).reduce(function(a, b) { return a + (b || 0); }, 0); });
+    var order = tot.map(function(_, i) { return i; }).sort(function(a, b) { return tot[a] - tot[b] || a - b; });
+    var parSum = course.reduce(function(a, c) { return a + (c.par || 0); }, 0);
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('mg_tbl_rank') + '</th><th class="pdk-name">' + r.t('mg_tbl_player') + '</th>';
+    course.forEach(function(_, k) { h += '<th class="pdk-num">' + (k + 1) + '</th>'; });
+    h += '<th class="pdk-num">' + r.t('mg_tbl_total') + '</th></tr></thead><tbody>';
+    h += '<tr><td></td><td class="pdk-name">' + r.t('mg_tbl_par') + '</td>';
+    course.forEach(function(c) { h += '<td class="pdk-num">' + c.par + '</td>'; });
+    h += '<td class="pdk-num">' + parSum + '</td></tr>';
+    order.forEach(function(i) {
+      var rank = 1 + tot.filter(function(v) { return v < tot[i]; }).length;
+      var diff = tot[i] - parSum;
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (r.winners.indexOf(i) >= 0 ? '🏆' : rank) + '</td>' + r.nameCell(i, r.winners.indexOf(i) >= 0);
+      course.forEach(function(_, k) { var v = (scores[i] || [])[k]; h += '<td class="pdk-num">' + (typeof v === 'number' ? v : '') + '</td>'; });
+      h += '<td class="pdk-num pdk-total">' + tot[i] + ' <small class="' + (diff > 0 ? 'neg' : diff < 0 ? 'pos' : '') + '">(' + (diff > 0 ? '+' + diff : diff === 0 ? 'E' : diff) + ')</small></td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  // Ties share the win: state.winners lists every seat on the lowest total
+  function result(state, r) {
+    if (Array.isArray(state.scores)) return { outcome: r.outcome(), html: r.tieLine('mg_result_tie') + resultTable(state, r) };
+  }
+
+  window.gameRenderers.set('minigolf', { result: result, init: init, render: render, whenIdle: whenIdle });
 })();

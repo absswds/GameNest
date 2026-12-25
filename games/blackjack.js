@@ -2,6 +2,8 @@
 // Multi-round chip game with simultaneous betting, sequential hit/stand/double,
 // dealer stands on soft 17, natural blackjack pays 3:2 (rounded down).
 
+const crownTop = require('./lib/top-seats');
+
 const SUITS = ['s', 'h', 'c', 'd'];
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 
@@ -118,7 +120,8 @@ function createState() {
     lastResults: null,
     continueReady: [],
     reshuffled: false,
-    winner: null
+    winner: null,
+    winners: null // everyone on the most chips
   };
 }
 
@@ -173,25 +176,7 @@ function finishGame(state) {
   state.deadline = 0;
   state.turnDeadline = 0;
   state.continueReady = [];
-  const n = state.playerCount;
-  const withChips = [];
-  for (let i = 0; i < n; i++) {
-    if ((state.chips[i] || 0) > 0) withChips.push(i);
-  }
-  if (n > 1 && withChips.length === 1) {
-    state.winner = withChips[0];
-    return;
-  }
-  let bestIdx = 0;
-  let bestChips = -1;
-  for (let i = 0; i < n; i++) {
-    const c = state.chips[i] || 0;
-    if (c > bestChips) {
-      bestChips = c;
-      bestIdx = i;
-    }
-  }
-  state.winner = bestIdx;
+  crownTop(state, state.chips); // the last one with chips has the most, too
 }
 
 function dealRound(state) {
@@ -376,6 +361,7 @@ function initGame(state, playerCount) {
   state.shoe = createShoe(state.decks);
   state.round = 0;
   state.winner = null;
+  state.winners = null;
   state.lastResults = null;
 
   startRound(state);
@@ -636,12 +622,14 @@ function playerView(state, playerIndex) {
     currentPlayer: state.currentPlayer !== undefined ? state.currentPlayer : -1,
     deadline: state.deadline || 0,
     turnDeadline: state.turnDeadline || 0,
+    msLeft: state.deadline > 0 ? Math.max(0, state.deadline - Date.now()) : 0,
     lastResults: Array.isArray(state.lastResults)
       ? state.lastResults.map(r => (r ? { ...r } : null))
       : null,
     continueReady: Array.isArray(state.continueReady) ? state.continueReady.slice() : [],
     myIndex: playerIndex,
-    winner: state.winner !== undefined ? state.winner : null
+    winner: state.winner !== undefined ? state.winner : null,
+    winners: Array.isArray(state.winners) ? state.winners.slice() : null
   };
 }
 

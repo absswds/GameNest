@@ -1,5 +1,6 @@
 // games/texas.js
 // Texas Hold'em Poker — community card poker game
+const shuffle = require('./lib/shuffle');
 const { pick } = require('./lib/i18n');
 
 const SUITS = ['s','h','c','d'];
@@ -20,13 +21,6 @@ function createDeck() {
     }
   }
   return deck;
-}
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
 }
 
 function nextActivePlayer(state, fromIndex) {
@@ -352,10 +346,12 @@ exports.createState = () => {
 // state (createState) BEFORE initGame, with the previous state and the new seat count. It does
 // nothing (fresh session: 1000 each, random dealer, hand 1) unless the previous hand finished,
 // the session is not over and at least two remaining seats still have chips.
+// newFaces: someone new sits down for this hand, so everybody starts afresh.
 // seats (optional): seats[newIndex] = the player's seat index in prev, for when seats were compacted
 // after someone left; without it the seat count must be unchanged and chips map by index.
 // Dealer = the next remaining seat clockwise (in prev's numbering) after prev's dealer that has chips.
-exports.carryOver = function(prev, next, playerCount, seats) {
+exports.carryOver = function(prev, next, playerCount, { seats, newFaces } = {}) {
+  if (newFaces) return false;
   if (!prev || !next || prev.sessionOver || prev.winner == null) return false;
   if (!Array.isArray(prev.chips)) return false;
   const oldN = prev.chips.length;

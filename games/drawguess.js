@@ -3,7 +3,9 @@
 // 房间设置: categories(词库分类) / drawTime / guessTime / wordChoices(候选词数) / customWords(自定义词)
 //           rounds(每人当几次画家，0 = 自动：人少时多轮，保证一局至少 MIN_TURNS 回合)
 const WORD_LIBRARY = require('./drawguess-words');
+const { BANKS, wordLang, entry, alsoWritten, fold } = require('./lib/word-langs');
 const { pick } = require('./lib/i18n');
+const crownTop = require('./lib/top-seats');
 const { toSimplified } = require('./lib/zh-variants');
 
 exports.name = 'drawguess';
@@ -28,23 +30,24 @@ function buildWordPool(options, lang) {
     ? options.categories
     : Object.keys(WORD_LIBRARY);
   const pool = [];
-  const useEn = lang === 'en';
-  for (const key of cats) {
+  const wordsOf = (key) => {
+    if (BANKS[lang]) return BANKS[lang].drawguess[key].map((text) => entry(text).word);
     const cat = WORD_LIBRARY[key];
-    if (!cat) continue;
-    const words = (useEn && cat.wordsEn && cat.wordsEn.length > 0) ? cat.wordsEn : cat.words;
-    pool.push(...words);
+    return (lang === 'en' && cat.wordsEn && cat.wordsEn.length > 0) ? cat.wordsEn : cat.words;
+  };
+  for (const key of cats) {
+    if (Object.prototype.hasOwnProperty.call(WORD_LIBRARY, key)) pool.push(...wordsOf(key));
   }
-  // 自定义词：逗号/换行/空格分隔，去重并入
+  // 自定义词：逗号/换行分隔；两样都没有才按空格分，这样「Polar Bear」不会被拆成两个词。去重并入
   if (typeof options.customWords === 'string' && options.customWords.trim()) {
-    options.customWords.split(/[,，\n\s]+/).forEach(w => {
+    const text = options.customWords.trim();
+    text.split(/[,，、\n]/.test(text) ? /[,，、\n]+/ : /\s+/).forEach(w => {
       const t = w.trim();
-      if (t && t.length <= 12 && !pool.includes(t)) pool.push(t);
+      if (t && t.length <= (/^[\x20-\u024f]+$/.test(t) ? 30 : 12) && !pool.includes(t)) pool.push(t);
     });
   }
   if (pool.length === 0) {
-    const fallback = WORD_LIBRARY.animal;
-    pool.push(...((useEn && fallback.wordsEn) ? fallback.wordsEn : fallback.words));
+    pool.push(...wordsOf('animal'));
   }
   return pool;
 }
@@ -62,10 +65,10 @@ function pickWords(pool, n, used) {
 }
 
 // 画笔数据来自客户端：只保留需要的字段，坐标取一位小数，限制点数和取值范围
-function sanitizeStroke(s) {
+function sanitizeStroke(s, maxPts) {
   if (!s || !Array.isArray(s.pts) || s.pts.length < 2) return null;
   const pts = [];
-  for (const p of s.pts.slice(0, MAX_STROKE_PTS)) {
+  for (const p of s.pts.slice(0, maxPts)) {
     const x = Number(p && p.x), y = Number(p && p.y);
     if (!isFinite(x) || !isFinite(y)) return null;
     pts.push({ x: Math.round(Math.max(-50, Math.min(330, x)) * 10) / 10, y: Math.round(Math.max(-50, Math.min(330, y)) * 10) / 10 });
@@ -105,11 +108,17 @@ exports.createState = () => ({
 });
 
 // 猜词比对：全角/半角统一（NFKC）、繁体转简体、忽略大小写空格和常见标点，
-// 所以「長頸鹿」「长颈鹿」「Spider Man」「spider-man」都算对
+// 所以「長頸鹿」「长颈鹿」「Spider Man」「spider-man」都算对；日语假名不分平假名片假名，西语不计重音和冠词
 function normalizeWord(value) {
-  return toSimplified(String(value || '').normalize('NFKC'))
+  return toSimplified(fold(String(value || '').normalize('NFKC')).replace(/^\s*(el|la|los|las|un|una)\s+/i, ''))
     .replace(/[\s\-_.,'"`·・!?！？。，、～~]+/g, '')
     .toLowerCase();
+}
+
+// The word itself, or another way to write it (ネコ / 猫)
+function isAnswer(state, text) {
+  const said = normalizeWord(text);
+  return [state.word, ...alsoWritten(wordLang(state), state.word)].some((w) => normalizeWord(w) === said);
 }
 
 // Seconds allowed for the current phase/step (0 = no limit). The module owns state.stepDeadline:
@@ -200,16 +209,8 @@ function startWhisperRound(state) {
   armStep(state);
 }
 
-const MAX_STROKES = 2000;
-const MAX_STROKE_POINTS = 2000;
-
-function highestScoreIndex(scores) {
-  let best = 0;
-  for (let i = 1; i < scores.length; i++) {
-    if (scores[i] > scores[best]) best = i;
-  }
-  return best;
-}
+// Longest answer that can be typed (the longest proverb in the word banks has 46 characters)
+const MAX_GUESS = 60;
 
 exports.initGame = (state, playerCount) => {
   const options = state._options || {};
@@ -221,7 +222,7 @@ exports.initGame = (state, playerCount) => {
   if (isNaN(state.guessTime) || state.guessTime < 0) state.guessTime = DEFAULTS.guessTime;
 
   const wordChoices = Math.max(1, parseInt(options.wordChoices, 10) || DEFAULTS.wordChoices);
-  const pool = buildWordPool(options, state._lang);
+  const pool = buildWordPool(options, wordLang(state));
   state.wordChoices = wordChoices;
   state.totalRounds = totalRoundsFor(options, playerCount);
   state._usedWords = [];
@@ -237,6 +238,7 @@ exports.initGame = (state, playerCount) => {
     state.chain = [];
     state.votes = {};
     state.winner = null;
+    state.winners = null;
     state.stepDeadline = 0;
     startStageRound(state);
     return;
@@ -247,6 +249,7 @@ exports.initGame = (state, playerCount) => {
   state.scores = Array(playerCount).fill(0);
   state._wordPool = pool;
   state.winner = null;
+  state.winners = null;
   startWhisperRound(state);
 };
 
@@ -274,7 +277,7 @@ function nextRound(state) {
   const total = state.totalRounds || state._playerCount;
   do {
     if (state.round >= total) {
-      state.winner = highestScoreIndex(state.scores);
+      crownTop(state, state.scores);
       state.phase = 'gameover';
       state.stepDeadline = 0;
       return;
@@ -309,7 +312,7 @@ exports.onPlayerLeft = (state, playerIndex) => {
   if (state.phase === 'gameover' || state.winner !== null) return;
   state.left = Object.assign({}, state.left, { [playerIndex]: true });
   if (state._playerCount - Object.keys(state.left).length < 2) {
-    state.winner = highestScoreIndex(state.scores);
+    crownTop(state, state.scores);
     state.phase = 'gameover';
     state.stepDeadline = 0;
     return;
@@ -346,7 +349,7 @@ exports.handleMove = (data, state, playerIndex) => {
     }
     if (state.phase === 'playing') {
       if (data.type === 'stage_stroke') {
-        const stroke = playerIndex === state.drawerIndex ? sanitizeStroke(data.stroke) : null;
+        const stroke = playerIndex === state.drawerIndex ? sanitizeStroke(data.stroke, MAX_STROKE_PTS) : null;
         if (!stroke) return 'dg_cannot_draw_now';
         if (state.strokes.length >= MAX_STAGE_STROKES) return 'dg_canvas_full';
         state.strokes.push(stroke);
@@ -367,7 +370,7 @@ exports.handleMove = (data, state, playerIndex) => {
       }
       if (data.type === 'stage_guess') {
         if (playerIndex === state.drawerIndex || state.correct[playerIndex]) return 'dg_cannot_repeat_guess';
-        if (normalizeWord(data.text) !== normalizeWord(state.word)) return 'dg_wrong_try_again';
+        if (!isAnswer(state, data.text)) return 'dg_wrong_try_again';
         state.correct[playerIndex] = true;
         state.scores[playerIndex] += scoreForGuess(state);
         state.scores[state.drawerIndex] += 1;
@@ -400,7 +403,15 @@ exports.handleMove = (data, state, playerIndex) => {
     if (step.playerIndex !== playerIndex) return 'g_not_your_turn';
     if (step.done) return 'dg_already_submitted';
     if (data.content === undefined || data.content === null) return 'dg_content_empty';
-    step.content = data.content;
+    if (step.type === 'draw') {
+      if (!Array.isArray(data.content)) return 'g_invalid_action';
+      // Sent whole, so one stroke can be long; the size of a WebSocket message is the limit
+      step.content = data.content.map(s => sanitizeStroke(s)).filter(Boolean);
+    } else {
+      const text = typeof data.content === 'string' ? data.content.trim().slice(0, MAX_GUESS) : '';
+      if (!text) return 'dg_content_empty';
+      step.content = text;
+    }
     step.done = true;
     advanceStep(state);
     return null;
@@ -509,8 +520,8 @@ exports.playerView = (state, playerIndex) => {
     view.myTask = null;
     return view;
   }
-  // _options 含 customWords —— 选中的词可能正是自定义词，进行中阶段必须隐藏
-  if (state.phase !== 'reveal') delete view._options;
+  // _options 含 customWords —— 选中的词可能正是自定义词，所有阶段都必须隐藏
+  delete view._options;
 
   if (state.phase === 'choosing') {
     const isChooser = state.chain[0] && state.chain[0].playerIndex === playerIndex;

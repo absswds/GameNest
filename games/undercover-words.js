@@ -5,6 +5,8 @@
 
 const PAIRS_ZH = require('./undercover-words-zh-1').concat(require('./undercover-words-zh-2'));
 const PAIRS_EN = require('./undercover-words-en');
+// Other languages: { pairs, blank } each; `lang` below is wordLang(state) of lib/word-langs.js
+const MORE = { ja: require('./lib/words/undercover-ja'), ko: require('./lib/words/undercover-ko'), es: require('./lib/words/undercover-es') };
 
 const BLANK_HINTS_ZH = [
   '大家平时应该都见过',
@@ -29,21 +31,23 @@ const BLANK_HINTS_EN = [
 ];
 
 // word (lowercase for EN) -> every pair that contains it (a few words appear in several pairs)
-const PAIR_MAP = new Map();
 function indexPairs(list) {
+  const map = new Map();
   for (const p of list) {
     for (const w of [p.a, p.b]) {
       const k = w.toLowerCase();
-      if (!PAIR_MAP.has(k)) PAIR_MAP.set(k, []);
-      PAIR_MAP.get(k).push(p);
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(p);
     }
   }
+  return map;
 }
-indexPairs(PAIRS_ZH);
-indexPairs(PAIRS_EN);
+const PAIR_MAP = indexPairs(PAIRS_ZH.concat(PAIRS_EN));
+// Kept apart: a Japanese word can be written like a Chinese one, a Spanish one like an English one
+const MORE_MAPS = Object.fromEntries(Object.entries(MORE).map(([lang, bank]) => [lang, indexPairs(bank.pairs)]));
 
 function getWordList(lang, wordDiff) {
-  const list = lang === 'en' ? PAIRS_EN : PAIRS_ZH;
+  const list = MORE[lang] ? MORE[lang].pairs : lang === 'en' ? PAIRS_EN : PAIRS_ZH;
   const d = { easy: 1, normal: 2, hard: 3 }[wordDiff];
   if (!d) return list;
   const sub = list.filter((p) => p.diff === d);
@@ -51,13 +55,13 @@ function getWordList(lang, wordDiff) {
 }
 
 // every pair that contains `word` (a few words appear in several pairs)
-function getPairsForWord(word) {
-  return (word && PAIR_MAP.get(String(word).toLowerCase())) || [];
+function getPairsForWord(word, lang) {
+  return (word && (MORE_MAPS[lang] || PAIR_MAP).get(String(word).toLowerCase())) || [];
 }
 
 // other (optional): the opposing word, used to pick the right pair when a word is in several pairs
-function getPairForWord(word, other) {
-  const cands = getPairsForWord(word);
+function getPairForWord(word, other, lang) {
+  const cands = getPairsForWord(word, lang);
   if (!cands.length) return null;
   if (other && cands.length > 1) {
     const o = String(other).toLowerCase();
@@ -67,10 +71,14 @@ function getPairForWord(word, other) {
   return cands[0];
 }
 
+function getBlankHints(lang) {
+  return MORE[lang] ? MORE[lang].blank : lang === 'en' ? BLANK_HINTS_EN : BLANK_HINTS_ZH;
+}
+
 // Hints (vague -> explicit) that describe `word`; blank hints when word is empty or unknown.
 function getHintsForWord(word, lang, other) {
-  const fallback = lang === 'en' ? BLANK_HINTS_EN : BLANK_HINTS_ZH;
-  const pair = getPairForWord(word, other);
+  const fallback = getBlankHints(lang);
+  const pair = getPairForWord(word, other, lang);
   if (!pair) return fallback;
   return String(word).toLowerCase() === pair.a.toLowerCase() ? pair.hintsA : pair.hintsB;
 }
@@ -80,6 +88,8 @@ module.exports = {
   PAIRS_EN,
   BLANK_HINTS_ZH,
   BLANK_HINTS_EN,
+  MORE,
+  getBlankHints,
   getWordList,
   getHintsForWord,
   getPairForWord,

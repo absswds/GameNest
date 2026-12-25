@@ -43,6 +43,7 @@ function makeSnake(index, spawn) {
     body,
     direction: spawn.direction,
     nextDirection: spawn.direction,
+    thenDirection: null, // a second turn, taken one step later
     alive: true,
     score: 0,
   };
@@ -83,8 +84,15 @@ exports.handleMove = (data, state, playerIndex) => {
   if (!snake.alive) return 'sb_you_are_out';
   const direction = data && data.direction;
   if (!DIRECTIONS[direction]) return 'sb_invalid_direction';
+  // Two quick turns between two steps (up, then left to double back): the second one waits for the step after
+  const turning = snake.nextDirection !== snake.direction;
+  if (turning && direction !== snake.nextDirection && DIRECTIONS[direction].opposite !== snake.nextDirection) {
+    snake.thenDirection = direction;
+    return null;
+  }
   if (DIRECTIONS[direction].opposite === snake.direction) return 'sb_cannot_reverse';
   snake.nextDirection = direction;
+  snake.thenDirection = null;
   return null;
 };
 
@@ -140,6 +148,8 @@ exports.tick = state => {
   moving.forEach(snake => {
     const next = nextHeads.get(snake.player);
     snake.direction = snake.nextDirection;
+    snake.nextDirection = snake.thenDirection || snake.direction;
+    snake.thenDirection = null;
     if (crashes.has(snake.player)) {
       snake.alive = false;
       return;

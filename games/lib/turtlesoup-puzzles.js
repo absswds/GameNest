@@ -666,15 +666,17 @@ const RAW_PUZZLES = [
   },
 ];
 
+// Other languages, by id: { title, soup, truth, keys, hints }
+const MORE = { ja: require('./words/soup-ja'), ko: require('./words/soup-ko'), es: require('./words/soup-es') };
+
 const LEVELS = ['easy', 'normal', 'hard'];
 
 function getPuzzles(level, lang) {
   const lv = LEVELS.includes(level) ? level : 'mix';
-  const lng = lang === 'en' ? 'en' : 'zh';
   return RAW_PUZZLES
     .filter((p) => lv === 'mix' || p.level === lv)
     .map((p) => {
-      const text = p[lng] || p.zh;
+      const text = (MORE[lang] && MORE[lang][p.id]) || (lang === 'zh' ? p.zh : p.en);
       return {
         id: p.id,
         level: p.level,

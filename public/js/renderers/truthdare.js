@@ -6,8 +6,11 @@
 
   window.gameRenderers = window.gameRenderers || new Map();
 
+  var shown = null; // the card on the table: it only pops when it is a new one
+
   window.gameRenderers.set('truthdare', {
     init: function(container) {
+      shown = null;
       container.innerHTML = '' +
         '<div class="td-shell">' +
           '<div class="td-hero">' +
@@ -16,7 +19,7 @@
             '<p>' + t('td_desc') + '</p>' +
           '</div>' +
           '<div class="td-card" id="tdCard">' +
-            '<div class="td-card-type" id="tdCardType">READY</div>' +
+            '<div class="td-card-type" id="tdCardType"></div>' +
             '<div class="td-card-text" id="tdCardText">' + t('td_card_prompt') + '</div>' +
             '<div class="td-card-deck" id="tdCardDeck">' + t('td_card_deck') + '</div>' +
           '</div>' +
@@ -33,6 +36,8 @@
         '</div>';
 
       injectStylesOnce('truthdare-styles', '' +
+          '#boardArea:has(.td-shell){width:100%;}.board-wrap:has(.td-shell){align-items:flex-start;}' + // or the card is as wide as its question
+          '.td-card-type:empty{display:none;}' +
           '.td-shell{width:100%;max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:14px;align-items:center;}' +
           '.td-hero{text-align:center;background:var(--surface);border:1px solid var(--border);border-radius:22px;padding:18px 18px 16px;box-shadow:var(--shadow-sm);width:100%;box-sizing:border-box;}' +
           '.td-kicker{display:inline-flex;padding:4px 10px;border-radius:999px;background:rgba(200,164,92,.12);color:var(--accent);font-size:12px;font-weight:800;letter-spacing:.08em;}' +
@@ -63,8 +68,11 @@
           '.td-history-badge.truth{background:#3b5b92;}.td-history-badge.dare{background:#b85f4a;}' +
           '.td-history-meta{color:var(--text-muted);font-size:12px;margin-top:2px;}' +
           '@keyframes tdPop{0%{transform:scale(.98);opacity:.85;}60%{transform:scale(1.015);}100%{transform:scale(1);opacity:1;}}' +
-          '@media(orientation:landscape) and (max-height:540px){.td-hero{display:none;}.td-card{min-height:0;padding:14px 20px;}.td-card-type{margin-bottom:6px;}.td-card-text{font-size:19px;}.td-card-deck{margin-top:6px;}.td-btn{padding:11px 8px;}}' +
-          '@media(max-width:520px){.td-actions{grid-template-columns:1fr;}.td-card-text{font-size:22px;}.td-hero h2{font-size:23px;}.td-card{min-height:200px;}}');
+          '@media(orientation:landscape) and (max-height:540px){.td-hero{display:none;}.td-card{min-height:0;padding:14px 20px;}.td-card-type{margin-bottom:6px;}.td-card-text{font-size:19px;}.td-card-deck{margin-top:6px;}.td-btn{padding:11px 8px;}' +
+            // the cards drawn before stand beside the card: below it they would be off the screen
+            '.td-shell{max-width:none;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-template-rows:1fr auto auto;gap:8px 14px;align-items:stretch;}' +
+            '.td-history-wrap{grid-column:2;grid-row:1/4;height:0;min-height:100%;display:flex;flex-direction:column;}.td-history{max-height:none;flex:1;min-height:0;}.td-card{min-height:calc(100vh - 260px);}}' +
+          '@media(max-width:520px){.td-actions{gap:8px;}.td-btn{padding:15px 4px;font-size:15px;}.td-card-text{font-size:22px;}.td-hero h2{font-size:23px;}.td-card{min-height:200px;}}');
     },
 
     render: function(state, container, playerIndex) {
@@ -77,13 +85,17 @@
 
       if (state && state.currentCard && cardEl && typeEl && textEl && deckEl) {
         var card = state.currentCard;
-        cardEl.className = 'td-card ' + card.kind + ' pop';
-        setTimeout(function() { if (cardEl) cardEl.classList.remove('pop'); }, 360);
+        var key = [state.history ? state.history.length : 0, card.player, card.text].join('|');
+        if (key !== shown) {
+          cardEl.className = 'td-card ' + card.kind + (shown === null ? '' : ' pop');
+          setTimeout(function() { if (cardEl) cardEl.classList.remove('pop'); }, 360);
+        }
+        shown = key;
         typeEl.textContent = card.kind === 'truth' ? t('td_truth') : t('td_dare');
         textEl.textContent = pickCardText(card);
         var playerName = window.getPlayerName ? window.getPlayerName(card.player) : t('player') + (card.player + 1);
         deckEl.textContent = playerName + ' ' + t('td_drawn_by') + ' · ' + pickDeckName(card);
-      }
+      } else if (shown === null) shown = ''; // nothing drawn yet: the first card may pop
 
       if (hintEl) {
         var deckCount = state && state.enabledDecks ? state.enabledDecks.length : 0;
@@ -115,17 +127,13 @@
   };
 
   function getViewerLang() {
-    return (typeof localStorage !== 'undefined' && localStorage.getItem('lang')) || 'zh';
+    return window.__ACTIVE_LANG || 'zh';
   }
   function pickCardText(card) {
-    return getViewerLang() === 'en' ? (card.textEn || card.text || '') : (card.text || '');
+    return window._pick(card.text, card.textEn) || '';
   }
   function pickDeckName(card) {
-    return getViewerLang() === 'en' ? (card.deckNameEn || card.deckName || card.deck || '') : (card.deckName || card.deck || '');
+    return window._pick(card.deckName || card.deck, card.deckNameEn) || '';
   }
-  function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, function(ch) {
-      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-    });
-  }
+  var escapeHtml = window.escapeHtml;
 })();

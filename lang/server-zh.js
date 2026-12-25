@@ -24,7 +24,12 @@ module.exports = {
   'host_only_restart': '只有房主可以重新开局',
   'game_not_playing': '游戏尚未开始',
   'host_only_return_midgame': '对局进行中只有房主可以返回房间',
+  'host_only_change_game': '只有房主可以换游戏',
+  'too_many_for_game': '这个游戏最多 %s 人，现在人太多了',
   'spectator_wait': '本局进行中，你在观战，下一局自动加入',
+  'hint_off': '房主关掉了提示',
+  'hint_used_up': '这局的提示用完了',
+  'hint_none': '这一步我也拿不准，你自己定吧',
   'swap_own_seat_only': '只能调整自己的座位',
 
   // Common gameplay errors
@@ -60,6 +65,12 @@ module.exports = {
   // Connect 4 (c4_)
   'c4_invalid_column': '无效的列',
   'c4_column_full': '该列已满',
+  'c4_pop_disabled': '本局未开启底部弹出',
+  'c4_cannot_pop': '最底下一行的这个位置没有你的棋子',
+  'c4_bomb_disabled': '本局未开启炸弹消子',
+  'c4_bomb_used': '你的炸弹已经用过了',
+  'c4_invalid_target': '无效的目标位置',
+  'c4_cannot_bomb': '只能炸掉对方的棋子',
 
   // Da Vinci Code (dv_)
   'dv_choose_joker_position': '请选择万能牌插入位置',
@@ -214,6 +225,16 @@ module.exports = {
   'mp_cannot_end_turn': '还不能结束回合',
   'mp_unknown_action': '未知操作',
   'mp_insufficient_funds': '余额不足',
+  'mp_no_pending_trade': '现在没有待回应的交易',
+  'mp_not_trade_recipient': '这笔交易不是提给你的',
+  'mp_not_trade_sender': '只有提出交易的人能取消',
+  'mp_invalid_trade_assets': '交易里的地产已经变动，交易作废',
+  'mp_trade_already_pending': '已经有一笔交易在等回应',
+  'mp_trade_pending': '先等这笔交易有结果',
+  'mp_trade_invalid_target': '不能和这位玩家交易',
+  'mp_trade_no_assets': '交易里至少要有地产或现金',
+  'mp_group_has_houses': '这个颜色的地产盖了房，不能交易',
+  'mp_trade_limit': '这回合已经提了 3 次交易',
   'fc_plane_already_home': '这架飞机已经到家了',
   'fc_must_roll_6_to_launch': '只有掷到6才能起飞',
 
@@ -226,6 +247,14 @@ module.exports = {
   'gk_out_of_bounds': '超出棋盘范围',
   'gk_position_occupied': '该位置已被占用',
   'gk_forbidden': '黑棋禁手（三三、四四或长连）不能下这里',
+  'gk_skills_disabled': '本局未开启技能模式',
+  'gk_invalid_skill': '无效的技能',
+  'gk_skill_not_owned': '你没有这个技能',
+  'gk_skill_used': '这个技能已经用过了',
+  'gk_skills_locked': '双方各落满 3 子后才能使用技能',
+  'gk_invalid_target': '无效的目标棋子',
+  'gk_cell_sealed': '该位置已被封锁',
+  'gk_double_no_five': '双子的第二颗不能连成五子',
 
   // Go 9x9 (go_)
   'go_out_of_bounds': '超出棋盘',
@@ -278,6 +307,9 @@ module.exports = {
 
   // Suika Battle (sk_)
   'sk_you_are_out': '你已出局',
+  'sk_items_off': '当前房间未开启道具战',
+  'sk_no_item': '没有这个道具',
+  'sk_invalid_target': '无效的道具目标',
 
   // 24 Point (tf_)
   'tf_round_ended_wait_next': '本轮已结束，等待下一轮',
@@ -298,6 +330,10 @@ module.exports = {
   'uno_cannot_play_card': '不能出这张牌',
   'uno_invalid_color': '颜色无效',
   'uno_need_swap_target': '出7换牌需要指定另一位玩家',
+  'uno_target_eliminated': '该玩家已被淘汰',
+  'uno_eliminated_err': '你已被淘汰，不能再操作',
+  'uno_no_roulette_pending': '当前没有待结算的颜色轮盘',
+  'uno_must_draw_or_stack_higher': '必须摸牌或出数值不低于当前的罚抽牌叠加',
 
   // Tic Tac Toe (ttt_)
   'ttt_invalid_cell': '无效的落子位置',
@@ -312,6 +348,15 @@ module.exports = {
   'bs_invalid_placement': '无效的船只放置',
   'bs_out_of_bounds': '坐标超出边界',
   'bs_already_shot': '已经射击过这里',
+  'bs_skills_off': '本房间未开启船长技能模式',
+  'bs_invalid_captain': '无效的船长',
+  'bs_invalid_skill': '无效的技能',
+  'bs_not_enough_energy': '能量不足',
+  'bs_wrong_captain': '这不是你船长的绝技',
+  'bs_no_valid_targets': '没有可用目标',
+  'bs_invalid_ship': '无效的船只',
+  'bs_ship_sunk': '这艘船已经沉没了',
+  'bs_already_shielded': '这艘船已有护盾',
 
   // Chess (ch_)
   'ch_invalid_move': '无效走法',
@@ -487,4 +532,26 @@ module.exports = {
   'ts_invalid_target': '请选择在座的非主持人玩家',
   'ts_key_not_found': '这个关键点尚未勾出，无法撤回',
   'ts_no_hints_left': '本轮提示已经全部放出了',
+
+  // Jungle (jg_), Wall Race (wr_)
+  'jg_not_your_piece': '那不是你的棋子',
+  'jg_illegal_move': '这个棋子不能走到那里',
+  'cw_clue_length': '暗号要 1～20 个字',
+  'cw_one_word': '暗号只能是一个词，不能有空格和标点',
+  'cw_clue_on_board': '暗号不能和桌上的词重复，也不能是它的一部分',
+  'cw_chief_only': '现在等情报员给暗号',
+  'cw_chief_silent': '情报员不能翻牌，也别给表情提示',
+  'ml_not_leader': '现在轮到队长挑人',
+  'ml_team_size': '出发的人数不对',
+  'ml_voted': '你已经选过了',
+  'ml_not_in_team': '你不在这次的队伍里',
+  'ml_crew_cannot_fail': '队员只能好好完成任务',
+  'ml_not_guesser': '由指定的内鬼来指认',
+  'wr_no_walls': '你的墙用完了',
+  'wr_wall_blocked': '这里放不下墙：不能和别的墙重叠或交叉',
+  'wr_must_leave_path': '不能把人完全堵死，至少要留一条路',
+  'wr_illegal_step': '不能走到那里',
+  'seat_player': '玩家%s',
+  'seat_bot': '电脑%s',
+  'seat_standin': '%s(电脑)',
 };

@@ -284,6 +284,7 @@ function createEnv(lang = 'zh') {
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -453,10 +454,10 @@ test('rummikub renderer: tile tap in table set picks targetSet, shows 破冰 12/
   assert.equal(box.querySelector('#rkBreakBadge').textContent, '破冰 12/30');
   assert.equal(box.querySelector('#rkUndoBtn').disabled, false);
 
-  // Select hand tile red-6 (1 tile) and joker (wild counts 30)
+  // A joker on its own has no points yet: in the first meld it counts as the tile it stands for
   const handTiles = box.querySelector('#rkHand').querySelectorAll('.rk-tile');
   handTiles[1].click(); // select joker
-  assert.ok(box.querySelector('#rkStatus').textContent.includes('30 分'));
+  assert.ok(box.querySelector('#rkStatus').textContent.includes('0+★ 分'));
   handTiles[1].click(); // unselect joker
   handTiles[0].click(); // select red-6
 
@@ -510,6 +511,65 @@ test('rummikub renderer: manipulate mode step-by-step Undo reverts last box move
   assert.equal(box.querySelectorAll('.rk-box[data-box]').length, 1);
   assert.equal(box.querySelector('.rk-box[data-box="0"]').querySelectorAll('.rk-tile').length, 4);
   assert.equal(box.querySelector('#rkManipUndoBtn').disabled, true);
+});
+
+test('rummikub renderer: points shown for a selection are the points the server gives', () => {
+  const env = createEnv('en');
+  env.loadScript('public/js/renderers/rummikub.js');
+  const rkR = env.win.gameRenderers.get('rummikub');
+  const box = env.doc.createElement('div');
+  env.doc.body.appendChild(box);
+  rkR.init(box);
+  const J0 = { color: 'joker', num: 0, id: 'joker-0', wild: true };
+  const J1 = { color: 'joker', num: 0, id: 'joker-1', wild: true };
+  const red = (n) => rkTile('red', n);
+  const picks = [
+    [red(5), red(6), J0], [J0, red(5), red(6)], [red(12), red(13), J0], [red(4), J0, red(6)],
+    [red(5), J0, J1], [J0, J1, red(2)], [J0, red(8), J1], [red(1), J0, J1], [red(13), J0, J1],
+    [rkTile('red', 7), rkTile('blue', 7), J0], [rkTile('red', 7), J0, rkTile('blue', 7), J1],
+    [red(6), red(5), red(4)], [red(3), red(4), red(5)],
+  ];
+  for (const pick of picks) {
+    const s = rk.createState();
+    rk.initGame(s, 2);
+    s.hands[0] = pick.concat(rkTile('black', 1, 'b'));
+    s.table = [];
+    s.meldPending = { score: -100, table: [], hand: [] }; // far from 30, so the score stays readable
+    rkR.render(rk.playerView(s, 0), box, 0, null);
+    for (const t of pick) box.querySelector('#rkHand').querySelector('.rk-tile[data-id="' + t.id + '"]').click();
+    const shown = box.querySelector('#rkStatus').textContent;
+    box.querySelector('#rkPlayBtn').click();
+    const move = env.moves.pop();
+    assert.equal(rk.handleMove(move, s, 0), null);
+    const m = /\((\d+) pts\)/.exec(shown);
+    assert.equal(m && Number(m[1]), s.meldPending.score + 100, pick.map((t) => t.id).join(' ') + ' -> ' + shown);
+  }
+});
+
+test('rummikub renderer: a refused rearrangement keeps the boxes the player made', () => {
+  const env = createEnv('en');
+  env.loadScript('public/js/renderers/rummikub.js');
+  const rkR = env.win.gameRenderers.get('rummikub');
+  const box = env.doc.createElement('div');
+  env.doc.body.appendChild(box);
+  rkR.init(box);
+  const state = {
+    phase: 'manipulate', currentPlayer: 0, winner: null, requireBreak: true,
+    hasBroken: [true, true], playedThisTurn: [false, false], pool: new Array(10).fill(null),
+    table: [[1, 2, 3, 4, 5, 6].map((n) => rkTile('red', n))],
+    hands: [[rkTile('blue', 10)], [null]],
+  };
+  rkR.render(state, box, 0, null);
+  // Split the run in two, using no tile of the hand: the server answers rk_use_at_least_one_own
+  const tap = (sel) => box.querySelector(sel).click();
+  tap('.rk-tile[data-id="red-4-a"]'); tap('.rk-box-new');
+  tap('.rk-tile[data-id="red-5-a"]'); tap('.rk-box[data-box="1"]');
+  tap('.rk-tile[data-id="red-6-a"]'); tap('.rk-box[data-box="1"]');
+  box.querySelector('#rkSubmitBtn').click();
+  assert.equal(env.moves.length, 1);
+  rkR.render(state, box, 0, null); // any later broadcast of the unchanged state
+  assert.equal(box.querySelectorAll('.rk-box[data-box]').length, 2);
+  assert.equal(box.querySelector('#rkManipUndoBtn').disabled, false);
 });
 
 test('blackjack continue-gating: 1 human does not advance; all humans or bots+human or deadline does', () => {

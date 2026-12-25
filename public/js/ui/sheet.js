@@ -150,6 +150,7 @@
     function close() {
       if (destroyed || backdrop.hidden || isClosing) return;
       cancelAnims();
+      dragState = null;
       isClosing = true;
       document.removeEventListener('keydown', onKeyDown);
 
@@ -208,15 +209,18 @@
     // Swipe-down to dismiss on handle, header, or body (when scrolled to top)
     var dragState = null;
 
-    function startDrag(clientY, fromBody) {
-      if (!isOpen() || isCenteredDialog()) return;
-      if (fromBody && bodyEl.scrollTop > 0) return;
-      cancelAnims();
-      dragState = { startY: clientY, dy: 0, active: false, fromBody: fromBody };
+    function startDrag(clientY, fromBody, pointerId, target) {
+      if (!isOpen() || isCenteredDialog() || dragState) return;
+      if (fromBody) {
+        if (bodyEl.scrollTop > 0) return;
+        if (target && target.closest && target.closest('input, textarea, select, [contenteditable], .ui-seg, .np-sets, .gp-cats')) return;
+      }
+      dragState = { startY: clientY, dy: 0, active: false, fromBody: fromBody, pointerId: pointerId };
     }
 
-    function moveDrag(clientY, preventDefault) {
+    function moveDrag(clientY, preventDefault, pointerId) {
       if (!dragState) return;
+      if (pointerId !== undefined && dragState.pointerId !== pointerId) return;
       var dy = clientY - dragState.startY;
       if (!dragState.active) {
         if (dy <= 6) return;
@@ -224,6 +228,7 @@
           dragState = null;
           return;
         }
+        cancelAnims();
         dragState.active = true;
       }
       if (dy < 0) dy = 0;
@@ -233,8 +238,9 @@
       backdrop.style.opacity = String(Math.max(0.2, 1 - dy / 300));
     }
 
-    function endDrag() {
+    function endDrag(pointerId) {
       if (!dragState) return;
+      if (pointerId !== undefined && dragState.pointerId !== pointerId) return;
       var wasActive = dragState.active;
       var dy = dragState.dy;
       dragState = null;
@@ -260,14 +266,15 @@
       if (window.PointerEvent) {
         target.addEventListener('pointerdown', function(e) {
           if (e.button !== undefined && e.button !== 0) return;
+          if (e.isPrimary === false) return;
           if (e.target && e.target.closest && e.target.closest('.ui-sheet-close')) return;
-          startDrag(e.clientY, fromBody);
+          startDrag(e.clientY, fromBody, e.pointerId, e.target);
         });
       } else {
         target.addEventListener('touchstart', function(e) {
-          if (!e.touches || !e.touches[0]) return;
+          if (!e.touches || e.touches.length !== 1) return;
           if (e.target && e.target.closest && e.target.closest('.ui-sheet-close')) return;
-          startDrag(e.touches[0].clientY, fromBody);
+          startDrag(e.touches[0].clientY, fromBody, undefined, e.target);
         }, { passive: true });
       }
     }
@@ -280,9 +287,9 @@
     var onEnd = null;
     if (window.PointerEvent) {
       onMove = function(e) {
-        moveDrag(e.clientY, function() { if (e.cancelable) e.preventDefault(); });
+        moveDrag(e.clientY, function() { if (e.cancelable) e.preventDefault(); }, e.pointerId);
       };
-      onEnd = endDrag;
+      onEnd = function(e) { endDrag(e.pointerId); };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onEnd);
       window.addEventListener('pointercancel', onEnd);
@@ -291,7 +298,7 @@
         if (!e.touches || !e.touches[0]) return;
         moveDrag(e.touches[0].clientY, function() { if (e.cancelable) e.preventDefault(); });
       };
-      onEnd = endDrag;
+      onEnd = function() { endDrag(); };
       window.addEventListener('touchmove', onMove, { passive: false });
       window.addEventListener('touchend', onEnd);
       window.addEventListener('touchcancel', onEnd);

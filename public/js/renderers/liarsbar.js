@@ -45,10 +45,7 @@
   var _prevPile = null; // pile size on the previous render, null before the first
   var _selfIdx = -1;
 
-  function isReduced() {
-    if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  var isReduced = window.reducedMotion;
 
   function rawName(i) {
     if (window.getPlayerName) return window.getPlayerName(i);

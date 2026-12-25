@@ -22,5 +22,5 @@ test('snake: sideways phones use the same three-part layout as fullscreen', () =
   const src = read('renderers/snakebattle.js');
   assert.match(src, /function isWide\(\)/);
   assert.ok(src.includes('.sb-shell.sb-wide{'));
-  assert.equal((src.match(/body\.gn-fs \.sb-/g) || []).length, 1, 'only the exit-button padding is fullscreen-only');
+  assert.equal((src.match(/body\.gn-fs \.sb-/g) || []).length, 2, 'only the padding for the exit button is fullscreen-only, once lying down and once upright');
 });

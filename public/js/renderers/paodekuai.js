@@ -70,9 +70,7 @@
     return String(t(key)).replace(/%s/g, function () { return args.length ? args.shift() : ''; });
   }
 
-  function esc(v) {
-    return window.CardTable.esc(v);
-  }
+  var esc = window.escapeHtml;
 
   function playerName(idx) {
     if (window.getPlayerName) return window.getPlayerName(idx);
@@ -148,7 +146,9 @@
     var title = isMatchEnd ? t('pdk_match_end_title') : tf('pdk_round_end_title', s.currentRound || 1);
     var html = '<div class="ct-panel pdk-settle"><div class="pdk-settle-title">' + esc(title) + '</div>';
     var headWinner = isMatchEnd ? s.winner : (rr && rr.winner);
-    if (headWinner != null && headWinner >= 0) {
+    if (isMatchEnd && s.winners && s.winners.length > 1) {
+      html += '<div class="pdk-settle-sub">' + esc(t('chd_result_tie')) + '</div>';
+    } else if (headWinner != null && headWinner >= 0) {
       var wName = headWinner === selfIdx ? t('pdk_you') : playerName(headWinner);
       html += '<div class="pdk-settle-sub">' + esc(tf(isMatchEnd ? 'pdk_match_winner' : 'pdk_round_winner', wName)) + '</div>';
     }
@@ -376,6 +376,10 @@
       return;
     }
     if (s.phase === 'matchEnd' || s.winner != null) {
+      if (s.winners && s.winners.length > 1) {
+        window.CardTable.status(table, esc(t('chd_result_tie')), s.winners.indexOf(selfIdx) >= 0);
+        return;
+      }
       var mw = s.winner;
       var mwName = mw === selfIdx ? t('pdk_you') : (mw != null && mw >= 0 ? playerName(mw) : '');
       window.CardTable.status(table, mwName ? esc(tf('pdk_match_winner', mwName)) : esc(t('pdk_match_end_title')), selfIdx >= 0 && mw === selfIdx);
@@ -432,7 +436,33 @@
     window.CardTable.refreshHand(table);
   }
 
+  // 跑得快结算：名次 | 玩家 | 每局得分 | 总分，按总分降序，你自己那行高亮
+  function resultTable(state, r) {
+    var cum = state.cumulativeScore;
+    if (!Array.isArray(cum)) return '';
+    var rounds = Array.isArray(state.roundHistory) ? state.roundHistory : [];
+    var order = cum.map(function(_, i) { return i; }).sort(function(a, b) { return cum[b] - cum[a] || a - b; });
+    function num(v) { v = v || 0; return '<td class="pdk-num ' + (v < 0 ? 'neg' : v > 0 ? 'pos' : '') + '">' + (v > 0 ? '+' + v : v) + '</td>'; }
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('pdk_tbl_rank') + '</th><th class="pdk-name">' + r.t('pdk_tbl_player') + '</th>';
+    rounds.forEach(function(rh) { h += '<th class="pdk-num">' + r.esc(r.t('pdk_result_round').replace('%s', rh.round)) + '</th>'; });
+    h += '<th class="pdk-num">' + r.t('pdk_tbl_total') + '</th></tr></thead><tbody>';
+    order.forEach(function(i) {
+      var rank = 1 + cum.filter(function(v) { return v > cum[i]; }).length;
+      var top = r.winners.indexOf(i) >= 0;
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (top ? '🏆' : rank) + '</td>' + r.nameCell(i, top);
+      rounds.forEach(function(rh) { h += num((rh.scores || [])[i]); });
+      h += num(cum[i]).replace('class="pdk-num', 'class="pdk-num pdk-total') + '</tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  function result(state, r) {
+    var n = (state.cumulativeScore || []).length;
+    return { outcome: r.outcome(n), html: r.tieLine('chd_result_tie', n) + resultTable(state, r) };
+  }
+
   window.gameRenderers.set('paodekuai', {
+    result: result,
     init: function (container) {
       if (window._pdkTimer) { clearInterval(window._pdkTimer); window._pdkTimer = null; }
       window.injectStylesOnce('pdk-styles', STYLES);

@@ -42,8 +42,27 @@
     return false;
   }
 
+  // Points of a set for the first meld, as the server counts them (setLayout in games/rummikub.js):
+  // a joker is worth the tile it stands for, so tiles must be in the order they will be sent.
+  // null when they do not form a set.
+  function clientMeldPoints(tiles) {
+    if (!clientValidSet(tiles)) return null;
+    var n = tiles.length;
+    var nums = tiles.filter(function(t){ return !t.wild; }).map(function(t){ return t.num; });
+    var low = Math.min.apply(null, nums);
+    if (nums.length >= 2 && Math.max.apply(null, nums) === low) return low * n;
+    var first = 0;
+    while (tiles[first].wild) first++;
+    var start = tiles[first].num - first;
+    var inOrder = start >= 1 && start + n - 1 <= 13 &&
+      tiles.every(function(t, i){ return t.wild || t.num === start + i; });
+    if (!inOrder) start = Math.min(low, 14 - n); // jokers fill the gaps, then go up to 13, then below
+    return n * start + n * (n - 1) / 2;
+  }
+
   // Look: green felt table that fills the stage, ivory tiles (coloured number + dot), wooden rack for the hand.
   var STYLES = '' +
+    '#boardArea:has(.rk-game){width:100%;}' + // or the table grows with every set laid on it
     '.rk-game{--tw:36px;--th:50px;--tf:20px;--hw:42px;--hh:58px;--hf:24px;width:100%;max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:8px;min-height:420px;}' +
     '.rk-opponents{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;}' +
     '.rk-opp{background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:4px 12px 4px 6px;display:flex;align-items:center;gap:8px;transition:border-color .2s,box-shadow .2s;}' +
@@ -63,7 +82,6 @@
     '.rk-table-set{display:flex;gap:3px;padding:5px;background:rgba(0,0,0,.18);max-width:100%;box-sizing:border-box;flex-wrap:wrap;border-radius:10px;border:1.5px solid rgba(255,255,255,.08);position:relative;transition:border-color .2s,box-shadow .2s;}' +
     '.rk-table-set[data-set]{cursor:pointer;border-style:dashed;border-color:rgba(233,217,168,.45);}' +
     '.rk-table-set.sel-target{border-style:solid;border-color:#7fd19a;box-shadow:0 0 0 3px rgba(127,209,154,.25);}' +
-    '.rk-table-set.set-invalid{border-color:#e74c3c;}' +
     '.rk-set-idx{position:absolute;top:-8px;left:-6px;background:#e9d9a8;color:#2a2418;font-size:10px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;}' +
     '.rk-tile{width:var(--tw);height:var(--th);border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-weight:900;background:linear-gradient(180deg,#fffdf6 0%,#f4ecda 100%);border:1px solid rgba(60,45,20,.18);box-shadow:0 3px 0 #cdbf9f,0 4px 8px rgba(0,0,0,.22);flex-shrink:0;cursor:pointer;position:relative;font-family:"Nunito",system-ui,sans-serif;transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s;user-select:none;-webkit-user-select:none;}' +
     '.rk-tile::after{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85;}' +
@@ -78,7 +96,7 @@
     '.rk-hand-wrap::after{content:"";position:absolute;left:8px;right:8px;bottom:6px;height:4px;border-radius:2px;background:rgba(0,0,0,.25);}' +
     '.rk-hand{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;min-height:var(--hh);padding-top:8px;}' +
     '.rk-hand .rk-tile{width:var(--hw);height:var(--hh);}.rk-hand .rk-tile .rk-num{font-size:var(--hf);}' +
-    '.rk-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;}.rk-actions .btn{flex:1 1 0;width:auto;min-width:0;max-width:240px;min-height:44px;padding:8px 6px;font-size:15px;border-radius:12px;white-space:nowrap;}' +
+    '.rk-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;}.rk-actions .btn{flex:1 1 auto;width:auto;min-width:0;max-width:240px;min-height:44px;padding:8px 6px;font-size:15px;border-radius:12px;white-space:nowrap;}' +
     '.rk-ws-label{width:100%;font-size:12px;color:#e9d9a8;font-weight:600;}' +
     '.rk-boxes{display:flex;flex-wrap:wrap;gap:14px 10px;width:100%;}' +
     '.rk-box{display:flex;flex-wrap:wrap;gap:3px;padding:6px;min-width:52px;min-height:calc(var(--th) + 12px);background:rgba(0,0,0,.18);border-radius:10px;border:2px solid rgba(255,255,255,.15);align-items:center;cursor:pointer;position:relative;transition:border-color .15s,box-shadow .15s;box-sizing:border-box;}' +
@@ -334,7 +352,7 @@
 
     var actEl = document.getElementById('rkActions');
     if (actEl) {
-      var manipUndoLabel = window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步';
+      var manipUndoLabel = window._pick('撤回一步', 'Undo');
       var canManipUndo = _manipHistory.length > 0;
       actEl.innerHTML =
         '<button class="btn btn-accent btn-sm" id="rkSubmitBtn">' + _t('rk_submit') + '</button>' +
@@ -347,9 +365,8 @@
             if (!clientValidSet(groups[g])) { showToast(_t('rk_invalid_groups')); return; }
           }
           if (groups.length === 0) { showToast(_t('rk_min_one_group')); return; }
+          // The boxes stay as they are: if the server refuses, the player goes on from here
           window.makeGameMove({ action: 'submit', groups: groups.map(function(b){ return b.slice(); }) });
-          _manipInit = false;
-          _manipHistory = [];
         });
         document.getElementById('rkManipUndoBtn').addEventListener('click', function() {
           if (_manipHistory.length === 0) return;
@@ -405,7 +422,7 @@
             ? state.meldPending.score : 0;
           badge.className = 'rk-break need';
           if (pendingPts > 0 || state.currentPlayer === selfIdx) {
-            badge.textContent = (window.__ACTIVE_LANG === 'en' ? 'Break ' : '破冰 ') + pendingPts + '/30';
+            badge.textContent = window._pick('破冰 ', 'Break ') + pendingPts + '/30';
           } else {
             badge.textContent = _t('rk_need_break');
           }
@@ -532,7 +549,7 @@
     if (!actions || document.getElementById('rkPlayBtn')) return;
     actions.innerHTML =
       '<button class="btn btn-primary btn-sm" id="rkPlayBtn">' + _t('rk_play') + '</button>' +
-      '<button class="btn btn-outline btn-sm" id="rkUndoBtn" style="display:none" disabled>' + (window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步') + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="rkUndoBtn" style="display:none" disabled>' + window._pick('撤回一步', 'Undo') + '</button>' +
       '<button class="btn btn-outline btn-sm" id="rkResetBtn" style="display:none" disabled>' + _t('rk_reset') + '</button>' +
       '<button class="btn btn-accent btn-sm" id="rkManipBtn" style="display:none">' + (window.GameIcons ? window.GameIcons.inHtml(_t('rk_manipulate')) : _t('rk_manipulate')) + '</button>' +
       '<button class="btn btn-outline btn-sm" id="rkEndTurnBtn" style="display:none">' + _t('rk_end_turn') + '</button>' +
@@ -590,7 +607,7 @@
       undoBtn.style.display = isMyTurn ? '' : 'none';
       undoBtn.disabled = !canUndo;
       undoBtn.style.opacity = canUndo ? '' : '0.45';
-      undoBtn.textContent = window.__ACTIVE_LANG === 'en' ? 'Undo' : '撤回一步';
+      undoBtn.textContent = window._pick('撤回一步', 'Undo');
     }
     if (resetBtn) {
       resetBtn.style.display = isMyTurn ? '' : 'none';
@@ -601,7 +618,7 @@
     var sortBtn = document.getElementById('rkSortBtn');
     if (sortBtn) {
       var en = window.__ACTIVE_LANG === 'en';
-      sortBtn.textContent = _t('rk_sort') + ' (' + (_sortByNum ? (en ? 'Num' : '数字') : (en ? 'Color' : '颜色')) + ')';
+      sortBtn.textContent = _t('rk_sort') + ' (' + (_sortByNum ? window._pick('数字', 'Num') : window._pick('颜色', 'Color')) + ')';
     }
     var broken = state.requireBreak === false || !!(state.hasBroken && state.hasBroken[selfIdx]);
     if (manipBtn) manipBtn.style.display = (isMyTurn && hasTable && broken) ? '' : 'none';
@@ -623,21 +640,23 @@
         (window.getPlayerName ? window.getPlayerName(state.winner) : (_t('rk_player_prefix') + ' ' + (state.winner + 1))) + ' ' + _t('rk_rummikub');
     } else if (state.currentPlayer === selfIdx) {
       var selIds = Object.keys(selectedTiles);
-      var pts = 0;
       var myHand = (state.hands && state.hands[selfIdx]) || [];
-      for (var si = 0; si < myHand.length; si++) {
-        if (selectedTiles[myHand[si].id]) pts += ((myHand[si].wild || myHand[si].joker) ? 30 : (myHand[si].num || 0));
+      var selTiles = selIds.map(function(id) { return myHand.find(function(t) { return t.id === id; }); }).filter(Boolean);
+      var pts = clientMeldPoints(selTiles);
+      if (pts === null) { // not a set yet: a joker has no value of its own
+        pts = selTiles.reduce(function(sum, t) { return sum + (t.wild ? 0 : t.num); }, 0);
+        if (selTiles.some(function(t) { return t.wild; })) pts += '+★';
       }
       var pendingPts = (state.meldPending && typeof state.meldPending.score === 'number') ? state.meldPending.score : 0;
       var baseTxt;
       if (state.requireBreak && state.hasBroken && !state.hasBroken[selfIdx]) {
         baseTxt = pendingPts > 0
-          ? ((window.__ACTIVE_LANG === 'en' ? 'Break ' : '破冰 ') + pendingPts + '/30')
+          ? (window._pick('破冰 ', 'Break ') + pendingPts + '/30')
           : _t('rk_break_requirement');
       } else {
         baseTxt = _t('rk_turn_prompt');
       }
-      el.textContent = selIds.length > 0 ? (baseTxt + ' · ' + (window.__ACTIVE_LANG === 'en' ? ('Selected ' + selIds.length + ' (' + pts + ' pts)') : ('已选 ' + selIds.length + ' 张 · ' + pts + ' 分'))) : baseTxt;
+      el.textContent = selIds.length > 0 ? (baseTxt + ' · ' + window._pick('已选 %n 张 · %p 分', 'Selected %n (%p pts)').replace('%n', selIds.length).replace('%p', pts)) : baseTxt;
     } else {
       el.textContent = _t('rk_waiting');
     }

@@ -36,9 +36,9 @@ test('seat swap ready state logic does not toggle both seats', () => {
   const end = js.indexOf('// Transfer host', start);
   assert.ok(start >= 0 && end > start, 'swap ready states block should exist');
   const block = js.slice(start, end);
-  assert.equal(/else currentRoom\.readyPlayers\.add/.test(block), false);
-  assert.ok(/currentRoom\.readyPlayers\.add\(toIndex\)/.test(block));
-  assert.ok(/currentRoom\.readyPlayers\.add\(fromIndex\)/.test(block));
+  assert.equal(/else room\.readyPlayers\.add/.test(block), false);
+  assert.ok(/room\.readyPlayers\.add\(toIndex\)/.test(block));
+  assert.ok(/room\.readyPlayers\.add\(fromIndex\)/.test(block));
 });
 
 test('lobby resume banner keeps the primary button compact', () => {
@@ -101,7 +101,7 @@ test('playing room updates refresh the shared shell and player bar', () => {
 
 test('resume joins broadcast a room update to other players', () => {
   const js = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  const match = js.match(/if \(resumable\) \{([\s\S]*?)\n        return;/);
+  const match = js.match(/if \(resumable\) \{([\s\S]*?)\n      return;/);
   assert.ok(match, 'resumable join branch should exist');
   assert.ok(
     /sendToRoom\(room,\s*\{[\s\S]*type:\s*'room_update'/.test(match[1]),

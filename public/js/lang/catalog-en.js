@@ -426,4 +426,40 @@
     category: 'Party',
     tags: ['Party', 'Deduction', 'Mystery'],
   };
+  window.__LANG.en.catalog.jungle = {
+    name: 'Jungle Chess',
+    subtitle: 'Bigger beasts win, but the rat takes the elephant',
+    description: 'The childhood animal chess: big takes small, except that the rat beats the elephant. Leap the river, dodge the traps and be first into the enemy den.',
+    players: '2 Players',
+    duration: '~10 min',
+    category: 'Board Games',
+    tags: ['Classic', 'Easy', 'Duel'],
+  };
+  window.__LANG.en.catalog.wallrace = {
+    name: 'Wall Race',
+    subtitle: 'Take a step, or build a wall in the way',
+    description: 'A race across the board for 2-4 players: each turn you step one cell or build a wall that sends a rival the long way round. Learned in a minute, tricky for years.',
+    players: '2-4 Players',
+    duration: '~10 min',
+    category: 'Board Games',
+    tags: ['Strategy', 'Race', 'Multiplayer'],
+  };
+  window.__LANG.en.catalog.mole = {
+    name: 'The Mole',
+    subtitle: 'Five missions, and somebody is spoiling them',
+    description: 'A crew goes on missions with moles in its ranks. Leaders pick teams, everybody votes, and talk plus the voting record give the moles away. Beaten moles can still win by naming the informant.',
+    players: '5-10 Players',
+    duration: '~30 min',
+    category: 'Party',
+    tags: ['Hidden Roles', 'Deduction', 'Party'],
+  };
+  window.__LANG.en.catalog.codewords = {
+    name: 'Code Contact',
+    subtitle: 'One word, and your team gets it',
+    description: 'Two teams race to find their words. Only the contact sees the colours and hints with one word and a number, the team talks and turns cards over. Mind the trap!',
+    players: '4-10 Players',
+    duration: '~15 min',
+    category: 'Party',
+    tags: ['Teams', 'Words', 'Party'],
+  };
 })();

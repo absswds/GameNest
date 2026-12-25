@@ -26,9 +26,9 @@ test('truthdare is registered in lobby and game shell', () => {
 test('truthdare has waiting-room options and disables AI', () => {
   const catalog = read('public/js/game-catalog.js');
   assert.match(catalog, /truthdare:\s*\{[\s\S]*?supportsAI:\s*false/);
-  const roomClient = read('public/js/room-client.js');
-  assert.match(roomClient, /game === 'truthdare'/);
-  assert.match(roomClient, /_tdCollectDecks/);
+  const options = read('public/js/room/game-options.js');
+  assert.match(options, /truthdare: function\(/);
+  assert.match(options, /_tdCollectDecks/);
 });
 
 test('truthdare has a tutorial entry for the game rules button', () => {

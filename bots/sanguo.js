@@ -33,7 +33,7 @@ function leanings(s, me) {
     } else if (e.t === 'damage' && e.from >= 0) {
       if (e.p === s.lord && e.from !== s.lord) add(anti, e.from, 2);
       if (e.p === me && e.from !== me) mine[e.from] = (mine[e.from] || 0) + 1;
-    } else if (e.t === 'save' && e.who === s.lord) add(pro, e.p, 2);
+    } else if ((e.t === 'save' && e.who === s.lord) || (e.t === 'respond' && e.helps === s.lord)) add(pro, e.p, 2);
     else if (e.t === 'death' && e.killer >= 0 && e.killer !== e.p) {
       if (e.role === 'rebel') add(pro, e.killer, 3);
       else if (e.role === 'loyal') add(anti, e.killer, 3);
@@ -60,6 +60,11 @@ exports.createBot = (playerIndex) => ({
     if (!ask) return { type: 'end' };
     const diff = getDifficulty(s);
     const easy = diff === 'easy', hard = diff === 'hard';
+    if (ask.type === 'general') {
+      const lords = ask.options.filter((id) => core.LORD_SKILL[id]);
+      const from = easy || !lords.length ? ask.options : lords;
+      return { type: 'general', general: from[Math.floor(Math.random() * from.length)] };
+    }
     const hand = P.hand;
     const find = (name) => hand.find((c) => c.name === name) || hand.find((c) => c.name !== 'tao' && core.asCard(s, me, c, name));
     const g = P.general;
@@ -146,6 +151,10 @@ exports.createBot = (playerIndex) => ({
         const data = Object.assign({ type: 'use' }, t);
         if (!core.planUse(s, me, data).err) return data;
       }
+      if (!easy && core.canCallSha(s, me)) {
+        const t = enemies.find((e) => core.inRange(s, me, e));
+        if (t !== undefined) return skill('jijiang', [], [t]);
+      }
       return { type: 'end' };
     }
     if (ask.type === 'respond') {
@@ -165,6 +174,8 @@ exports.createBot = (playerIndex) => ({
       }
       if (ask.need === 'any') return { type: 'pass' };
       if (ask.reason === 'jiedao' && (hard ? isFriend(ask.from) : friendOf(s, me, ask.from))) return { type: 'pass' };
+      if (ask.help && !easy) return { type: 'skill', skill: ask.help }; // costs nothing; asked again if nobody helps
+      if ((ask.reason === 'hujia' || ask.reason === 'jijiang') && !(hard ? isFriend(ask.from) : friendOf(s, me, ask.from))) return { type: 'pass' };
       const c = find(ask.need);
       if (c && Math.random() < (easy ? 0.35 : hard ? 0 : 0.1)) return { type: 'pass' };
       return c ? { type: 'respond', cardId: c.id } : { type: 'pass' };

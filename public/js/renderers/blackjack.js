@@ -103,7 +103,8 @@
     '  #bjWrap .ct-actions { grid-column: 2; grid-row: 1; justify-content: flex-end; gap: 6px; }',
     '  #bjWrap .ct-actions .btn { min-height: 38px; min-width: 72px; font-size: 13px; padding: 0 10px; flex: 0 1 auto; }',
     '  #bjWrap .ct-actions .bj-chip-btn { min-height: 38px; min-width: 46px; font-size: 12px; padding: 0 8px; }',
-    '  #bjWrap .bj-my-bar { grid-column: 1; grid-row: 2; justify-content: flex-start; }',
+    // the hand sits in the middle of the same row: wrap before reaching it (up to 6 cards)
+    '  #bjWrap .bj-my-bar { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; justify-self: start; max-width: calc(50% - 104px); }',
     '  #bjWrap .ct-hand { grid-column: 1 / -1; grid-row: 2; padding-top: 0; justify-self: center; width: 44%; }',
     '  #bjWrap .ct-hand .pc-card { --w: 42px; }',
     '}'
@@ -139,13 +140,7 @@
     });
   }
 
-  function esc(str) {
-    return window.CardTable && window.CardTable.esc
-      ? window.CardTable.esc(str)
-      : String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-      });
-  }
+  var esc = window.escapeHtml;
 
   function isReducedMotion() {
     if (window.Motion && typeof window.Motion.reduced === 'function' && window.Motion.reduced()) return true;
@@ -395,7 +390,11 @@
       prev.dealerSig = newDealerSig;
       prev.dealerCards = dHand.map(function (c) { return c ? { id: c.id } : null; });
     }
-    startTimer(state.deadline || 0);
+    var dl = state.deadline || 0;
+    if (dl > 0 && window.ServerClock && typeof state.msLeft === 'number') {
+      dl = state.msLeft > 0 ? Date.now() + window.ServerClock.msLeft(state) : 0;
+    }
+    startTimer(dl);
   }
 
   function renderStatus(state, selfIdx) {
@@ -500,6 +499,10 @@
       cardOpts: function (c, i) {
         return { size: 'md', faceDown: !c, index: i };
       }
+    });
+    // A hit: only the new card drops in, the ones already on the table stay put
+    if (deal && prevLen > 0) table.handEl.querySelectorAll('.pc-card').forEach(function (el, i) {
+      if (i < prevLen && el.style) el.style.animation = 'none';
     });
   }
 
@@ -640,7 +643,7 @@
     }
 
     if (state.phase === 'settle') {
-      var waitPrefix = (window.__ACTIVE_LANG === 'en' ? 'Waiting ' : '等待 ');
+      var waitPrefix = window._pick('等待 ', 'Waiting ');
       var btnDisabled = settleMine || myStatus === 'out';
       var btnLabel = btnDisabled
         ? (waitPrefix + settleReady + '/' + settleTotal)
@@ -741,5 +744,30 @@
   }
 
   window.gameRenderers = window.gameRenderers || new Map();
-  window.gameRenderers.set('blackjack', { init: init, render: render });
+  // 二十一点结算：排名 | 玩家 | 最终筹码 | 净胜筹码（沿用 pdk-score 样式）
+  function resultTable(state, r) {
+    var chips = Array.isArray(state.chips) ? state.chips : [];
+    var order = chips.map(function(_, i) { return i; }).sort(function(a, b) { return (chips[b] || 0) - (chips[a] || 0) || a - b; });
+    var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('bj_tbl_rank') + '</th><th class="pdk-name">' + r.t('bj_tbl_player') + '</th><th class="pdk-num">' + r.t('bj_tbl_chips') + '</th><th class="pdk-num">' + r.t('bj_tbl_net') + '</th></tr></thead><tbody>';
+    order.forEach(function(i) {
+      var c = chips[i] || 0;
+      var rank = 1 + chips.filter(function(v) { return (v || 0) > c; }).length;
+      var top = c > 0 && r.winners.indexOf(i) >= 0;
+      var net = c - 1000;
+      var netCls = net < 0 ? 'neg' : net > 0 ? 'pos' : '';
+      var netStr = net > 0 ? '+$' + net : (net < 0 ? '-$' + Math.abs(net) : '±$0');
+      h += '<tr' + (i === r.me ? ' class="me"' : '') + '><td>' + (top ? '🏆' : rank) + '</td>' + r.nameCell(i, top) + '<td class="pdk-num pdk-total">$' + c + '</td><td class="pdk-num ' + netCls + '">' + netStr + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+
+  function result(state, r) {
+    if (!Array.isArray(state.chips)) return;
+    var n = state.chips.length > 1 ? state.chips.length : 0;
+    // Alone against the house: no chips left is a loss
+    var broke = !n && !state.chips[0];
+    return { outcome: broke ? 'lose' : r.outcome(n), html: r.tieLine('chd_result_tie', n) + resultTable(state, r) };
+  }
+
+  window.gameRenderers.set('blackjack', { result: result, init: init, render: render });
 })();

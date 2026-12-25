@@ -3,7 +3,9 @@
 // and an optional Blank (6+ players) receives no word at all.
 // Nobody knows their role while alive; voted-out players have their role revealed.
 
+const shuffle = require('./lib/shuffle');
 const { getWordList } = require('./undercover-words');
+const { wordLang, fold } = require('./lib/word-langs');
 
 exports.name = 'undercover';
 exports.maxPlayers = 10;
@@ -11,14 +13,6 @@ exports.minPlayers = 4;
 
 const VOTE_SECS = 25;
 const MAX_SPEECH = 60; // English hints run up to ~55 chars
-
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
 
 function aliveIndices(s) {
   const out = [];
@@ -215,7 +209,12 @@ function resolveVote(s) {
 function containsOwnWord(s, seat, text) {
   const ownWord = s.words && s.words[seat];
   if (!ownWord || typeof text !== 'string') return false;
-  return text.toLowerCase().includes(String(ownWord).toLowerCase());
+  // Without accents or the difference between the two kana, except in a word as short as "té" (te is another word)
+  const plain = (t) => (Array.from(ownWord).length > 2 ? fold(t) : t).toLowerCase();
+  const word = plain(ownWord), said = plain(text);
+  // In letters the word has to stand on its own: "sol" is not in "solo", nor "pen" in "happen"
+  if (/^[a-z\u00e0-\u024f ]+$/.test(word)) return new RegExp(`(^|[^a-z\u00e0-\u024f])${word}(s|es)?($|[^a-z\u00e0-\u024f])`).test(said);
+  return said.includes(word);
 }
 
 exports.createState = () => ({
@@ -246,7 +245,7 @@ exports.initGame = (state, numPlayers) => {
   while (roles.length < n) roles.push('civilian');
   shuffle(roles);
 
-  const { civWord, ucWord } = pickWordPair(state._lang, wordDiff);
+  const { civWord, ucWord } = pickWordPair(wordLang(state), wordDiff);
   const words = roles.map((r) => {
     if (r === 'civilian') return civWord;
     if (r === 'undercover') return ucWord;

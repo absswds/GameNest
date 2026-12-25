@@ -258,6 +258,7 @@ function createEnv({ reducedMotion = false, lang = 'zh' } = {}) {
 
   function loadScript(rel) {
     const code = fs.readFileSync(path.join(root, rel), 'utf8');
+    vm.runInNewContext(require('./util-source'), win);
     vm.runInNewContext(code, win, { filename: rel });
   }
 
@@ -327,9 +328,10 @@ const BATCH4_GAMES = [
   'airhockey', 'bubblegulp', 'charades', 'drawguess', 'minigolf', 'pool',
   'quizrace', 'reflexparty', 'sheeptile', 'snakebattle', 'suikabattle', 'truthdare', 'turtlesoup',
 ];
-const ALL_GAMES = [...BATCH1_GAMES, ...BATCH2_GAMES, ...BATCH3_GAMES, ...BATCH4_GAMES];
+const BATCH5_GAMES = ['jungle', 'wallrace', 'mole', 'codewords'];
+const ALL_GAMES = [...BATCH1_GAMES, ...BATCH2_GAMES, ...BATCH3_GAMES, ...BATCH4_GAMES, ...BATCH5_GAMES];
 
-test('all 48 demos have valid steps, non-empty zh/en, no en apostrophes, unique item ids, 0-100 coords', () => {
+test('all demos have valid steps, non-empty zh/en, no en apostrophes, unique item ids, 0-100 coords', () => {
   const env = createEnv();
   env.loadScript('public/js/rule-demos.js');
   const demos = env.win.RULE_DEMOS;
@@ -338,7 +340,7 @@ test('all 48 demos have valid steps, non-empty zh/en, no en apostrophes, unique 
     const d = demos[g];
     assert.ok(d, 'missing demo for ' + g);
     assert.ok(Array.isArray(d.steps), g + ' steps must be array');
-    const isStrictBatch = BATCH2_GAMES.includes(g) || BATCH3_GAMES.includes(g) || BATCH4_GAMES.includes(g);
+    const isStrictBatch = BATCH2_GAMES.includes(g) || BATCH3_GAMES.includes(g) || BATCH4_GAMES.includes(g) || BATCH5_GAMES.includes(g);
     const minSteps = isStrictBatch ? 4 : 3;
     assert.ok(d.steps.length >= minSteps && d.steps.length <= 5, g + ' steps count invalid: ' + d.steps.length);
 
@@ -622,14 +624,14 @@ function estimateItemRect(it, lang) {
   return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
 }
 
-test('all 48 demos stay inside 283x168 stage and batch-2/3/4 labels do not overlap other items > 3px (zh & en)', () => {
+test('all demos stay inside 283x168 stage and batch-2/3/4 labels do not overlap other items > 3px (zh & en)', () => {
   const env = createEnv();
   env.loadScript('public/js/rule-demos.js');
   const demos = env.win.RULE_DEMOS;
 
   for (const g of ALL_GAMES) {
     const d = demos[g];
-    const checkOverlap = BATCH2_GAMES.includes(g) || BATCH3_GAMES.includes(g) || BATCH4_GAMES.includes(g);
+    const checkOverlap = BATCH2_GAMES.includes(g) || BATCH3_GAMES.includes(g) || BATCH4_GAMES.includes(g) || BATCH5_GAMES.includes(g);
     d.steps.forEach((step, idx) => {
       for (const lang of ['zh', 'en']) {
         const rects = step.items

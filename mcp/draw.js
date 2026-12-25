@@ -154,9 +154,89 @@ function encodePng(w, h, rgb) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// Tiny built-in 3x5 bitmap font for optional coordinate grid labels on AI images.
+const DIGITS_3X5 = {
+  '0': ['111', '101', '101', '101', '111'],
+  '1': ['010', '110', '010', '010', '111'],
+  '2': ['111', '001', '111', '100', '111'],
+  '3': ['111', '001', '111', '001', '111'],
+  '4': ['101', '101', '111', '001', '001'],
+  '5': ['111', '100', '111', '001', '111'],
+  '6': ['111', '100', '111', '101', '111'],
+  '7': ['111', '001', '001', '001', '001'],
+  '8': ['111', '101', '111', '101', '111'],
+  '9': ['111', '101', '111', '001', '111'],
+};
+const MAX_STROKE_PTS = 600; // matches games/drawguess.js sanitizeStroke limit
+
+// Split polylines into short overlapping segments sharing one integer group id `g` per stroke,
+// so humans watch the drawing appear progressively and undo_stroke removes whole strokes.
+function splitStrokesForStream(strokes, maxMessages, startGroupId) {
+  const valid = (strokes || []).filter((s) => s && Array.isArray(s.pts) && s.pts.length >= 2);
+  if (!valid.length) return [];
+  const cap = Math.max(1, Number.isInteger(maxMessages) ? maxMessages : 140);
+  const firstG = Number.isInteger(startGroupId) && startGroupId >= 1 ? startGroupId : 1;
+  const maxEdges = MAX_STROKE_PTS - 1;
+  let edgesPerSeg = 1;
+  while (edgesPerSeg < maxEdges) {
+    let total = 0;
+    for (const s of valid) total += Math.ceil((s.pts.length - 1) / edgesPerSeg);
+    if (total <= cap) break;
+    edgesPerSeg++;
+  }
+  const out = [];
+  for (let idx = 0; idx < valid.length; idx++) {
+    const s = valid[idx];
+    const g = firstG + idx;
+    const pts = s.pts;
+    for (let i = 0; i < pts.length - 1; i += edgesPerSeg) {
+      out.push({ color: s.color, width: s.width, g, pts: pts.slice(i, Math.min(pts.length, i + edgesPerSeg + 1)) });
+    }
+  }
+  return out;
+}
+
 // Draws every stroke (round caps, antialiased) on a white 280*scale square and returns a PNG Buffer.
-function renderPng(strokes, scale) {
+// When opts.grid is true, draws light grid lines every 40 units and coordinate labels underneath.
+function renderPng(strokes, scale, opts) {
   const sc = scale || 2, size = CANVAS * sc, px = Buffer.alloc(size * size * 3, 255);
+  const setPx = (x, y, rgb) => {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    const o = (y * size + x) * 3;
+    px[o] = rgb[0]; px[o + 1] = rgb[1]; px[o + 2] = rgb[2];
+  };
+  const drawText = (str, x0, y0, rgb, ps) => {
+    let cx = x0;
+    for (const ch of String(str)) {
+      const glyph = DIGITS_3X5[ch];
+      if (!glyph) { cx += 2 * ps; continue; }
+      for (let r = 0; r < glyph.length; r++) {
+        for (let c = 0; c < glyph[r].length; c++) {
+          if (glyph[r][c] !== '1') continue;
+          for (let dy = 0; dy < ps; dy++) for (let dx = 0; dx < ps; dx++) setPx(cx + c * ps + dx, y0 + r * ps + dy, rgb);
+        }
+      }
+      cx += 4 * ps;
+    }
+  };
+  if (opts && opts.grid) {
+    const lineRgb = [222, 228, 236];
+    const textRgb = [130, 142, 158];
+    const ps = Math.max(1, Math.round(sc / 2));
+    for (let u = 40; u < CANVAS; u += 40) {
+      const p = Math.round(u * sc);
+      for (let i = 0; i < size; i++) {
+        setPx(p, i, lineRgb);
+        setPx(i, p, lineRgb);
+      }
+    }
+    drawText('0', 2, 2, textRgb, ps);
+    for (let u = 40; u < CANVAS; u += 40) {
+      const p = Math.round(u * sc);
+      drawText(u, p + 2, 2, textRgb, ps);
+      drawText(u, 2, p + 2, textRgb, ps);
+    }
+  }
   const blend = (x, y, rgb, a) => { const o = (y * size + x) * 3; for (let c = 0; c < 3; c++) px[o + c] = Math.round(px[o + c] * (1 - a) + rgb[c] * a); };
   const seg = (ax, ay, bx, by, hw, rgb) => {
     const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - hw - 1)), x1 = Math.min(size - 1, Math.ceil(Math.max(ax, bx) + hw + 1));
@@ -177,4 +257,4 @@ function renderPng(strokes, scale) {
   return encodePng(size, size, px);
 }
 
-module.exports = { svgToStrokes, pathToPolylines, renderPng, CANVAS };
+module.exports = { svgToStrokes, pathToPolylines, renderPng, splitStrokesForStream, CANVAS };

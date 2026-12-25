@@ -48,7 +48,7 @@ const {
   chooseDepthWithFallback,
 } = require('./lib/tier-fit');
 
-const { toBotState } = require('../mcp/bot-state');
+const { toBotState } = require('../bots/lib/bot-state');
 
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -100,6 +100,8 @@ const G = {
   gomoku: { n: 2, depths: [1, 2] },
   chess: { n: 2, N: 6, cap: 600, wall: 400000, depths: [1, 2, 3, 4] },
   connect4: { n: 2, depths: [1, 2, 3, 4, 5, 6, 7, 8] },
+  jungle: { n: 2, cap: 400, depths: [1, 2, 3, 4, 5] },
+  wallrace: { n: 2, cap: 420 },
   checkers: { n: 2, cap: 600, depths: [2, 3, 4, 5, 6, 7, 8] },
   chinesechess: { n: 2, cap: 600, depths: [1, 2, 3] },
   go9: { n: 2, cap: 400 },

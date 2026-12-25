@@ -665,6 +665,9 @@ window.Renderers['quizrace'] = (() => {
         font-variant-numeric: tabular-nums;
       }
 
+      /* The board is as wide as its content: without this it jumps with the length of every question */
+      #boardArea:has(.qr-wrap) { width: 100%; }
+
       /* Phone portrait (<=480px): collapse leaderboard to top 3 + you */
       @media (max-width: 480px) {
         .qr-wrap {
@@ -1077,7 +1080,7 @@ window.Renderers['quizrace'] = (() => {
       anime: 'Anime and Film',
       mental: 'Mental Math',
     };
-    const fallback = (lang === 'en' ? mapEn[cat] : mapZh[cat]) || cat || '';
+    const fallback = window._pick(mapZh[cat], mapEn[cat]) || cat || '';
     return tr('qr_cat_' + cat, fallback);
   }
 
@@ -1102,7 +1105,7 @@ window.Renderers['quizrace'] = (() => {
       const name = window.playerName(p);
       if (name) return String(name);
     }
-    return tr('player', currentLang() === 'en' ? 'Player ' : '玩家') + (p + 1);
+    return tr('player', window._pick('玩家', 'Player ')) + (p + 1);
   }
 
   function setAvatar(el, av, cls, who) {
@@ -1163,7 +1166,7 @@ window.Renderers['quizrace'] = (() => {
     activePhase = state.phase || 'question';
     const totalSec = state.phase === 'reveal' ? 3 : (state.timePerQuestion || 15);
     activeTotalMs = totalSec * 1000;
-    activeDeadline = state.deadline || 0;
+    activeDeadline = state.deadline ? Date.now() + window.ServerClock.msLeft(state) : 0; // on this device's clock
     tickCountdown();
     if (!timerInterval) {
       timerInterval = setInterval(tickCountdown, 100);
@@ -1497,7 +1500,8 @@ window.Renderers['quizrace'] = (() => {
     hasRendered = true;
 
     const lang = currentLang();
-    const qData = (state.question && state.question[lang]) || (state.question && state.question.zh) || { q: '', opts: [] };
+    const question = state.question || {};
+    const qData = question[window.__UI_LANG] || question[lang] || question.zh || { q: '', opts: [] };
     const n = state.playerCount || 1;
     const isReveal = state.phase === 'reveal';
     const curQ = state.currentQuestion || ((state.questionIndex || 0) + 1);
@@ -1924,7 +1928,21 @@ window.Renderers['quizrace'] = (() => {
 
 // Register with the shared renderer map (room-client calls render(state, container, playerIndex, winner)).
 window.gameRenderers = window.gameRenderers || new Map();
+// 快问快答结算：名次 | 玩家 | 总分 | 答对 | 平均用时（表格样式沿用跑得快的 pdk-score）
+function quizResultTable(state, r) {
+  var total = state.totalQuestions || 10;
+  var h = '<div class="pdk-score-wrap"><table class="pdk-score"><thead><tr><th>' + r.t('qr_tbl_rank') + '</th><th class="pdk-name">' + r.t('qr_tbl_player') + '</th><th class="pdk-num">' + r.t('qr_tbl_score') + '</th><th class="pdk-num">' + r.t('qr_tbl_correct') + '</th><th class="pdk-num">' + r.t('qr_tbl_avg') + '</th></tr></thead><tbody>';
+  state.ranking.forEach(function(row, idx) {
+    var avg = row.avgTimeMs ? (row.avgTimeMs / 1000).toFixed(1) + 's' : '—';
+    h += '<tr' + (row.player === r.me ? ' class="me"' : '') + '><td>' + (idx === 0 ? '🏆' : idx + 1) + '</td>' + r.nameCell(row.player, idx === 0) + '<td class="pdk-num pdk-total">' + row.score + '</td><td class="pdk-num">' + (row.correctCount || 0) + '/' + total + '</td><td class="pdk-num">' + avg + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
 window.gameRenderers.set('quizrace', {
+  result: function(state, r) {
+    if (Array.isArray(state.ranking)) return { html: quizResultTable(state, r) };
+  },
   init: function (container) {
     if (window.Renderers && window.Renderers.quizrace && typeof window.Renderers.quizrace.reset === 'function') {
       window.Renderers.quizrace.reset();

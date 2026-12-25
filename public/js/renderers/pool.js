@@ -11,8 +11,8 @@
     CENTER_Y: 250,
     RAIL: 42,
     MAX_BALL_ID: 15,
-    MAX_SPEED: 1450,
-    FRICTION: 260,
+    MAX_SPEED: 1700,
+    BREAK_SPEED: 3100,
     POCKETS: [
       { id: 0, x: 0, y: 0, r: 23 },
       { id: 1, x: 500, y: -3, r: 20 },
@@ -36,7 +36,7 @@
     RAIL: 42,
     MAX_BALL_ID: 21,
     MAX_SPEED: 1650,
-    FRICTION: 240,
+    BREAK_SPEED: 1650,
     POCKETS: [
       { id: 0, x: 0, y: 0, r: 21 },
       { id: 1, x: 600, y: -3, r: 19 },
@@ -63,7 +63,10 @@
   var CH = H + 2 * RAIL;
   var MAX_BALL_ID = POOL_CFG.MAX_BALL_ID;
   var MAX_SPEED = POOL_CFG.MAX_SPEED;
-  var FRICTION = POOL_CFG.FRICTION;
+  var BREAK_SPEED = POOL_CFG.BREAK_SPEED;
+  // How far a centre-ball hit rolls per speed squared (games/lib/pool-physics.js): it slides (MU_SLIDE 770)
+  // until 5/7 of the speed is left, then rolls (MU_ROLL 100).
+  var ROLL_PER_V2 = (24 / 49) / (2 * 770) + (25 / 49) / (2 * 100);
   var POCKETS = POOL_CFG.POCKETS;
 
   var BALL_COLORS = {
@@ -407,6 +410,7 @@
   var currentState = null;
   var latestState = null;
   var myPlayerIndex = 0;
+  var isSpectator = false;
   var displayBalls = [];
   var shotQueue = [];
   var lastQueuedSeq = null;
@@ -493,7 +497,7 @@
     CH = H + 2 * RAIL;
     MAX_BALL_ID = cfg.MAX_BALL_ID;
     MAX_SPEED = cfg.MAX_SPEED;
-    FRICTION = cfg.FRICTION;
+    BREAK_SPEED = cfg.BREAK_SPEED;
     POCKETS = cfg.POCKETS;
     lastLayoutKey = '';
     selectedNominate = null;
@@ -696,7 +700,14 @@
   }
 
   function isMyTurn() {
-    return !!(currentState && currentState.winner === null && currentState.phase !== 'over' && currentState.currentPlayer === myPlayerIndex);
+    return !!(currentState && !isSpectator && currentState.winner === null && currentState.phase !== 'over' && currentState.currentPlayer === myPlayerIndex);
+  }
+
+  // The line over a finished game; someone watching neither won nor lost
+  function overText(state) {
+    if (state.winner === -1) return t('rv_draw');
+    if (isSpectator) return t('game_over');
+    return state.winner === myPlayerIndex ? t('rv_you_win') : t('rv_you_lose');
   }
 
   function ballType(id) {
@@ -1612,8 +1623,8 @@
     var ax = Math.cos(angToUse);
     var ay = Math.sin(angToUse);
     var hitDist = Math.hypot(hit.gx - cue.x, hit.gy - cue.y);
-    var spd = clamp(lengthPwr, 0, 1) * MAX_SPEED;
-    var maxRollDist = (lengthPwr <= 0 && unlimitedWhenZero) ? Infinity : ((spd * spd) / (2 * FRICTION));
+    var spd = clamp(lengthPwr, 0, 1) * (currentState && currentState.isBreak ? BREAK_SPEED : MAX_SPEED);
+    var maxRollDist = (lengthPwr <= 0 && unlimitedWhenZero) ? Infinity : (spd * spd * ROLL_PER_V2);
     var reachesHit = maxRollDist >= hitDist - 1e-4;
     var endDist = reachesHit ? hitDist : maxRollDist;
     var endX = cx + ax * endDist;
@@ -2380,7 +2391,7 @@
     var mine = isMyTurn();
     var mainText;
     if (state.phase === 'over' || state.winner !== null) {
-      mainText = state.winner === myPlayerIndex ? t('rv_you_win') : (state.winner === -1 ? t('rv_draw') : t('rv_you_lose'));
+      mainText = overText(state);
     } else if (state.phase === 'ball_in_hand') {
       mainText = mine ? t('pool_place_cue') : t('pool_opp_place_cue');
     } else if (state.isBreak && mine) {
@@ -2437,7 +2448,7 @@
 
     var mainText;
     if (currentState.phase === 'over' || currentState.winner !== null) {
-      mainText = currentState.winner === myPlayerIndex ? t('rv_you_win') : (currentState.winner === -1 ? t('rv_draw') : t('rv_you_lose'));
+      mainText = overText(currentState);
     } else if (currentState.phase === 'ball_in_hand') {
       mainText = mine ? t('pool_place_cue') : t('pool_opp_place_cue');
     } else if (currentState.isBreak && mine) {
@@ -2514,7 +2525,7 @@
 
   function showGroupPopup(groups) {
     closeGroupPopup(true);
-    if (!document.body || !groups) return;
+    if (!document.body || !groups || isSpectator) return;
     var myGroup = groups[myPlayerIndex];
     var oppGroup = groups[1 - myPlayerIndex];
     if (!myGroup || !oppGroup) return;
@@ -2642,7 +2653,7 @@
       placeBarEl.style.display = 'none';
       waitBarEl.style.display = 'flex';
       if (currentState.phase === 'over' || currentState.winner !== null) {
-        waitBarEl.textContent = currentState.winner === myPlayerIndex ? t('rv_you_win') : (currentState.winner === -1 ? t('rv_draw') : t('rv_you_lose'));
+        waitBarEl.textContent = overText(currentState);
       } else if (currentState.phase === 'ball_in_hand') {
         waitBarEl.textContent = t('pool_opp_place_cue');
       } else {
@@ -2703,7 +2714,7 @@
   function buildShotBannerData(shot) {
     if (!shot) return null;
     var shooter = typeof shot.shooter === 'number' ? shot.shooter : -1;
-    var isMe = shooter === myPlayerIndex;
+    var isMe = !isSpectator && shooter === myPlayerIndex;
     var who = isMe ? t('pool_group_you') : (shooter >= 0 ? getPlayerInfo(shooter).name : t('pool_group_opp'));
     var potted = Array.isArray(shot.potted) ? shot.potted : [];
     var objIds = [];
@@ -3189,7 +3200,7 @@
       }
     }
 
-    var isOpponent = typeof shot.shooter === 'number' && shot.shooter !== myPlayerIndex;
+    var isOpponent = isSpectator || (typeof shot.shooter === 'number' && shot.shooter !== myPlayerIndex);
     if (isOpponent) {
       displayBalls = initialBalls;
       var targetAngle = Number.isFinite(shot.angle) ? shot.angle : 0;
@@ -3581,6 +3592,8 @@
     lastTurnPhaseKey = '';
     lastLayoutKey = '';
     currentState = null;
+    myPlayerIndex = 0;
+    isSpectator = false;
     displayBalls = [];
     dragMode = null;
     placeGrabDx = 0;
@@ -4018,12 +4031,13 @@
     if (!canvas || !containerEl) init(container);
 
     applyVariantConfig(state);
-    myPlayerIndex = typeof playerIndex === 'number' ? playerIndex : 0;
+    isSpectator = !(typeof playerIndex === 'number' && playerIndex >= 0 && playerIndex <= 1);
+    myPlayerIndex = isSpectator ? 0 : playerIndex;
     latestState = state;
 
     var seq = (state.lastShot && typeof state.lastShot.seq === 'number') ? state.lastShot.seq : (state.shotSeq || 0);
     var turnPhaseKey = state.currentPlayer + ':' + state.phase + ':' + seq + ':' + (state.ballOn || '');
-    if (seq !== lastNomSeq || !isSnooker || state.ballOn !== 'colour' || state.currentPlayer !== myPlayerIndex) {
+    if (seq !== lastNomSeq || !isSnooker || state.ballOn !== 'colour' || isSpectator || state.currentPlayer !== myPlayerIndex) {
       selectedNominate = null;
       lastNomSeq = seq;
     }
@@ -4069,7 +4083,7 @@
       if (shooter >= 0) {
         lastSeatCueAngle[shooter] = targetAngle;
       }
-      var isOpponent = shooter >= 0 && shooter !== myPlayerIndex;
+      var isOpponent = isSpectator || (shooter >= 0 && shooter !== myPlayerIndex);
 
       shotQueue.push({
         state: state,

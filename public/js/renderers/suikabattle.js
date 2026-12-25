@@ -19,14 +19,24 @@
 
   var BOX_W = 320, BOX_H = 480;
   var SCALE = 1;
+  var ROCK_R = 28;
+  var ROCK_MS = 20000;
+  var FOG_MS = 4000;
+  var MIRROR_MS = 5000;
+  var ITEM_ICONS = {
+    rock: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 17l-2-5 4-6h8l4 6-3 5z" fill="#7f8c8d" stroke="#566573" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 10l3 2 2-3" fill="none" stroke="#d5dbdb" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    fog: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 16h10a3.5 3.5 0 0 0 .6-6.9A4.8 4.8 0 0 0 8.5 8a3.8 3.8 0 0 0-1.5 8z" fill="#cbd5e1" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    mirror: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 8l-4 4 4 4M17 8l4 4-4 4M3 12h18" fill="none" stroke="#8e44ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    clean: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" fill="#2ecc71" stroke="#1e8449" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+  };
   var canvas, ctx, engine, world, Matter;
   var walls = { left: null, right: null, bottom: null };
-  var fruits = []; // [{body, type, merged}]
+  var fruits = []; // [{body, type, merged, isRock?, expiresAt?, flashAt?}]
   var dropping = false;
   var dropX = BOX_W / 2;
   var dropFruitType = 0;
   var nextFruitType = 0;
-  var particles = []; // juice drops and the ring of a merge
+  var particles = []; // juice drops, rock shards and the ring of a merge
   var mergeQueue = []; // pairs that touched during the current physics step
   var STEP_MS = 1000 / 60; // fixed physics step, so a 120 Hz screen does not run the game twice as fast
   var acc = 0, lastFrameAt = 0;
@@ -39,6 +49,30 @@
   var bestType = 0; // biggest fruit reached this game, for the merge chain
   var SIDE_W = 230; // side panel width on wide screens
   var prevWatermelons = null;
+  var seenSeq = null; // last processed item attack sequence (null before first render so reconnects skip old attacks)
+  var fogEndAt = 0;   // performance.now() timestamp when fog clears
+  var mirrorEndAt = 0; // performance.now() timestamp when mirror control clears
+  var selectedItemIdx = -1;
+  var itemsActive = false;
+  var lastItemsKey = '';
+  var lastTargetsKey = '';
+  var lastFxKey = '';
+
+  function isItemsOn(st) {
+    if (!st || (st._playerCount || 0) < 2) return false;
+    var o = st._options;
+    return !!(o && (o.suikaItems === true || o.suikaItems === 'true'));
+  }
+
+  function isFogged() { return performance.now() < fogEndAt; }
+  function isMirrored() { return performance.now() < mirrorEndAt; }
+  function itemLabel(item) { return _t('sk_item_' + item); }
+  function seatName(seat) {
+    if (seat === playerIndex) return _t('sk_side_you');
+    var players = window._players || window.gamePlayers || [];
+    if (players[seat] && players[seat].name) return players[seat].name;
+    return window.getPlayerName ? window.getPlayerName(seat) : (_t('sk_player') + (seat + 1));
+  }
 
   function snapshotKey() {
     var roomId = sessionStorage.getItem('roomId') || 'local';
@@ -47,18 +81,20 @@
   }
 
   function saveSnapshot() {
-    if (!Matter || !world || playerIndex === undefined || playerIndex === null) return;
+    if (!Matter || !world || !state || playerIndex === undefined || playerIndex === null) return;
     try {
+      var now = performance.now();
       var data = {
         version: 1,
         roomId: sessionStorage.getItem('roomId') || '',
         playerIndex: playerIndex,
+        gameId: state.gameId,
         dropFruitType: dropFruitType,
         nextFruitType: nextFruitType,
         aimLineX: aimLineX,
         gameOver: gameOver,
         fruits: fruits.filter(function(f) { return f && f.body && !f.merged; }).map(function(f) {
-          return {
+          var item = {
             type: f.type,
             x: f.body.position.x,
             y: f.body.position.y,
@@ -67,6 +103,11 @@
             angle: f.body.angle,
             angularVelocity: f.body.angularVelocity,
           };
+          if (f.isRock) {
+            item.isRock = true;
+            item.remainMs = Math.max(0, Math.round((f.expiresAt || now) - now));
+          }
+          return item;
         }),
       };
       sessionStorage.setItem(snapshotKey(), JSON.stringify(data));
@@ -78,17 +119,24 @@
   }
 
   function restoreSnapshot() {
-    if (!Matter || !world || snapshotRestored || playerIndex === undefined || playerIndex === null) return false;
+    if (!Matter || !world || !state || snapshotRestored || playerIndex === undefined || playerIndex === null) return false;
     snapshotRestored = true;
     try {
       var raw = sessionStorage.getItem(snapshotKey());
       if (!raw) return false;
       var data = JSON.parse(raw);
-      if (!data || data.version !== 1 || data.playerIndex !== playerIndex || !Array.isArray(data.fruits)) return false;
+      // A box left over from an earlier game in this room stays out: the host may start the next one from any page
+      if (!data || data.version !== 1 || data.playerIndex !== playerIndex || data.gameId !== state.gameId || !Array.isArray(data.fruits)) return false;
       fruits.slice().forEach(removeFruit);
       data.fruits.forEach(function(item) {
-        if (item.type < 0 || item.type >= FRUITS.length) return;
-        var body = addFruit(item.x, item.y, item.type);
+        var body;
+        if (item.isRock) {
+          if (typeof item.remainMs === 'number' && item.remainMs <= 0) return;
+          body = addRock(item.x, item.y, item.remainMs || ROCK_MS);
+        } else {
+          if (item.type < 0 || item.type >= FRUITS.length) return;
+          body = addFruit(item.x, item.y, item.type);
+        }
         Matter.Body.setVelocity(body, { x: item.vx || 0, y: item.vy || 0 });
         Matter.Body.setAngle(body, item.angle || 0);
         Matter.Body.setAngularVelocity(body, item.angularVelocity || 0);
@@ -121,9 +169,11 @@
     world = engine.world;
 
     var wallOpts = { isStatic: true, restitution: 0.3, friction: 0.5 };
-    walls.left = Matter.Bodies.rectangle(-10, BOX_H / 2, 20, BOX_H, wallOpts);
-    walls.right = Matter.Bodies.rectangle(BOX_W + 10, BOX_H / 2, 20, BOX_H, wallOpts);
-    walls.bottom = Matter.Bodies.rectangle(BOX_W / 2, BOX_H + 10, BOX_W, 20, wallOpts);
+    // Thick, and higher than the box: a full box presses small fruits right through a thin wall
+    var T = 200, sideH = BOX_H * 2 + T, sideY = T / 2;
+    walls.left = Matter.Bodies.rectangle(-T / 2, sideY, T, sideH, wallOpts);
+    walls.right = Matter.Bodies.rectangle(BOX_W + T / 2, sideY, T, sideH, wallOpts);
+    walls.bottom = Matter.Bodies.rectangle(BOX_W / 2, BOX_H + T / 2, BOX_W, T, wallOpts);
     Matter.World.add(world, [walls.left, walls.right, walls.bottom]);
 
     // Equal fruits that touch are queued here and merged once the step is over (bodies cannot be removed mid-step)
@@ -131,22 +181,41 @@
       ev.pairs.forEach(function (pair) {
         var a = getFruit(pair.bodyA.id);
         var b = getFruit(pair.bodyB.id);
-        if (!a || !b || a.merged || b.merged || a.type !== b.type) return;
-        a.merged = b.merged = true;
-        mergeQueue.push([a, b]);
+        if (a && b) queueMerge(a, b);
       });
     });
   }
 
-  function burst(x, y, type) {
-    var r = FRUITS[type].r;
-    particles.push({ ring: true, x: x, y: y, r: r, life: 1, color: FRUITS[type].color });
-    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return;
-    var n = 8 + type;
-    for (var i = 0; i < n; i++) {
-      var a = (i + Math.random() * 0.6) / n * Math.PI * 2, v = 1.6 + Math.random() * 2.2;
-      particles.push({ x: x + Math.cos(a) * r * 0.7, y: y + Math.sin(a) * r * 0.7, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1.2, life: 1, color: FRUITS[type].color, r: 2 + Math.random() * 2.6 });
+  function queueMerge(a, b) {
+    if (a.isRock || b.isRock || a.merged || b.merged || a.type !== b.type) return;
+    a.merged = b.merged = true;
+    mergeQueue.push([a, b]);
+  }
+
+  // A fruit is a polygon to Matter, a little smaller than the circle on the screen: twins can lie side by side
+  // and look as if they touch without a collision
+  function mergeTouching() {
+    for (var i = 0; i < fruits.length; i++) {
+      for (var j = i + 1; j < fruits.length; j++) {
+        var a = fruits[i], b = fruits[j];
+        if (a.isRock || b.isRock || a.type !== b.type) continue;
+        var dx = a.body.position.x - b.body.position.x, dy = a.body.position.y - b.body.position.y, reach = FRUITS[a.type].r * 2;
+        if (dx * dx + dy * dy <= reach * reach) queueMerge(a, b);
+      }
     }
+  }
+
+  function burstColor(x, y, r, color, count) {
+    particles.push({ ring: true, x: x, y: y, r: r, life: 1, color: color });
+    if (window.Motion && window.Motion.reduced && window.Motion.reduced()) return;
+    for (var i = 0; i < count; i++) {
+      var a = (i + Math.random() * 0.6) / count * Math.PI * 2, v = 1.6 + Math.random() * 2.2;
+      particles.push({ x: x + Math.cos(a) * r * 0.7, y: y + Math.sin(a) * r * 0.7, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1.2, life: 1, color: color, r: 2 + Math.random() * 2.6 });
+    }
+  }
+
+  function burst(x, y, type) {
+    burstColor(x, y, FRUITS[type].r, FRUITS[type].color, 8 + type);
   }
 
   function mergePairs() {
@@ -199,6 +268,59 @@
     return body;
   }
 
+  function addRock(x, y, remainMs) {
+    var body = Matter.Bodies.circle(x, y, ROCK_R, {
+      restitution: 0.15,
+      friction: 0.6,
+      frictionAir: 0.008,
+      density: 0.004,
+      label: 'rock',
+    });
+    Matter.World.add(world, body);
+    fruits.push({
+      body: body,
+      type: -1,
+      isRock: true,
+      merged: false,
+      expiresAt: performance.now() + (remainMs > 0 ? remainMs : ROCK_MS),
+      flashAt: performance.now(),
+      px: x,
+      py: y,
+      pa: body.angle,
+    });
+    return body;
+  }
+
+  function dropOrRestartRock(remainMs) {
+    if (!Matter || !world) return;
+    var dur = remainMs > 0 ? remainMs : ROCK_MS;
+    var existing = fruits.find(function (f) { return f.isRock && !f.merged; });
+    if (existing) {
+      // Restart timer instead of stacking multiple rocks
+      existing.expiresAt = performance.now() + dur;
+      existing.flashAt = performance.now();
+      burstColor(existing.body.position.x, existing.body.position.y, ROCK_R, '#7f8c8d', 8);
+    } else {
+      var x = ROCK_R + 12 + Math.random() * (BOX_W - ROCK_R * 2 - 24);
+      addRock(x, ROCK_R + 4, dur);
+    }
+    saveSnapshot();
+  }
+
+  function cleanSmallestFruits(count) {
+    if (!Matter || !world) return;
+    var list = fruits.filter(function (f) { return !f.isRock && !f.merged; });
+    list.sort(function (a, b) {
+      return a.type - b.type || a.body.position.y - b.body.position.y;
+    });
+    var victims = list.slice(0, count);
+    victims.forEach(function (f) {
+      burstColor(f.body.position.x, f.body.position.y, FRUITS[f.type].r, '#2ecc71', 8);
+      removeFruit(f);
+    });
+    if (victims.length) saveSnapshot();
+  }
+
   // Where the held fruit hangs and drops from: just above the danger line, but never cut off by the top edge
   function holdY(type) {
     var r = FRUITS[type].r;
@@ -221,11 +343,101 @@
   function checkOverflow() {
     for (var i = 0; i < fruits.length; i++) {
       var f = fruits[i];
+      if (f.isRock) continue;
       if (f.body.position.y - FRUITS[f.type].r < DANGER_Y - 10 && Math.abs(f.body.velocity.y) < 0.5) {
         return true;
       }
     }
     return false;
+  }
+
+  function drawRock(fx, fy, angle, remainSec, flash) {
+    var r = ROCK_R * SCALE;
+    var shakeX = 0, shakeY = 0;
+    var reduced = window.Motion && window.Motion.reduced && window.Motion.reduced();
+    if (!reduced && remainSec > 0 && remainSec <= 3) {
+      shakeX = Math.sin(performance.now() / 35) * 1.5 * SCALE;
+      shakeY = Math.cos(performance.now() / 42) * 1.0 * SCALE;
+    }
+    ctx.save();
+    ctx.translate(fx + shakeX, fy + shakeY);
+    ctx.save();
+    ctx.rotate(angle || 0);
+    ctx.beginPath();
+    var pts = [[-0.85, -0.35], [-0.45, -0.92], [0.35, -0.95], [0.88, -0.45], [0.95, 0.25], [0.55, 0.85], [-0.25, 0.94], [-0.88, 0.52]];
+    ctx.moveTo(pts[0][0] * r, pts[0][1] * r);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * r, pts[i][1] * r);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#95a5a6' : '#7f8c8d';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, 2 * SCALE);
+    ctx.strokeStyle = '#4f5b62';
+    ctx.stroke();
+    // Highlight facet & crack
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(-0.42 * r, -0.82 * r); ctx.lineTo(0.28 * r, -0.84 * r); ctx.lineTo(0.08 * r, -0.1 * r); ctx.lineTo(-0.62 * r, -0.22 * r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#3d474c';
+    ctx.lineWidth = Math.max(1, 1.3 * SCALE);
+    ctx.beginPath();
+    ctx.moveTo(-0.18 * r, -0.12 * r); ctx.lineTo(0.15 * r, 0.18 * r); ctx.lineTo(0.02 * r, 0.52 * r);
+    ctx.stroke();
+    ctx.restore();
+    // Countdown label
+    var label = String(Math.max(0, Math.ceil(remainSec)));
+    ctx.font = 'bold ' + Math.max(11, Math.round(13 * SCALE)) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(20,24,28,0.85)';
+    ctx.strokeText(label, 0, 1);
+    ctx.fillStyle = remainSec <= 3 ? '#ffd166' : '#ffffff';
+    ctx.fillText(label, 0, 1);
+    ctx.restore();
+  }
+
+  function drawFogOverlay(ox, oy, cW, cH, remainSec) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, cW, cH);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.86)';
+    ctx.fillRect(ox, oy, cW, cH);
+    var puffs = [
+      [0.2, 0.25, 0.36], [0.72, 0.22, 0.42], [0.46, 0.48, 0.45],
+      [0.18, 0.72, 0.38], [0.8, 0.68, 0.4], [0.5, 0.84, 0.36],
+    ];
+    for (var i = 0; i < puffs.length; i++) {
+      var px = ox + puffs[i][0] * cW, py = oy + puffs[i][1] * cH, pr = puffs[i][2] * cW;
+      var g = ctx.createRadialGradient(px, py, pr * 0.1, px, py, pr);
+      g.addColorStop(0, 'rgba(248, 250, 252, 0.96)');
+      g.addColorStop(1, 'rgba(203, 213, 225, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.9)';
+    ctx.font = 'bold ' + Math.max(14, Math.round(16 * SCALE)) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(_t('sk_fx_fog') + ' ' + Math.max(1, Math.ceil(remainSec)) + 's', ox + cW / 2, oy + cH / 2);
+    ctx.restore();
+  }
+
+  function drawMirrorBanner(ox, oy, cW, remainSec) {
+    var bh = Math.max(20, Math.round(24 * SCALE));
+    ctx.save();
+    ctx.fillStyle = 'rgba(142, 68, 173, 0.88)';
+    ctx.fillRect(ox, oy, cW, bh);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold ' + Math.max(11, Math.round(12 * SCALE)) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⇄ ' + _t('sk_fx_mirror') + ' ' + Math.max(1, Math.ceil(remainSec)) + 's', ox + cW / 2, oy + bh / 2);
+    ctx.restore();
   }
 
   function drawFruit(type, fx, fy, angle, grow) {
@@ -268,8 +480,9 @@
     ctx.setLineDash([]);
 
     // Aim line
+    var mirrored = now < mirrorEndAt;
     if (!dropping && !gameOver) {
-      ctx.strokeStyle = 'rgba(200,164,92,0.5)'; ctx.lineWidth = 1;
+      ctx.strokeStyle = mirrored ? 'rgba(142,68,173,0.7)' : 'rgba(200,164,92,0.5)'; ctx.lineWidth = mirrored ? 1.5 : 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(ox + aimLineX * SCALE, oy); ctx.lineTo(ox + aimLineX * SCALE, oy + landY(aimLineX, FRUITS[dropFruitType].r) * SCALE); ctx.stroke();
       ctx.setLineDash([]);
@@ -280,12 +493,19 @@
       ctx.restore();
     }
 
-    // Fruits
+    // Fruits & rocks
     fruits.forEach(function (f) {
       if (f.merged) return;
       var p = f.body.position;
-      // between two physics steps: blend, so 90/120 Hz screens stay smooth
-      drawFruit(f.type, ox + (f.px + (p.x - f.px) * mix) * SCALE, oy + (f.py + (p.y - f.py) * mix) * SCALE, f.pa + (f.body.angle - f.pa) * mix, growOf(f, now));
+      var fx = ox + (f.px + (p.x - f.px) * mix) * SCALE;
+      var fy = oy + (f.py + (p.y - f.py) * mix) * SCALE;
+      var fa = f.pa + (f.body.angle - f.pa) * mix;
+      if (f.isRock) {
+        drawRock(fx, fy, fa, Math.max(0, (f.expiresAt - now) / 1000), f.flashAt && now - f.flashAt < 250);
+      } else {
+        // between two physics steps: blend, so 90/120 Hz screens stay smooth
+        drawFruit(f.type, fx, fy, fa, growOf(f, now));
+      }
     });
 
     // Particles
@@ -303,6 +523,13 @@
       ctx.globalAlpha = 1;
     });
 
+    if (now < fogEndAt && !gameOver) {
+      drawFogOverlay(ox, oy, cW, cH, (fogEndAt - now) / 1000);
+    }
+    if (mirrored && !gameOver) {
+      drawMirrorBanner(ox, oy, cW, (mirrorEndAt - now) / 1000);
+    }
+
     if (gameOver) {
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fillRect(ox, oy, cW, cH);
@@ -315,7 +542,8 @@
   function landY(x, r) {
     var y = BOX_H - r;
     fruits.forEach(function (f) {
-      var dx = f.body.position.x - x, sum = FRUITS[f.type].r + r;
+      var fr = f.isRock ? ROCK_R : FRUITS[f.type].r;
+      var dx = f.body.position.x - x, sum = fr + r;
       if (!f.merged && Math.abs(dx) < sum) y = Math.min(y, f.body.position.y - Math.sqrt(sum * sum - dx * dx));
     });
     return Math.max(y, holdY(dropFruitType));
@@ -324,15 +552,28 @@
   var rafId;
   var overflowTimer = 0;
   function step() {
+    var now = performance.now();
     fruits.forEach(function (f) { f.px = f.body.position.x; f.py = f.body.position.y; f.pa = f.body.angle; });
     Matter.Engine.update(engine, STEP_MS);
+    mergeTouching();
     mergePairs();
+    var rockCrumbed = false;
+    for (var ri = fruits.length - 1; ri >= 0; ri--) {
+      var rf = fruits[ri];
+      if (rf.isRock && !rf.merged && now >= rf.expiresAt) {
+        burstColor(rf.body.position.x, rf.body.position.y, ROCK_R, '#95a5a6', 12);
+        removeFruit(rf);
+        rockCrumbed = true;
+      }
+    }
+    if (rockCrumbed) saveSnapshot();
     for (var i = particles.length - 1; i >= 0; i--) {
       var p = particles[i];
       if (!p.ring) { p.x += p.vx; p.y += p.vy; p.vy += 0.2; }
       p.life -= p.ring ? 0.07 : 0.04;
       if (p.life <= 0) particles.splice(i, 1);
     }
+    if (itemsActive) updateFxBar(now);
     // Overflow with a grace period
     if (!gameOver && checkOverflow()) {
       overflowTimer++;
@@ -355,8 +596,8 @@
     drawFrame();
   }
 
-  function esc(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function fruitName(info) { return window.__ACTIVE_LANG === 'en' ? (info.nameEn || info.name) : info.name; }
+  var esc = window.escapeHtml;
+  function fruitName(info) { return window._pick(info.name, info.nameEn); }
   // DOM fruit ball, same look as the canvas one; d = diameter in px
   function ballHtml(type, d, cls) {
     return '<span class="sk-ball' + (cls ? ' ' + cls : '') + '" style="width:' + d + 'px;height:' + d + 'px;' + window.FruitArt.css(type) + '"></span>';
@@ -403,6 +644,177 @@
         '<li>' + _t('sk_tip_1') + '</li><li>' + _t('sk_tip_2') + '</li><li>' + _t('sk_tip_3') + '</li><li>' + _t('sk_tip_4') + '</li></ol></div>';
   }
 
+  function aliveOpponents(st, pi) {
+    var list = [];
+    var n = (st && st._playerCount) || 0;
+    for (var i = 0; i < n; i++) {
+      if (i !== pi && !(st.eliminated && st.eliminated[i])) list.push(i);
+    }
+    return list;
+  }
+
+  function updateFxBar(now) {
+    var bar = document.getElementById('suika-fx');
+    if (!bar) return;
+    var fogSec = now < fogEndAt ? Math.ceil((fogEndAt - now) / 1000) : 0;
+    var mirSec = now < mirrorEndAt ? Math.ceil((mirrorEndAt - now) / 1000) : 0;
+    var rock = fruits.find(function (f) { return f.isRock && !f.merged; });
+    var rockSec = rock ? Math.max(0, Math.ceil((rock.expiresAt - now) / 1000)) : 0;
+    var key = fogSec + ':' + mirSec + ':' + rockSec;
+    if (key === lastFxKey) return;
+    lastFxKey = key;
+    if (!fogSec && !mirSec && !rockSec) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+    bar.style.display = 'flex';
+    var html = '';
+    if (rockSec > 0) html += '<span class="sk-fx-pill sk-fx-rock">' + ITEM_ICONS.rock + ' ' + _t('sk_fx_rock') + ' ' + rockSec + 's</span>';
+    if (fogSec > 0) html += '<span class="sk-fx-pill sk-fx-fog">' + ITEM_ICONS.fog + ' ' + _t('sk_fx_fog') + ' ' + fogSec + 's</span>';
+    if (mirSec > 0) html += '<span class="sk-fx-pill sk-fx-mirror">' + ITEM_ICONS.mirror + ' ' + _t('sk_fx_mirror') + ' ' + mirSec + 's</span>';
+    bar.innerHTML = html;
+  }
+
+  function handleItemClick(idx) {
+    if (!state || gameOver || !itemsActive) return;
+    var hand = (state.items && state.items[playerIndex]) || [];
+    var item = hand[idx];
+    if (!item) return;
+    if (item === 'clean') {
+      selectedItemIdx = -1;
+      wsSend({ type: 'use_item', itemIndex: idx });
+      updateItemBar();
+      return;
+    }
+    var opps = aliveOpponents(state, playerIndex);
+    if (!opps.length) return;
+    if (opps.length === 1) {
+      selectedItemIdx = -1;
+      wsSend({ type: 'use_item', itemIndex: idx, target: opps[0] });
+    } else {
+      selectedItemIdx = selectedItemIdx === idx ? -1 : idx;
+    }
+    updateItemBar();
+  }
+
+  function updateItemBar() {
+    var bar = document.getElementById('suika-items');
+    var tgtBar = document.getElementById('suika-targets');
+    if (!bar || !tgtBar) return;
+    var show = itemsActive && !gameOver && state && !(state.eliminated && state.eliminated[playerIndex]);
+    if (!show) {
+      if (lastItemsKey !== 'hidden') {
+        lastItemsKey = 'hidden';
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+      }
+      if (lastTargetsKey !== 'hidden') {
+        lastTargetsKey = 'hidden';
+        tgtBar.style.display = 'none';
+        tgtBar.innerHTML = '';
+      }
+      selectedItemIdx = -1;
+      return;
+    }
+
+    var hand = (state.items && Array.isArray(state.items[playerIndex])) ? state.items[playerIndex] : [];
+    if (selectedItemIdx >= hand.length || !hand[selectedItemIdx] || hand[selectedItemIdx] === 'clean') {
+      selectedItemIdx = -1;
+    }
+    var opps = aliveOpponents(state, playerIndex);
+    if (opps.length <= 1) selectedItemIdx = -1;
+
+    var iKey = hand.join(',') + '|' + selectedItemIdx + '|' + opps.length;
+    if (iKey !== lastItemsKey) {
+      lastItemsKey = iKey;
+      bar.style.display = 'flex';
+      bar.innerHTML = '';
+      for (var slot = 0; slot < 2; slot++) {
+        var it = hand[slot];
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        if (it) {
+          btn.className = 'sk-item-btn' + (selectedItemIdx === slot ? ' is-sel' : '');
+          btn.disabled = it !== 'clean' && opps.length === 0;
+          btn.innerHTML = (ITEM_ICONS[it] || '') + '<span class="sk-item-name">' + esc(itemLabel(it)) + '</span>';
+          btn.title = itemLabel(it);
+          (function (s) {
+            btn.addEventListener('click', function () { handleItemClick(s); });
+          })(slot);
+        } else {
+          btn.className = 'sk-item-btn is-empty';
+          btn.disabled = true;
+          btn.textContent = _t('sk_item_empty');
+        }
+        bar.appendChild(btn);
+      }
+    }
+
+    var tKey = selectedItemIdx >= 0 ? (selectedItemIdx + '|' + opps.join(',')) : 'none';
+    if (tKey !== lastTargetsKey) {
+      lastTargetsKey = tKey;
+      if (selectedItemIdx < 0 || !opps.length) {
+        tgtBar.style.display = 'none';
+        tgtBar.innerHTML = '';
+      } else {
+        tgtBar.style.display = 'flex';
+        tgtBar.innerHTML = '';
+        var lbl = document.createElement('span');
+        lbl.className = 'sk-target-lbl';
+        lbl.textContent = _t('sk_pick_target');
+        tgtBar.appendChild(lbl);
+        opps.forEach(function (oppSeat) {
+          var tBtn = document.createElement('button');
+          tBtn.type = 'button';
+          tBtn.className = 'sk-target-btn';
+          tBtn.textContent = seatName(oppSeat);
+          tBtn.addEventListener('click', function () {
+            var idx = selectedItemIdx;
+            selectedItemIdx = -1;
+            wsSend({ type: 'use_item', itemIndex: idx, target: oppSeat });
+            updateItemBar();
+          });
+          tgtBar.appendChild(tBtn);
+        });
+        var cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'sk-target-btn is-cancel';
+        cancelBtn.textContent = _t('sk_item_cancel');
+        cancelBtn.addEventListener('click', function () {
+          selectedItemIdx = -1;
+          updateItemBar();
+        });
+        tgtBar.appendChild(cancelBtn);
+      }
+    }
+  }
+
+  function applyItemEvent(ev, serverNow, pi) {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.to === pi) {
+      var remain = typeof ev.until === 'number' ? Math.max(500, ev.until - serverNow) : 0;
+      if (ev.item === 'rock') {
+        dropOrRestartRock(remain > 0 ? Math.min(ROCK_MS, remain) : ROCK_MS);
+      } else if (ev.item === 'fog') {
+        fogEndAt = performance.now() + (remain > 0 ? Math.min(FOG_MS, remain) : FOG_MS);
+      } else if (ev.item === 'mirror') {
+        mirrorEndAt = performance.now() + (remain > 0 ? Math.min(MIRROR_MS, remain) : MIRROR_MS);
+      } else if (ev.item === 'clean') {
+        cleanSmallestFruits(3);
+      }
+    }
+    if (window.showToast) {
+      if (ev.to === pi && ev.from !== pi) {
+        window.showToast(_tf('sk_toast_hit_by', seatName(ev.from), itemLabel(ev.item)));
+      } else if (ev.from === pi && ev.to !== pi) {
+        window.showToast(_tf('sk_toast_used_on', seatName(ev.to), itemLabel(ev.item)));
+      } else if (ev.from === pi && ev.to === pi && ev.item === 'clean') {
+        window.showToast(_tf('sk_toast_used_clean', itemLabel('clean')));
+      }
+    }
+  }
+
   var CSS = [
     '.sk{display:flex;justify-content:center;align-items:flex-start;gap:24px;width:100%;padding:6px}',
     '.sk-main{display:flex;flex-direction:column;align-items:center;min-width:0}',
@@ -442,9 +854,37 @@
     '.sk.sideways .sk-fname{margin-top:2px;font-size:11px}',
     '.sk.sideways .sk-row{padding:4px 6px}',
     '.sk.sideways .sk-tips{display:none}',
+    '.sk-items{display:none;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;width:100%;max-width:340px;margin-top:8px;min-width:0;box-sizing:border-box}',
+    '.sk-item-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:96px;min-height:44px;padding:6px 10px;border-radius:12px;border:1.5px solid var(--border);background:var(--ge-paper,var(--surface));color:var(--ge-ink,var(--text));font:inherit;font-size:13px;font-weight:600;cursor:pointer;touch-action:manipulation;box-sizing:border-box;transition:transform 120ms ease,border-color 120ms ease}',
+    '.sk-item-btn:active:not(:disabled){transform:scale(0.96)}',
+    '.sk-item-btn.is-sel{border-color:var(--ge-gold,var(--accent));box-shadow:0 0 0 2px var(--accent-glow,rgba(200,164,92,0.3))}',
+    '.sk-item-btn.is-empty{opacity:.5;border-style:dashed;cursor:default;font-weight:400;color:var(--text-muted);background:var(--bg)}',
+    '.sk-item-btn:disabled{cursor:default}',
+    '.sk-item-btn:focus-visible,.sk-target-btn:focus-visible{outline:2px solid var(--ge-gold,var(--accent));outline-offset:2px}',
+    '.sk-item-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.sk-targets{display:none;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;width:100%;max-width:340px;margin-top:6px;min-width:0;box-sizing:border-box}',
+    '.sk-target-lbl{font-size:12px;color:var(--text-muted);font-weight:600}',
+    '.sk-target-btn{min-height:40px;min-width:44px;padding:4px 12px;border-radius:999px;border:1px solid var(--ge-gold,var(--accent));background:var(--ge-paper,var(--surface));color:var(--ge-ink,var(--text));font:inherit;font-size:13px;font-weight:600;cursor:pointer;touch-action:manipulation}',
+    '.sk-target-btn.is-cancel{border-color:var(--border);color:var(--text-muted)}',
+    '.sk-fx-bar{display:none;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap;margin-bottom:4px;max-width:100%;min-width:0}',
+    '.sk-fx-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--bg);color:var(--ge-ink,var(--text));border:1px solid var(--border);font-variant-numeric:tabular-nums}',
+    '.sk-fx-pill.sk-fx-rock{border-color:#7f8c8d}',
+    '.sk-fx-pill.sk-fx-fog{border-color:#64748b}',
+    '.sk-fx-pill.sk-fx-mirror{border-color:#8e44ad}',
+    '.sk.sideways .sk-items{margin-top:4px;gap:6px;max-width:260px}',
+    '.sk.sideways .sk-item-btn{min-height:40px;padding:4px 8px;font-size:12px;min-width:80px}',
+    '.sk.sideways .sk-targets{margin-top:4px;max-width:260px}',
+    '@media (hover: hover){.sk-item-btn:not(:disabled):hover{border-color:var(--ge-gold,var(--accent))}.sk-target-btn:hover{background:var(--accent-dim,rgba(200,164,92,0.12))}}',
+    '@media (prefers-reduced-motion: reduce){.sk-item-btn,.sk-step,.sk-row i{transition:none !important;transform:none !important}}',
     ':root[data-theme="dark"] .sk-chip{background:rgba(90,158,111,.16) !important;border-color:rgba(90,158,111,.4) !important}',
     ':root[data-theme="dark"] .sk-chip.out{background:rgba(231,76,60,.16) !important;border-color:rgba(231,76,60,.4) !important}',
+    ':root[data-theme="dark"] .sk-item-btn{background:var(--surface);border-color:var(--border);color:var(--text)}',
+    ':root[data-theme="dark"] .sk-item-btn.is-empty{background:rgba(255,255,255,0.03);color:var(--text-muted)}',
+    ':root[data-theme="dark"] .sk-target-btn{background:var(--surface);color:var(--text)}',
+    ':root[data-theme="dark"] .sk-fx-pill{background:var(--surface);color:var(--text)}',
   ].join('\n');
+
+  var lastSideways = false;
 
   // Box size from the space the stage really has; on wide screens leave room for both side panels
   function resize(container) {
@@ -461,8 +901,11 @@
       wrap.classList.toggle('sideways', sideways);
       wrap.classList.toggle('wide', wide);
     }
+    // the side cards draw smaller fruit on a sideways phone: redraw them when it turns
+    if (sideways !== lastSideways) { lastSideways = sideways; updateSides(); }
+    var extraItemH = itemsActive ? (sideways ? 48 : 58) : 0;
     var availW = wide ? fit.w - sideW * 2 - (sideways ? 24 : 60) : fit.w - 12;
-    var availH = wide ? fit.h - (sideways ? 4 : 12) : fit.h - 56; // narrow: score and opponent rows sit above the box
+    var availH = wide ? fit.h - (sideways ? 4 : 12) - extraItemH : fit.h - 56 - extraItemH; // narrow: score and opponent rows sit above the box
     var minScale = sideways ? 0.25 : 0.6;
     SCALE = Math.max(minScale, Math.min(availW / BOX_W, availH / BOX_H, 1.6));
     var left = document.getElementById('suika-left');
@@ -492,6 +935,14 @@
       gameOver = false; dropping = false;
       bestType = 0;
       prevWatermelons = null;
+      seenSeq = null;
+      fogEndAt = 0;
+      mirrorEndAt = 0;
+      selectedItemIdx = -1;
+      itemsActive = false;
+      lastItemsKey = '';
+      lastTargetsKey = '';
+      lastFxKey = '';
       window._beforeLeaveRoom = saveSnapshot;
       window._beforeGameRestart = clearSnapshot;
       window.injectStylesOnce('suika-styles', CSS);
@@ -518,6 +969,22 @@
       main.appendChild(canvas);
       ctx = canvas.getContext('2d');
 
+      // Active item effect pills & item bar (hidden unless suikaItems is on with 2+ players)
+      var fxBar = document.createElement('div');
+      fxBar.id = 'suika-fx';
+      fxBar.className = 'sk-fx-bar';
+      main.appendChild(fxBar);
+
+      var itemBar = document.createElement('div');
+      itemBar.id = 'suika-items';
+      itemBar.className = 'sk-items';
+      main.appendChild(itemBar);
+
+      var targetBar = document.createElement('div');
+      targetBar.id = 'suika-targets';
+      targetBar.className = 'sk-targets';
+      main.appendChild(targetBar);
+
       resize(container);
       if (window._suikaResize) window.removeEventListener('resize', window._suikaResize);
       window._suikaResize = function () { resize(container); };
@@ -526,8 +993,10 @@
       // Input handlers
       function handleInput(cx) {
         var r = canvas.getBoundingClientRect();
+        var w = r.width > 0 ? r.width : (BOX_W * SCALE);
+        var effCx = isMirrored() ? (w - cx) : cx;
         var scaleX = r.width > 0 ? (BOX_W / r.width) : (1 / SCALE);
-        aimLineX = Math.max(FRUITS[dropFruitType].r + 2, Math.min(cx * scaleX, BOX_W - FRUITS[dropFruitType].r - 2));
+        aimLineX = Math.max(FRUITS[dropFruitType].r + 2, Math.min(effCx * scaleX, BOX_W - FRUITS[dropFruitType].r - 2));
       }
       canvas.addEventListener('mousemove', function (e) {
         var r = canvas.getBoundingClientRect();
@@ -573,6 +1042,8 @@
     },
 
     render: function (st, container, pi, winner) {
+      // Started again from the waiting room, or mid-game: the page keeps this renderer, so empty the box here
+      if (state && st && st.gameId !== state.gameId) renderer.init(container);
       state = st;
       playerIndex = pi;
       var wm = (st && Array.isArray(st.watermelons)) ? st.watermelons : null;
@@ -595,6 +1066,26 @@
       if (!initialized) return;
       var restored = restoreSnapshot();
 
+      itemsActive = isItemsOn(st);
+      var seq = (st && typeof st.attackSeq === 'number') ? st.attackSeq : 0;
+      var serverNow = (st && typeof st.serverNow === 'number') ? st.serverNow : Date.now();
+      if (seenSeq === null) {
+        // First state after join or reconnect: do NOT replay old attacks or toasts
+        seenSeq = seq;
+        if (itemsActive && st.effects && st.effects[pi]) {
+          var myEff = st.effects[pi];
+          if (myEff.fogUntil > serverNow) fogEndAt = performance.now() + Math.min(FOG_MS, myEff.fogUntil - serverNow);
+          if (myEff.mirrorUntil > serverNow) mirrorEndAt = performance.now() + Math.min(MIRROR_MS, myEff.mirrorUntil - serverNow);
+        }
+      } else if (seq > seenSeq) {
+        if (itemsActive && Array.isArray(st.itemLog)) {
+          var fresh = st.itemLog.filter(function (ev) { return ev && ev.seq > seenSeq; });
+          fresh.sort(function (a, b) { return a.seq - b.seq; });
+          fresh.forEach(function (ev) { applyItemEvent(ev, serverNow, pi); });
+        }
+        seenSeq = seq;
+      }
+
       // Update next fruit from server state
       if (st.next && st.next[pi] !== undefined) {
         nextFruitType = st.next[pi];
@@ -608,7 +1099,7 @@
       if (infoBar) {
         var nextInfo = FRUITS[nextFruitType];
         infoBar.innerHTML = '<span>' + _t('sk_score_label') + '<b>' + (st.scores && st.scores[pi] || 0) + '</b></span>' +
-          '<span>' + _t('sk_next_label') + ballHtml(nextFruitType, 24) + ' ' + (window.__ACTIVE_LANG === 'en' ? (nextInfo.nameEn || nextInfo.name) : nextInfo.name) + '</span>';
+          '<span>' + _t('sk_next_label') + ballHtml(nextFruitType, 24) + ' ' + fruitName(nextInfo) + '</span>';
       }
 
       // Opponent bar
@@ -638,6 +1129,8 @@
       if (st.eliminated && st.eliminated[pi] && !gameOver) {
         gameOver = true;
       }
+      updateItemBar();
+      updateFxBar(performance.now());
       updateSides();
       resize(container);
     },

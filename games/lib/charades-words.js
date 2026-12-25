@@ -1,6 +1,8 @@
 // Charades (你比我猜) word bank — 6 categories, >= 60 ZH and >= 60 EN words each.
 // Family-friendly, actable/describable, no real people, brands, titles, or apostrophes.
 
+const { BANKS } = require('./word-langs');
+
 const CATEGORIES = ['animal', 'food', 'action', 'job', 'life', 'place'];
 
 const PACKS = {
@@ -139,13 +141,13 @@ const PACKS = {
 };
 
 function getWords(pack, lang) {
-  const l = lang === 'en' ? 'en' : 'zh';
+  const of = (cat) => (BANKS[lang] ? BANKS[lang].charades[cat] : PACKS[cat][lang === 'en' ? 'en' : 'zh']);
   if (CATEGORIES.includes(pack)) {
-    return PACKS[pack][l].slice();
+    return of(pack).slice();
   }
   const all = [];
   for (const cat of CATEGORIES) {
-    all.push(...PACKS[cat][l]);
+    all.push(...of(cat));
   }
   return all;
 }

@@ -58,7 +58,7 @@ exports.handleMove = function (data, state, playerIndex) {
     // Solo play ends only when the last life is gone (no winner); otherwise last one standing wins
     const solo = state.lives.length === 1;
     if (solo ? alivePlayers.length === 0 : alivePlayers.length <= 1) {
-      state.winner = alivePlayers.length === 1 ? alivePlayers[0] : -1;
+      state.winner = solo ? -2 : alivePlayers[0]; // -2: alone and out of lives, a loss
       return null;
     }
 

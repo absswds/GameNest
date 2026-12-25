@@ -3,6 +3,7 @@
 
 exports.name = 'davinci';
 exports.maxPlayers = 4;
+exports.slow = true;  // a long think is normal here: ask the host later about someone who does not move
 
 function createTilePool() {
   const pool = [];
@@ -134,6 +135,7 @@ exports.handleMove = (data, state, playerIndex) => {
     if (playerIndex !== playerIdx) return 'g_not_your_turn';
     const { placeIndex } = data || {};
     if (typeof placeIndex !== 'number') return 'dv_choose_joker_position';
+    if (!Number.isInteger(placeIndex)) return 'dv_invalid_position';
 
     const tiles = state.tiles[playerIdx];
     const rev = state.numRevealed[playerIdx];
@@ -212,7 +214,7 @@ exports.handleMove = (data, state, playerIndex) => {
 
     // Insert at chosen position. The joker's number stays hidden (opponents must still
     // guess it) and is marked `locked` so later re-sorts never move it again.
-    if (placeIndex < 0 || placeIndex > tiles.length) return 'dv_invalid_position';
+    if (!Number.isInteger(placeIndex) || placeIndex < 0 || placeIndex > tiles.length) return 'dv_invalid_position';
     state.drawnTile.locked = true;
     const paired = tiles.map((t, i) => ({ tile: t, rev: rev[i] }));
     paired.splice(placeIndex, 0, { tile: state.drawnTile, rev: false });
@@ -251,9 +253,9 @@ exports.handleMove = (data, state, playerIndex) => {
     }
 
     if (typeof targetPlayer !== 'number' || targetPlayer === playerIndex) return 'dv_cannot_guess_own';
-    if (targetPlayer < 0 || targetPlayer >= state.playerCount) return 'dv_invalid_target';
+    if (!Number.isInteger(targetPlayer) || targetPlayer < 0 || targetPlayer >= state.playerCount) return 'dv_invalid_target';
     if (state.eliminated[targetPlayer]) return 'dv_player_out';
-    if (tileIndex < 0 || tileIndex >= state.tiles[targetPlayer].length) return 'dv_invalid_position';
+    if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= state.tiles[targetPlayer].length) return 'dv_invalid_position';
     if (state.numRevealed[targetPlayer][tileIndex]) return 'dv_card_already_revealed';
 
     const tile = state.tiles[targetPlayer][tileIndex];

@@ -3,6 +3,7 @@
 // on screen. Day talk is either out loud (talkMode 'face') or typed into the game
 // (talkMode 'chat': turn-based speeches, then free discussion; wolves get a night
 // channel). 6–12 players, 屠边 win condition.
+const shuffle = require('./lib/shuffle');
 
 exports.name = 'werewolf';
 exports.maxPlayers = 12;
@@ -24,14 +25,6 @@ const CHAT_GAP = 800;     // ms between two messages from one player
 const CHAT_KEEP = 300;    // messages kept in state
 
 exports.SETUPS = SETUPS;
-
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
 
 exports.createState = () => ({
   phase: 'waiting',
@@ -268,6 +261,7 @@ function startVote(s, kind, candidates, pk) {
     return !pk || candidates.indexOf(i) < 0;
   });
   s.votes = {};
+  if (!s.voters.length) return resolveVote(s); // everyone left is a candidate in the run-off
   setDeadline(s, SEC.vote);
 }
 

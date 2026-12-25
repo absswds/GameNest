@@ -23,8 +23,8 @@
     }
     if (isSmallJoker(card)) return tr('card_joker_sj', en ? 'Small Joker' : '小王');
     if (isBigJoker(card)) return tr('card_joker_bj', en ? 'Big Joker' : '大王');
-    if (card.suit === 'wild') return en ? 'Wild' : '百搭';
-    if (card.suit === 'ghost') return en ? 'Ghost' : '鬼牌';
+    if (card.suit === 'wild') return window._pick('百搭', 'Wild');
+    if (card.suit === 'ghost') return window._pick('鬼牌', 'Ghost');
     var fbSuit = en ? SUIT_FALLBACK_EN[card.suit] : SUIT_FALLBACK_ZH[card.suit];
     var suit = card.suit && fbSuit ? tr('card_suit_' + card.suit, fbSuit) : '';
     var rank = card.rank != null ? String(card.rank) : '';
@@ -32,9 +32,7 @@
     return rank || suit || String(card.name || card.type || card.id || '');
   }
 
-  function esc(v) {
-    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  }
+  function esc(v) { return window.escapeHtml(v); } // looked up late: Node tests load this file without a window
 
   function isSmallJoker(card) {
     return card && (card.id === 'SJ' || card.rank === 'SJ');
@@ -235,7 +233,8 @@
       if (x >= hRect.left - 4 && x <= hRect.right + 4 && y >= hRect.top - 8 && y <= hRect.bottom + 8) {
         for (var i = cards.length - 1; i >= 0; i--) {
           var r = cards[i].getBoundingClientRect();
-          if (x >= r.left && x <= r.right) return cards[i];
+          // only the row under the finger: past the end of a short row there may be a longer one above
+          if (x >= r.left && x <= r.right && y >= r.top - 26 && y <= r.bottom + 16) return cards[i];
         }
       }
       return null;

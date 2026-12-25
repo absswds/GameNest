@@ -185,7 +185,7 @@
   }
 
   function gi(name) { return window.GameIcons ? window.GameIcons.svg(name) : ''; }
-  function escHtml(v) { return String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var escHtml = window.escapeHtml;
 
   function digitCounts(board) {
     var cnt = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -415,7 +415,7 @@
     ctx.fillStyle = '#2b2f38';
     ctx.fillRect(0, 0, size, size);
 
-    if (!state || !state.board) return;
+    if (!state || !state.board || !state.board.length) return; // someone only watching has no board
 
     var now = performance.now();
     var flashT = _flash ? Math.min((now - _flash.start) / 400, 1) : -1;
@@ -646,13 +646,13 @@
   function updateStatus(state, winner) {
     var el = document.getElementById('suStatus');
     if (!el) return;
-    if (state && state.eliminated) {
-      el.textContent = t('sudoku_dead', 'You are out');
+    if (winner === -2 || (state && state.eliminated)) {
+      el.textContent = winner === -2 ? t('out_of_lives', 'Out of lives') : t('sudoku_dead', 'You are out');
       el.style.color = '#e74c3c';
       return;
     }
     if (winner !== null && winner !== undefined) {
-      el.textContent = winner === -1 ? t('draw', 'Draw') : (winner === _playerIndex ? t('you_win', 'You Win!') : t('opponent_wins', 'Opponent Wins'));
+      el.textContent = winner === _playerIndex ? t('you_win', 'You Win!') : t('opponent_wins', 'Opponent Wins');
       el.style.color = winner === _playerIndex ? ACCENT : 'var(--text-muted)';
     } else if (state) {
       // Same figures as the side card: filled / total and the percentage
@@ -725,7 +725,13 @@
     window.makeGameMove({ type: 'hint' });
   };
 
+  // -2: a solo run lost its last heart
+  function result(state, r) {
+    if (r.winner === -2) return { outcome: 'lose', sub: r.t('out_of_lives'), status: r.t('out_of_lives') };
+  }
+
   window.gameRenderers.set('sudoku', {
+    result: result,
     init: function (container) {
       injectStylesOnce('suStyles', STYLES);
       _container = container;

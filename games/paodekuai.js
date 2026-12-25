@@ -2,6 +2,8 @@
 // 跑得快 (Run Fast) — 3-player 16-card climbing game. First to empty the hand wins the round;
 // losers pay one point per card left (double when they never played), bombs pay 10 on the spot.
 
+const shuffle = require('./lib/shuffle');
+const crownTop = require('./lib/top-seats');
 const P = require('../public/js/paodekuai-patterns');
 const { maskView } = require('./lib/hidden');
 
@@ -15,13 +17,6 @@ const ROUND_CHOICES = [1, 3, 5, 8];
 const TIME_CHOICES = [0, 15, 20, 30];
 const DEFAULT_ROUNDS = 3;
 const DEFAULT_TIME = 20;
-
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
-  }
-}
 
 function zeros(n) {
   return new Array(n).fill(0);
@@ -44,7 +39,8 @@ exports.createState = function () {
     bombs: [],                 // bombs played this round, per seat
     oneCard: [],               // seats with exactly one card left
     firstCard: null,           // card id the very first play of the match must contain
-    winner: null,              // set when the whole match is over (-1 = tie)
+    winner: null,              // set when the whole match is over
+    winners: null,             // every seat on the top score
     lastRoundWinner: -1,
     mustBeat: true,
     turnTime: DEFAULT_TIME,
@@ -127,6 +123,7 @@ exports.initGame = function (state, playerCount) {
   state.cumulativeScore = zeros(n);
   state.roundHistory = [];
   state.winner = null;
+  state.winners = null;
   state.lastRoundWinner = -1;
   startRound(state, true);
 };
@@ -198,11 +195,7 @@ function endRound(state, winner) {
   state.currentTurnDeadline = null;
   if (state.currentRound >= state.totalRounds) {
     state.phase = 'matchEnd';
-    let best = -Infinity;
-    for (let i = 0; i < n; i++) if (state.cumulativeScore[i] > best) best = state.cumulativeScore[i];
-    const top = [];
-    for (let i = 0; i < n; i++) if (state.cumulativeScore[i] === best) top.push(i);
-    state.winner = top.length === 1 ? top[0] : -1;
+    crownTop(state, state.cumulativeScore);
   } else {
     state.phase = 'roundEnd';
   }
