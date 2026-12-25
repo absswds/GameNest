@@ -30,12 +30,12 @@ function loadCatalog() {
 function stripHtml(s) {
   return String(s || '')
     .replace(/<[^>]*>/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&') // last, so that &amp;lt; stays the text &lt;
     .replace(/\s+/g, ' ')
     .trim();
 }
