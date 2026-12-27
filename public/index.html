@@ -4,7 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#f4f4f2">
-<title>GameNest</title>
+<title>GameNest — 51 款离线局域网桌游、棋牌与派对游戏</title>
+<meta name="description" content="GameNest 收录 51 款断网也能玩的局域网棋牌、麻将、桌游、聚会、运动与实时对战游戏。一台手机、电脑或 NAS 开服，其他人扫码用浏览器即刻开玩，零账号、零广告。">
+<link rel="canonical" href="https://play.jntmkun.cv/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="GameNest">
+<meta property="og:title" content="GameNest — 51 Free Offline LAN Party & Board Games | 51 款离线局域网桌游与派对游戏">
+<meta property="og:description" content="Play 51 board, card, mahjong and party games over Wi-Fi or hotspot, no internet needed. 收录 51 款断网也能玩的局域网棋牌、麻将与派对游戏，一台设备开服、扫码即玩。">
+<meta property="og:url" content="https://play.jntmkun.cv/">
+<meta property="og:image" content="https://play.jntmkun.cv/assets/game-covers/monopoly-golden-city.webp">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } /* here, not in style.css: the browser decides before that has loaded */</style>
 <script src="/js/theme.js"></script>
@@ -1312,7 +1320,9 @@ if (sessionStorage.getItem('_returnFromGame')) {
   if (el) el.setAttribute('aria-label', _t('hero_carousel_label'));
   el = document.querySelector('.wifi-note');
   if (el) el.textContent = _t('wifi_note');
-  document.title = 'GameNest — ' + _t('hero_title');
+  document.title = _t('seo_title');
+  var metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) metaDesc.setAttribute('content', _t('seo_description'));
   syncThemeBtn();
   renderHero();
   buildCategoryChips();

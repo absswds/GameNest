@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /qr
+Disallow: /game.html
+Disallow: /network-info
+
+Sitemap: https://play.jntmkun.cv/sitemap.xml

@@ -990,7 +990,18 @@
     if (roomHost) { shareUrl = 'http://' + roomHost + '/?room=' + encodeURIComponent(roomId); return; }
     fetch('/api/share-url?room=' + encodeURIComponent(roomId))
       .then(function(r) { return r.ok ? r.json() : null; })
-      .then(function(j) { if (j && j.url) shareUrl = j.url; })
+      .then(function(j) {
+        if (j && j.url) shareUrl = j.url;
+        // GameNest in Docker, opened on localhost: no address that a phone could open
+        else if (j && j.url === null) {
+          document.querySelector('.qr-hint').textContent = _t('share_no_address');
+          el.qrImage.style.display = 'none';
+          el.shareLinkBtn.style.display = 'none';
+          // Phones fold the hint away together with the QR code
+          document.getElementById('qrToggleBtn').style.display = 'none';
+          document.getElementById('qrArea').classList.add('qr-open');
+        }
+      })
       .catch(function() {});
   }
   function copyText(text) {

@@ -1,17 +1,34 @@
 {
   "name": "gamenest",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "LAN multiplayer board/card/party game platform - self-hosted, browser-first, zero setup.",
   "main": "server.js",
   "engines": {
     "node": ">=18"
   },
-  "bin": "desktop-entry.js",
+  "bin": {
+    "gamenest": "desktop-entry.js"
+  },
+  "files": [
+    "desktop-entry.js",
+    "startup-port.js",
+    "lan-peers.js",
+    "bots/",
+    "games/",
+    "lang/",
+    "public/",
+    "NOTICE"
+  ],
+  "homepage": "https://play.jntmkun.cv/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/absswds/GameNest.git"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node scripts/run-tests.js",
     "check": "node scripts/check-syntax.js",
-    "build:desktop": "npx @yao-pkg/pkg . --out-path dist --targets node24-win-x64 --compress Brotli",
+    "build:desktop": "npx --yes @yao-pkg/pkg@6.27.0 . --out-path dist --targets node24-win-x64 --compress Brotli",
     "test:monopoly": "node tests/monopoly.test.js"
   },
   "pkg": {

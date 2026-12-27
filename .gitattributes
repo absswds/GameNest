@@ -1,0 +1,3 @@
+# Run with sh on other systems: CRLF would break it
+install.sh text eol=lf
+tests/install-real.sh text eol=lf

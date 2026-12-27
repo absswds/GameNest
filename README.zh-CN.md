@@ -64,12 +64,70 @@
 
 ## 快速开始
 
+### 一键安装
+
+macOS、Linux、NAS：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/absswds/GameNest/master/install.sh | sh
+```
+
+Windows（在 PowerShell 里运行）：
+
+```powershell
+irm https://raw.githubusercontent.com/absswds/GameNest/master/install.ps1 | iex
+```
+
+想先看脚本内容，可以打开这个文件：[`install.sh`](install.sh) 或 [`install.ps1`](install.ps1)。macOS、Linux、NAS 上有 Docker 就用 Docker，没有就用 Node.js 18+；Windows 上会下载 `GameNest-Windows.exe`。都不需要管理员权限。
+
+Windows 问要不要允许访问网络时，只勾“专用网络”再点允许。之后手机还是连不上，就到 Windows 的网络设置里，把家里的 Wi-Fi 改成“专用网络”。
+
+`GameNest-Windows.exe` 还没有代码签名，Windows 或杀毒软件可能会提醒或拦住它。不放心的话，装好 Node.js 18+ 后改用 `npx gamenest`，不需要这个程序。
+
+装完会显示一个二维码，手机扫了就能玩。以后用 `gamenest` 启动，`gamenest stop` 关闭，`gamenest update` 更新，`gamenest uninstall` 卸载。提示文字跟着系统语言走；想自己指定语言和端口，就设 `GAMENEST_LANG`（`zh`、`zh-Hant`、`en`、`ja`、`ko`、`es`）和 `GAMENEST_PORT`。
+
+打不开、连不上时，运行 `gamenest doctor`（用 npx 的话是 `npx gamenest doctor`）。它逐项检查，告诉你哪里有问题、怎么修，再存一份可以发给 AI 的报告。报告会尽量去掉用户名、公网 IP、密钥和玩家名字，发出去前自己再看一眼；它只检查，不改设置，也不上传。
+
+其他语言的安装说明：[繁體中文](docs/install/zh-Hant.md) · [日本語](docs/install/ja.md) · [한국어](docs/install/ko.md) · [Español](docs/install/es.md)
+
 ### 方式一：直接下载开玩（免配环境）
 
 - **Android / Windows**：前往 [GitHub Releases](https://github.com/absswds/GameNest/releases/latest) 下载最新安卓 APK 或 `GameNest-Windows.exe`。
 - **在线试玩**：直接在浏览器打开 **[在线试玩](https://play.jntmkun.cv)**。
 
-### 方式二：源码运行（需 Node.js 18+）
+### 方式二：Docker 运行（适合 NAS / 自部署）
+
+```bash
+docker run -d --name gamenest -p 3000:3000 --restart unless-stopped ghcr.io/absswds/gamenest:latest
+```
+
+或使用仓库里的 [`compose.yaml`](compose.yaml)：
+
+```bash
+docker compose up -d
+```
+
+启动后在浏览器访问 `http://<NAS或主机IP>:3000` 即可开房（二维码和分享链接会自动使用你访问时所用的地址）。
+
+在主机上用 `http://localhost:3000` 开房时，容器不知道主机的局域网地址，房间里会提示换个地址打开。想让它直接显示二维码，就在启动时加上主机的地址和端口：
+
+```bash
+docker run -d --name gamenest -p 3000:3000 -e GAMENEST_URL=http://192.168.1.20:3000 --restart unless-stopped ghcr.io/absswds/gamenest:latest
+```
+
+> **注意：** 房间状态保存在内存中，**重启容器会清空正在玩的房间**。本服务面向家庭、宿舍等局域网环境，**不要直接开放到公网**。
+
+### 方式三：一条命令 npx（需 Node.js 18+）
+
+```bash
+npx gamenest
+```
+
+浏览器会自动打开大厅，终端里会印出给其他人用的地址。
+
+> 玩起来了？给仓库点个 ⭐，能让更多人找到它。
+
+### 方式四：源码运行（需 Node.js 18+）
 
 ```bash
 npm install

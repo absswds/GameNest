@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24 # pkg needs 22 or newer
           cache: npm
 
       - name: Install Node dependencies
@@ -92,18 +92,9 @@ jobs:
       # ── Desktop standalone exe (Windows) ──
       - name: Build Desktop executable (pkg)
         run: |
-          npx @yao-pkg/pkg desktop-entry.js \
-            --out-path dist \
-            --targets node24-win-x64 \
-            --assets "public/**/*" \
-            --assets "games/**/*" \
-            --assets "bots/**/*" \
-            --assets "lang/**/*" \
-            --assets "startup-port.js" \
-            --assets "lan-peers.js" \
-            --assets "node_modules/**/*" \
-            --compress Brotli
-          mv dist/desktop-entry.exe dist/GameNest-Windows.exe
+          # The files that go into it are listed under "pkg" in package.json
+          npm run build:desktop
+          mv dist/gamenest.exe dist/GameNest-Windows.exe
 
       # ── Portable source package (Linux/macOS + Node.js users) ──
       - name: Create portable ZIP
