@@ -23,7 +23,6 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up QEMU
-        if: github.event_name == 'push'
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
@@ -49,32 +48,44 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
-      - name: Build and verify container (PR)
+      - name: Build amd64 image (PR)
         if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v7
         with:
           context: .
+          platforms: linux/amd64
           load: true
-          tags: gamenest:pr-test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: gamenest:pr-amd64
 
-      - name: Check homepage returns HTTP 200 (PR)
+      - name: Build arm64 image (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: gamenest:pr-arm64
+
+      - name: Start both images, open the homepage, stop them (PR)
         if: github.event_name == 'pull_request'
         run: |
-          docker run -d --name gamenest-test -p 3000:3000 gamenest:pr-test
-          trap 'docker logs gamenest-test || true; docker rm -f gamenest-test || true' EXIT
-          status=""
-          for i in $(seq 1 30); do
-            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
-            if [ "$status" = "200" ]; then
-              echo "Container homepage returned HTTP 200"
-              exit 0
-            fi
-            sleep 1
+          for arch in amd64 arm64; do
+            docker run -d --name "gn-$arch" --platform "linux/$arch" -p 3000:3000 "gamenest:pr-$arch"
+            status=""
+            for i in $(seq 1 60); do
+              status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+              [ "$status" = "200" ] && break
+              sleep 1
+            done
+            echo "$arch: homepage $status, node $(docker exec "gn-$arch" node -p 'process.arch'), user $(docker exec "gn-$arch" whoami)"
+            if [ "$status" != "200" ]; then docker logs "gn-$arch"; exit 1; fi
+            docker stop -t 10 "gn-$arch"
+            code=$(docker inspect -f '{{.State.ExitCode}}' "gn-$arch")
+            echo "$arch: exit code after stop $code"
+            # 137 means it ignored the stop signal and was killed
+            [ "$code" = "0" ] || exit 1
+            docker rm "gn-$arch"
           done
-          echo "Container did not return HTTP 200 in time (last status: $status)"
-          exit 1
 
       - name: Build and push multi-arch image
         if: github.event_name == 'push'
