@@ -1,6 +1,6 @@
 {
   "name": "gamenest",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "LAN multiplayer board/card/party game platform - self-hosted, browser-first, zero setup.",
   "main": "server.js",
   "engines": {

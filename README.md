@@ -82,6 +82,8 @@ Want to read the script first? Open [`install.sh`](install.sh) or [`install.ps1`
 
 When Windows asks about network access, tick only "Private networks" and choose Allow. If phones still cannot connect, set your home Wi-Fi to "Private network" in the Windows network settings.
 
+`GameNest-Windows.exe` is not code-signed yet, so Windows or your antivirus may warn about it or block it. If you would rather not run it, install Node.js 18+ and use `npx gamenest` instead.
+
 At the end you get a QR code for the phones. Later, `gamenest` starts it, `gamenest stop` stops it, `gamenest update` updates it and `gamenest uninstall` removes it. The messages follow your system language; `GAMENEST_LANG` (`zh`, `zh-Hant`, `en`, `ja`, `ko`, `es`) and `GAMENEST_PORT` override the language and the port.
 
 If it does not start or phones cannot connect, run `gamenest doctor` (with npx: `npx gamenest doctor`). It checks one thing after another, says what is wrong and how to fix it, and saves a report for an AI chat. It takes out user names, public IPs, keys and player names as well as it can, so read the report before you send it. It only looks, changes no settings and uploads nothing.

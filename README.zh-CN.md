@@ -82,6 +82,8 @@ irm https://raw.githubusercontent.com/absswds/GameNest/master/install.ps1 | iex
 
 Windows 问要不要允许访问网络时，只勾“专用网络”再点允许。之后手机还是连不上，就到 Windows 的网络设置里，把家里的 Wi-Fi 改成“专用网络”。
 
+`GameNest-Windows.exe` 还没有代码签名，Windows 或杀毒软件可能会提醒或拦住它。不放心的话，装好 Node.js 18+ 后改用 `npx gamenest`，不需要这个程序。
+
 装完会显示一个二维码，手机扫了就能玩。以后用 `gamenest` 启动，`gamenest stop` 关闭，`gamenest update` 更新，`gamenest uninstall` 卸载。提示文字跟着系统语言走；想自己指定语言和端口，就设 `GAMENEST_LANG`（`zh`、`zh-Hant`、`en`、`ja`、`ko`、`es`）和 `GAMENEST_PORT`。
 
 打不开、连不上时，运行 `gamenest doctor`（用 npx 的话是 `npx gamenest doctor`）。它逐项检查，告诉你哪里有问题、怎么修，再存一份可以发给 AI 的报告。报告会尽量去掉用户名、公网 IP、密钥和玩家名字，发出去前自己再看一眼；它只检查，不改设置，也不上传。
