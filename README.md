@@ -64,6 +64,30 @@
 
 ## Quick Start
 
+### One-command install
+
+macOS, Linux, NAS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/absswds/GameNest/master/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/absswds/GameNest/master/install.ps1 | iex
+```
+
+Want to read the script first? Open [`install.sh`](install.sh) or [`install.ps1`](install.ps1). On macOS, Linux and NAS it uses Docker if you have it, otherwise Node.js 18+; on Windows it downloads `GameNest-Windows.exe`. No administrator rights needed.
+
+When Windows asks about network access, tick only "Private networks" and choose Allow. If phones still cannot connect, set your home Wi-Fi to "Private network" in the Windows network settings.
+
+At the end you get a QR code for the phones. Later, `gamenest` starts it, `gamenest stop` stops it, `gamenest update` updates it and `gamenest uninstall` removes it. The messages follow your system language; `GAMENEST_LANG` (`zh`, `zh-Hant`, `en`, `ja`, `ko`, `es`) and `GAMENEST_PORT` override the language and the port.
+
+If it does not start or phones cannot connect, run `gamenest doctor` (with npx: `npx gamenest doctor`). It checks one thing after another, says what is wrong and how to fix it, and saves a report for an AI chat. It takes out user names, public IPs, keys and player names as well as it can, so read the report before you send it. It only looks, changes no settings and uploads nothing.
+
+Install guide in other languages: [繁體中文](docs/install/zh-Hant.md) · [日本語](docs/install/ja.md) · [한국어](docs/install/ko.md) · [Español](docs/install/es.md)
+
 ### Option 1: Ready-to-run builds (No Node.js needed)
 
 - **Android / Windows**: Download the latest APK or `GameNest-Windows.exe` from [GitHub Releases](https://github.com/absswds/GameNest/releases/latest).
@@ -82,6 +106,12 @@ docker compose up -d
 ```
 
 Open `http://<nas-or-host-ip>:3000` in your browser (room QR codes and share links automatically use the address you open).
+
+If you open a room on the host itself with `http://localhost:3000`, the container does not know the local network address of the host, and the room tells you to open it with another address. To get the QR code there too, pass the address and port of the host:
+
+```bash
+docker run -d --name gamenest -p 3000:3000 -e GAMENEST_URL=http://192.168.1.20:3000 --restart unless-stopped ghcr.io/absswds/gamenest:latest
+```
 
 > **Notes:** Rooms are stored in memory, so **restarting the container clears any active rooms**. GameNest is built for trusted LAN / home Wi-Fi play — **do not expose it directly to the public internet**.
 

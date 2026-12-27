@@ -546,6 +546,7 @@
     waiting_sync: 'Sincronizando la partida…',
     connecting_room: 'Conectando con la sala…',
     scan_join: 'Escanea el QR o escribe el código para entrar',
+    share_no_address: 'Los móviles no pueden abrir localhost. Abre GameNest en este ordenador con su dirección de la red local (por ejemplo, http://192.168.1.20:3000) y comparte la sala después.',
     host: 'Anfitrión',
     ready_status: 'Listo',
     not_ready: 'No listo',

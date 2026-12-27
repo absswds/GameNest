@@ -487,6 +487,7 @@
     'waiting_sync': 'Syncing game state…',
     'connecting_room': 'Connecting to room…',
     'scan_join': 'Scan QR or enter code to join',
+    'share_no_address': 'Phones cannot open localhost. Open GameNest on this computer with its local network address (for example http://192.168.1.20:3000), then share the room.',
     'host': 'Host',
     'ready_status': 'Ready',
     'not_ready': 'Not Ready',

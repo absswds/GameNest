@@ -546,6 +546,7 @@
     waiting_sync: 'ゲームを同期中…',
     connecting_room: '部屋に接続中…',
     scan_join: 'QRを読み取るかコードを入力して参加',
+    share_no_address: 'スマホから localhost は開けません。このパソコンで LAN のアドレス（例：http://192.168.1.20:3000）を使って GameNest を開き直してから、部屋を共有してください。',
     host: 'ホスト',
     ready_status: '準備OK',
     not_ready: '準備中',

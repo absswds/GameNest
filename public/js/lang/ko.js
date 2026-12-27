@@ -546,6 +546,7 @@
     waiting_sync: '게임 상태를 맞추는 중…',
     connecting_room: '방에 연결하는 중…',
     scan_join: 'QR을 찍거나 코드를 입력해 참가',
+    share_no_address: '휴대폰에서는 localhost를 열 수 없어요. 이 컴퓨터에서 로컬 네트워크 주소(예: http://192.168.1.20:3000)로 GameNest를 다시 연 뒤 방을 공유하세요.',
     host: '방장',
     ready_status: '준비 완료',
     not_ready: '준비 안 됨',

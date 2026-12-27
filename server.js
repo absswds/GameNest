@@ -54,7 +54,7 @@ logStep('[android-node] server.js require: http');
 logStep('[android-node] server.js require: ws');
 logStep('[android-node] server.js require: os/path/fs/crypto');
 logStep('[android-node] server.js require: startup-port');
-const { getNextPort, isRecoverablePortError } = require('./startup-port');
+const { addressAroundContainer, getNextPort, isRecoverablePortError, printStartScreen } = require('./startup-port');
 const { createFinder } = require('./lan-peers');
 
 const PORT = parseInt(process.env.PORT) || 3000;
@@ -148,11 +148,14 @@ app.use(express.static(path.join(__dirname, 'public'), {
   },
 }));
 
+// null: a container that nobody told the address of the machine around it. Its own address leads nowhere.
 function roomShareUrl(req, room) {
   let host = req.get('Host') || 'localhost:3000';
   // Only a plain host[:port] is trusted; a crafted Host header falls back to localhost handling.
   if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)) host = 'localhost:' + activePort;
   if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+    const around = addressAroundContainer();
+    if (around !== undefined) return around && `${around}/?room=${encodeURIComponent(room)}`;
     const lan = getShareableLanIPs()[0];
     if (lan) host = `${lan.ip}:${activePort}`;
   }
@@ -177,6 +180,7 @@ app.get('/qr', async (req, res) => {
     // QR point at the phone's own loopback — useless. Fall back to the first
     // shareable 192.168.x.x / 10.x.x.x address.
     const url = roomShareUrl(req, room);
+    if (!url) { res.status(404).send('address unknown'); return; }
     const png = await QRCode.toBuffer(url, { width: 256, margin: 2, color: { dark: '#1a1a1a', light: '#ffffff' } });
     res.set('Content-Type', 'image/png');
     res.send(png);
@@ -2609,26 +2613,7 @@ function startServer(port, attempt = 0) {
   const isEnvPort = 'PORT' in process.env;
   const onListening = () => {
     activePort = port;
-    const lanIPs = getShareableLanIPs();
-
-    console.log('');
-    console.log('  ╔══════════════════════════════════════╗');
-    console.log('  ║    🎲  GameNest                     ║');
-    console.log('  ╠══════════════════════════════════════╣');
-    if (lanIPs.length === 0) {
-      console.log(`  ║  http://localhost:${port}`);
-    } else {
-      for (const { name, ip } of lanIPs) {
-        const url = `http://${ip}:${port}`;
-        console.log(`  ║  ${url}${' '.repeat(38 - url.length)}║`);
-      }
-    }
-    console.log('  ╠══════════════════════════════════════╣');
-    console.log('  ║  Share the LAN address with others. ║');
-    console.log('  ╚══════════════════════════════════════╝');
-    console.log('  Enjoying GameNest? A star helps others find it / 好玩的话点个 star：');
-    console.log('  https://github.com/absswds/GameNest');
-    console.log('');
+    printStartScreen({ port, ips: getShareableLanIPs().map(({ ip }) => ip) });
   };
 
   server.once('error', (err) => {

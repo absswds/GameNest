@@ -487,6 +487,7 @@
     'waiting_sync': '等待同步状态',
     'connecting_room': '正在连接房间…',
     'scan_join': '扫码或输入房间号加入',
+    'share_no_address': '手机打不开 localhost。请在这台电脑上改用局域网地址打开 GameNest（例如 http://192.168.1.20:3000），再分享房间。',
     'host': '房主',
     'ready_status': '已准备',
     'not_ready': '未准备',
