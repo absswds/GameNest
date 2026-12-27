@@ -6,7 +6,24 @@
   "engines": {
     "node": ">=18"
   },
-  "bin": "desktop-entry.js",
+  "bin": {
+    "gamenest": "desktop-entry.js"
+  },
+  "files": [
+    "desktop-entry.js",
+    "startup-port.js",
+    "lan-peers.js",
+    "bots/",
+    "games/",
+    "lang/",
+    "public/",
+    "NOTICE"
+  ],
+  "homepage": "https://play.jntmkun.cv/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/absswds/GameNest.git"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node scripts/run-tests.js",

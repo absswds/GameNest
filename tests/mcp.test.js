@@ -129,7 +129,12 @@ test('a seat the host lent to a bot comes back on the next MCP call', { timeout:
   await call('ready');
   send('start_game', { force: true });
   const start = await until((m) => m.state);
-  if (start.state.currentPlayer === 0) send('game_move', { guess: start.state.low });
+  // 1 time in 100 the guess is the bomb: a new round starts and it is the host's turn again
+  for (let last = start; last.state.currentPlayer === 0;) {
+    const at = seen.length;
+    send('game_move', { guess: last.state.low });
+    last = await until((m) => m.state && seen.indexOf(m) >= at);
+  }
   const ask = await until((m) => m.type === 'seat_waiting');
   assert.equal(ask.index, 1);
   send('seat_decision', { index: 1, action: 'bot' });

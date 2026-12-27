@@ -69,7 +69,33 @@
 - **Android / Windows**: Download the latest APK or `GameNest-Windows.exe` from [GitHub Releases](https://github.com/absswds/GameNest/releases/latest).
 - **Try online**: Open the **[Live Demo](https://play.jntmkun.cv)** right in your browser.
 
-### Option 2: Run from source (Node.js 18+)
+### Option 2: Docker (NAS / Self-hosting)
+
+```bash
+docker run -d --name gamenest -p 3000:3000 --restart unless-stopped ghcr.io/absswds/gamenest:latest
+```
+
+Or use [`compose.yaml`](compose.yaml):
+
+```bash
+docker compose up -d
+```
+
+Open `http://<nas-or-host-ip>:3000` in your browser (room QR codes and share links automatically use the address you open).
+
+> **Notes:** Rooms are stored in memory, so **restarting the container clears any active rooms**. GameNest is built for trusted LAN / home Wi-Fi play — **do not expose it directly to the public internet**.
+
+### Option 3: One command with npx (Node.js 18+)
+
+```bash
+npx gamenest
+```
+
+The lobby opens in your browser, and the terminal prints the address for everyone else.
+
+> Got a game going? A ⭐ on this repo helps other people find it.
+
+### Option 4: Run from source (Node.js 18+)
 
 ```bash
 npm install

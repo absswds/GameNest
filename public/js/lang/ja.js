@@ -583,6 +583,8 @@
     left_room: 'が退出しました',
     hero_title: 'みんなで遊ぶゲーム',
     hero_subtitle: '同じWi-Fiなら、ゲームを選んで部屋を作るだけですぐ遊べます。',
+    seo_title: 'GameNest — 51種類のオフラインLANボード＆パーティゲーム',
+    seo_description: 'Wi-Fiやテザリングで通信不要・51種類のボードゲーム、麻雀、カード、パーティゲームを友達と対戦。スマホ・PC・NASでホストし、QRコードを読み取るだけでブラウザからすぐ参加できます。',
     hero_game_count: 'ゲーム',
     hero_player_count: 'プレイヤー',
     hero_connection: 'LAN直結',

@@ -583,6 +583,8 @@
     left_room: 'ha salido de la sala',
     hero_title: 'Juegos para todos',
     hero_subtitle: '¿La misma WiFi? Elige un juego, crea una sala y a jugar.',
+    seo_title: 'GameNest — 51 juegos de mesa y fiesta en LAN sin internet',
+    seo_description: 'Juega a 51 juegos de mesa, cartas, mahjong y fiesta por Wi-Fi o punto de acceso sin internet. Un móvil, PC o NAS aloja la sala y los demás se unen por QR.',
     hero_game_count: 'Juegos',
     hero_player_count: 'Jugadores',
     hero_connection: 'Red local',

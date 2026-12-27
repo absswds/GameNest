@@ -69,7 +69,33 @@
 - **Android / Windows**：前往 [GitHub Releases](https://github.com/absswds/GameNest/releases/latest) 下载最新安卓 APK 或 `GameNest-Windows.exe`。
 - **在线试玩**：直接在浏览器打开 **[在线试玩](https://play.jntmkun.cv)**。
 
-### 方式二：源码运行（需 Node.js 18+）
+### 方式二：Docker 运行（适合 NAS / 自部署）
+
+```bash
+docker run -d --name gamenest -p 3000:3000 --restart unless-stopped ghcr.io/absswds/gamenest:latest
+```
+
+或使用仓库里的 [`compose.yaml`](compose.yaml)：
+
+```bash
+docker compose up -d
+```
+
+启动后在浏览器访问 `http://<NAS或主机IP>:3000` 即可开房（二维码和分享链接会自动使用你访问时所用的地址）。
+
+> **注意：** 房间状态保存在内存中，**重启容器会清空正在玩的房间**。本服务面向家庭、宿舍等局域网环境，**不要直接开放到公网**。
+
+### 方式三：一条命令 npx（需 Node.js 18+）
+
+```bash
+npx gamenest
+```
+
+浏览器会自动打开大厅，终端里会印出给其他人用的地址。
+
+> 玩起来了？给仓库点个 ⭐，能让更多人找到它。
+
+### 方式四：源码运行（需 Node.js 18+）
 
 ```bash
 npm install

@@ -1,0 +1,7 @@
+services:
+  gamenest:
+    image: ghcr.io/absswds/gamenest:latest
+    container_name: gamenest
+    ports:
+      - "3000:3000"
+    restart: unless-stopped

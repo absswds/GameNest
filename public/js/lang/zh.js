@@ -501,6 +501,8 @@
     'left_room': '离开了房间',
     'hero_title': '联机桌游',
     'hero_subtitle': '同一 Wi-Fi 下，选一个游戏，几秒开房，直接开玩。',
+    'seo_title': 'GameNest — 51 款离线局域网桌游、棋牌与派对游戏',
+    'seo_description': 'GameNest 收录 51 款断网也能玩的局域网棋牌、麻将、桌游、聚会、运动与实时对战游戏。一台手机、电脑或 NAS 开服，其他人扫码用浏览器即刻开玩，零账号、零广告。',
     'hero_game_count': '款游戏',
     'hero_player_count': '支持人数',
     'hero_connection': '局域网直连',

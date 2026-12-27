@@ -501,6 +501,8 @@
     'left_room': 'left the room',
     'hero_title': 'Party Games',
     'hero_subtitle': 'Same WiFi? Pick a game, create a room, start playing right away.',
+    'seo_title': 'GameNest — 51 Free Offline LAN Party & Board Games',
+    'seo_description': 'Play 51 board, card, mahjong and party games over Wi-Fi or hotspot, no internet needed. One phone, PC or NAS hosts; everyone else scans a QR code.',
     'hero_game_count': 'Games',
     'hero_player_count': 'Players',
     'hero_connection': 'LAN Direct',

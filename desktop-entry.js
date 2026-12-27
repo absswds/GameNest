@@ -23,7 +23,8 @@ function poll(n) {
       if (process.platform === 'win32') {
         spawn('cmd', ['/c', 'start', URL], { detached: true, stdio: 'ignore' });
       } else {
-        spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL], { detached: true, stdio: 'ignore' });
+        // A server without a desktop has no xdg-open: the address is already printed, so keep running.
+        spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL], { detached: true, stdio: 'ignore' }).on('error', function() {});
       }
     } else {
       setTimeout(poll, 500, n + 1);

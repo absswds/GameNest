@@ -2626,6 +2626,8 @@ function startServer(port, attempt = 0) {
     console.log('  ╠══════════════════════════════════════╣');
     console.log('  ║  Share the LAN address with others. ║');
     console.log('  ╚══════════════════════════════════════╝');
+    console.log('  Enjoying GameNest? A star helps others find it / 好玩的话点个 star：');
+    console.log('  https://github.com/absswds/GameNest');
     console.log('');
   };
 
@@ -2650,5 +2652,22 @@ function startServer(port, attempt = 0) {
 }
 
 startServer(PORT);
+
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(wssHeartbeat);
+  for (const room of rooms.values()) clearAllRoomTimers(room);
+  for (const client of wss.clients) {
+    try { client.terminate(); } catch (e) {}
+  }
+  wss.close();
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1000).unref();
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
 
 module.exports = { server, getActivePort: () => activePort };

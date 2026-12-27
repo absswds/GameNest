@@ -1,0 +1,89 @@
+name: Docker
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: github.event_name == 'push'
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        if: github.event_name == 'push'
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/absswds/gamenest
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build and verify container (PR)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: gamenest:pr-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check homepage returns HTTP 200 (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run -d --name gamenest-test -p 3000:3000 gamenest:pr-test
+          trap 'docker logs gamenest-test || true; docker rm -f gamenest-test || true' EXIT
+          status=""
+          for i in $(seq 1 30); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+            if [ "$status" = "200" ]; then
+              echo "Container homepage returned HTTP 200"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Container did not return HTTP 200 in time (last status: $status)"
+          exit 1
+
+      - name: Build and push multi-arch image
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

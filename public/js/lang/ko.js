@@ -583,6 +583,8 @@
     left_room: '님이 나갔습니다',
     hero_title: '함께하는 게임',
     hero_subtitle: '같은 Wi-Fi라면 게임을 고르고 방을 만들어 바로 시작하세요.',
+    seo_title: 'GameNest — 51가지 오프라인 LAN 보드 & 파티 게임',
+    seo_description: '인터넷 없이 Wi-Fi나 핫스팟으로 51가지 보드게임, 카드, 마작, 파티 게임을 함께 즐기세요. 스마트폰·PC·NAS 한 대가 호스트하고, 다른 사람은 QR 코드 스캔으로 바로 참가합니다.',
     hero_game_count: '게임',
     hero_player_count: '플레이어',
     hero_connection: 'LAN 직접 연결',
