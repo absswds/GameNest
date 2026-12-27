@@ -13,7 +13,9 @@ const { knownLines } = require('../startup-port.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const WIN = process.platform === 'win32';
-const shell = ['dash', 'sh'].find((s) => spawnSync(s, ['-c', 'exit 7']).status === 7);
+const shellName = ['dash', 'sh'].find((s) => spawnSync(s, ['-c', 'exit 7']).status === 7);
+// With its full path: the PATH of the tests does not have it
+const shell = WIN || !shellName ? shellName : spawnSync('sh', ['-c', 'command -v ' + shellName], { encoding: 'utf8' }).stdout.trim();
 const skip = shell ? false : 'no POSIX shell here';
 const slash = (p) => p.replace(/\\/g, '/');
 const FAKE_DOCKER = path.join(__dirname, 'fixtures', 'fake-docker.js');
